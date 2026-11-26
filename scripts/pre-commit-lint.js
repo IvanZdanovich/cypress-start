@@ -123,6 +123,16 @@ async function run() {
   // ── Step 1: Collect staged files only ────────────────────────────────────
   // Spec placement is checked across the whole tree: the rule only sees the
   // files ESLint lints, and a commit may stage no JS file at all.
+  // Guidance and docs must cite only paths, npm scripts, and commands that exist (scripts/validate-guidance.js).
+  const guidanceScript = path.join(__dirname, 'validate-guidance.js');
+  if (fs.existsSync(guidanceScript)) {
+    console.log('\nRunning guidance reference check...');
+    const guidance = spawnSync(nodeExecutable, [guidanceScript], { encoding: 'utf8', cwd: repoRoot, env: sanitizedEnv });
+    process.stdout.write(guidance.stdout || '');
+    process.stderr.write(guidance.stderr || '');
+    if (guidance.status !== 0) process.exit(1);
+  }
+
   const invalidSpecPaths = findInvalidSpecPaths(repoRoot);
   if (invalidSpecPaths.length > 0) {
     console.error('\nFAIL Spec file path check (custom/verify-spec-file-paths):');

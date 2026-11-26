@@ -8,12 +8,16 @@ data-loop bans, and dead-code detection.
 
 - **Implementations:** `eslint-plugin-custom-rules/<rule-name>.js`
 - **Plugin export:** `eslint-plugin-custom-rules/index.js`
-- **Registration:** `eslint.config.mjs`, under the `custom/` namespace; all custom rules are set to `error`
+- **Registration:** `eslint.config.mjs`, under the `custom/` namespace. Every registered rule is enabled as `error`,
+  except `find-unused-examples` and `verify-req-config`, which are `warn`
+- **Tests:** `eslint-plugin-custom-rules/__tests__/rules.test.js` (`npm run test:rules`) — every rule has a case that
+  must fail
 - **Structure data:** `eslint-plugin-custom-rules/app-structure/{modules,components,workflows}.json`
 
 Most rules self-limit by filename or path in their `create()` function. A reported `custom/*` violation means the file
-matched that rule's scope gate, such as `.spec.js`, `.api.commands.js`, `/commands/ui/`, a `selectors.js` basename, or a
-`/test-data/` path segment.
+matched that rule's scope gate. The spec rules (titles, structure, blank lines, loops, `req`) run only on
+`cypress/{integration,e2e}/**/*.spec.js` (`eslint-plugin-custom-rules/_spec-files.js`); the others gate on
+`.api.commands.js`, `/commands/ui/`, a `selectors.js` basename, or an `-examples/` folder.
 
 ## Running lint
 
@@ -25,6 +29,8 @@ matched that rule's scope gate, such as `.spec.js`, `.api.commands.js`, `/comman
 
 **Titles and structure**
 
+- `enforce-single-describe` — a spec file holds exactly one top-level `describe` (Given), and every `it` (Then) sits
+  inside a `context` (When). A second scenario goes to its own spec file.
 - `verify-test-title-pattern` — `describe` titles match `Module.Sub: Given …`; `context` titles match
   `Module.Sub.ROLE: When …`; `it` titles match `Module.Sub.ROLE: Then …`. Descriptions are 1-200 characters with no
   trailing space. `STATE:`-prefixed contexts are exempt.
@@ -48,10 +54,10 @@ matched that rule's scope gate, such as `.spec.js`, `.api.commands.js`, `/comman
 **Naming**
 
 - `verify-api-command-naming` — in `cypress/commands/api/*.api.commands.js`, `Cypress.Commands.add` names match
-  `resource__action__METHOD`. `resource` and `action` are camelCase; `METHOD` is `GET`, `POST`, `PUT`, `PATCH`, or
+  `<resource>__<action>__<METHOD>`. `resource` and `action` are camelCase; `METHOD` is `GET`, `POST`, `PUT`, `PATCH`, or
   `DELETE`.
 - `verify-ui-command-naming` — in `cypress/commands/ui/*.ui.commands.js`, command names match exactly two camelCase
-  parts: `page__action`.
+  parts: `<page>__<action>`.
 - `verify-req-config` — validates the shape of the optional `req` metadata object on `it`, `describe`, and `context`
   configs.
 
@@ -75,10 +81,8 @@ skills define what belongs in each field.
   data-shaped operands such as names matching `testData`, `invalid`, `valid`, `Array`, `items`, `values`, or `data`.
   Hooks are excluded. Pick one randomized value in the examples file instead of looping in the spec.
 - `find-unused-examples` — flags first-level exported instances unused by any spec or command, with import aliases
-  resolved. Single-line unused entries are fixable; multi-line entries are removed by hand. Its current scope gate fires
-  only on `/test-data/`, while this repo stores examples under `cypress/integration-examples/` and
-  `cypress/e2e-examples/`, so it remains dormant until the gate is intentionally migrated or existing unused examples
-  are cleaned.
+  resolved. Single-line unused entries are fixable; multi-line entries are removed by hand. It runs on
+  `cypress/{integration,e2e}-examples/**/*.examples.js`.
 - `find-unused-selectors` — selector keys in `cypress/selectors/selectors.js` must be referenced across integration,
   e2e, or command files. A parent selector survives if any child selector is used. Single-line and empty entries are
   fixable.
@@ -107,7 +111,8 @@ reservedForFutureUse: '[data-test="future-element"]';
 
 - Implement the rule in `eslint-plugin-custom-rules/<rule-name>.js`.
 - Export it from `eslint-plugin-custom-rules/index.js`.
-- Register it under `custom/<rule-name>` in `eslint.config.mjs`.
+- `eslint.config.mjs` enables it as `error`; add an override there only for a different severity.
+- Add a valid and an invalid case to `eslint-plugin-custom-rules/__tests__/rules.test.js` and see the invalid one fail.
 - Keep the rule description on this page aligned with the implemented scope gate, exemptions, and fixability.
 - Describe a rule as fixable only when its source provides a fixer. Current fixable custom rules are
   `enforce-spec-blank-lines`, `standardize-test-titles`, `verify-test-title-against-structure`, `find-unused-examples`,

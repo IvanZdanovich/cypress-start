@@ -1,7 +1,7 @@
 # Constraints → Examples → Specs
 
 Human orientation to the methodology this project uses. The canonical rules live in the skill and rules listed
-under [Source of truth](#source-of-truth); this page explains the *why* and shows the three layers wired together end to
+under [Source of truth](#source-of-truth); this page explains the _why_ and shows the three layers wired together end to
 end.
 
 ## Core idea
@@ -31,15 +31,15 @@ If a literal appears mid-chain with no owning layer, it is an orphan no requirem
 ## The three layers
 
 - **1. Constraints** — boundary values, formats, required-field lists, enums; declared once, imported everywhere.
-    - Location: `cypress/constants/{api,ui}/*.constraints.js`
-    - Rule: [constraints](../.claude/rules/constraints.md)
-- **2. Examples** — named test-data instances composed *from* constraints; one key = one tested state.
-    - Location: `cypress/integration-examples/{api,ui}/`, `cypress/e2e-examples/ui/`
-    - Rule: [examples](../.claude/rules/examples.md)
+  - Location: `cypress/constants/{api,ui}/*.constraints.js`
+  - Rule: [constraints](../.claude/rules/constraints.md)
+- **2. Examples** — named test-data instances composed _from_ constraints; one key = one tested state.
+  - Location: `cypress/integration-examples/{api,ui}/`, `cypress/e2e-examples/ui/`
+  - Rule: [examples](../.claude/rules/examples.md)
 - **3. Specs** — requirement titles + assertions; `req` metadata; per-file cleanup.
-    - Location: `cypress/integration/{api,ui}/`, `cypress/e2e/ui/`
-    -
-    Rules: [api-specs](../.claude/rules/api-specs.md), [ui-specs](../.claude/rules/ui-specs.md), [e2e-specs](../.claude/rules/e2e-specs.md)
+  - Location: `cypress/integration/{api,ui}/`, `cypress/e2e/ui/`
+  -
+  Rules: [api-specs](../.claude/rules/api-specs.md), [ui-specs](../.claude/rules/ui-specs.md), [e2e-specs](../.claude/rules/e2e-specs.md)
 
 In an examples file the **key name** is the example (which case is tested) and the **object
 value** is the test data (the payload that makes it executable). Both roles share one file so a
@@ -56,9 +56,9 @@ three layers.
 ```javascript
 // cypress/constants/api/rb.booking.api.constraints.js
 export const PRICE = Object.freeze({
-    MIN: 1,
-    MAX: 100_000,
-    ZERO: 0,
+  MIN: 1,
+  MAX: 100_000,
+  ZERO: 0,
 });
 ```
 
@@ -67,23 +67,23 @@ tested case; the value is the payload:
 
 ```javascript
 // cypress/integration-examples/api/restful-booker.booking.api.examples.js
-import {PRICE} from '../../constants/api/rb.booking.api.constraints';
+import { PRICE } from '../../constants/api/rb.booking.api.constraints';
 
 const namePrefix = `RbBk_${utils.generateRandomString(6)}_`;
 
 export const booking__examples = {
-    namePrefix,
-    validBookings: {
-        minimalPrice: {
-            bookingId: undefined,
-            firstname: `${namePrefix}${utils.generateRandomString(4)}`,
-            lastname: `${namePrefix}${utils.generateRandomString(6)}`,
-            totalPrice: PRICE.MIN,
-            depositPaid: true,
-            bookingDates: {checkin: utils.getFutureDate(3), checkout: utils.getFutureDate(5)},
-            additionalNeeds: 'None',
-        },
+  namePrefix,
+  validBookings: {
+    minimalPrice: {
+      bookingId: undefined,
+      firstname: `${namePrefix}${utils.generateRandomString(4)}`,
+      lastname: `${namePrefix}${utils.generateRandomString(6)}`,
+      totalPrice: PRICE.MIN,
+      depositPaid: true,
+      bookingDates: { checkin: utils.getFutureDate(3), checkout: utils.getFutureDate(5) },
+      additionalNeeds: 'None',
     },
+  },
 };
 ```
 
@@ -92,19 +92,19 @@ export const booking__examples = {
 
 ```javascript
 // cypress/integration/api/restful-booker.booking.api.spec.js
-import {booking__examples as examples} from '../../integration-examples/api/restful-booker.booking.api.examples';
-import {HTTP_STATUS} from '../../constants/api/common.api.constraints';
-import {PRICE} from '../../constants/api/rb.booking.api.constraints';
+import { booking__examples as examples } from '../../integration-examples/api/restful-booker.booking.api.examples';
+import { HTTP_STATUS } from '../../constants/api/common.api.constraints';
+import { PRICE } from '../../constants/api/rb.booking.api.constraints';
 
-describe('RestfulBooker.Booking: Given no preconditions', {testIsolation: false}, () => {
-    context('RestfulBooker.Booking.Create.POST: When booking with minimal price is provided', () => {
-        it('RestfulBooker.Booking.Create.POST: Then return 200 status code and booking is created with minimal price', () => {
-            cy.restfullBooker__createBooking__POST(examples.validBookings.minimalPrice).then((response) => {
-                expect(response.status).to.eq(HTTP_STATUS.OK);
-                expect(response.body.booking.totalprice).to.eq(PRICE.MIN);
-            });
-        });
+describe('RestfulBooker.Booking: Given no preconditions', { testIsolation: false }, () => {
+  context('RestfulBooker.Booking.Create.POST: When booking with minimal price is provided', () => {
+    it('RestfulBooker.Booking.Create.POST: Then return 200 status code and booking is created with minimal price', () => {
+      cy.restfulBooker__createBooking__POST(examples.validBookings.minimalPrice).then((response) => {
+        expect(response.status).to.eq(HTTP_STATUS.OK);
+        expect(response.body.booking.totalprice).to.eq(PRICE.MIN);
+      });
     });
+  });
 });
 ```
 

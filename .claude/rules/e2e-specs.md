@@ -32,8 +32,8 @@ constraints   cypress/constants/{api,ui}/*.{api,ui}.constraints.js
 registry      eslint-plugin-custom-rules/app-structure/workflows.json
 ```
 
-NEST_CONTEXT_PER_STEP — Nest one `describe`, then one sequential `context` per workflow step, then `it` blocks.
-This shape lets the report read as the steps of the journey.
+NEST_CONTEXT_PER_STEP — Nest exactly one `describe` per file, then one sequential `context` per workflow step, then `it` blocks.
+This shape lets the report read as the steps of the journey. A second top-level `describe` is a second scenario: give it its own spec file. `custom/enforce-single-describe` reports it, and an `it` outside a `context`.
 
 DISABLE_TEST_ISOLATION — Disable isolation with `{ testIsolation: false }` on `describe` so the token, session, and created data persist across steps.
 Default isolation clears them, forces repeated setup, and breaks the hand-over of state from one step to the next.
@@ -86,13 +86,13 @@ Aliases and nesting make the asserted source and command order harder to audit.
 SOURCE_ASSERTED_VALUES — Source boundaries from constraints, displayed data from named examples, UI text from `l10n`, and theme colours from `colours`.
 Inline literals are allowed only for Cypress chainer names, attribute names, or structural states. An inline value drifts from its source and hides which rule it verifies.
 
-USE_GLOBAL_SELECTORS — Use global selector variables such as `commonUI` or page objects, named `elementPurposeElementType`, never literal CSS strings.
+USE_GLOBAL_SELECTORS — Use global selector variables such as `cartPage` or `headerComp`, named `elementPurposeElementType`, never literal CSS strings.
 A literal breaks without warning when the selector changes, while purpose names stay valid when the markup changes.
 
-EXTRACT_REUSED_WORKFLOW_ACTIONS — Extract reused multi-step workflow actions into `pageName__action` or `componentName__action` commands named in business terms.
+EXTRACT_REUSED_WORKFLOW_ACTIONS — Extract reused multi-step workflow actions into `<pageName>__<action>` or `<componentName>__<action>` commands named in business terms.
 One-off `.click()`, `.type()`, `.clear()`, and simple assertions stay inline. The cost is a command file to maintain.
 
-START_SESSION_FOR_TITLE_ROLE — Start the session with `cy.common__getSessionUI(userRoles.<ROLE>)` before the first step each role in the titles performs.
+START_SESSION_FOR_TITLE_ROLE — Start a session for each role in the titles before its first step, with `cy.common__getSessionUI(userRoles.<ROLE>)` or by logging in through `cy.loginPage__logIn`.
 A missing session runs the step as the last cached user, so a hand-over between roles can pass for the wrong role. The cost is one login for each role change.
 
 WAIT_ON_ALIAS_OR_ASSERTION — Wait for page data with `cy.wait('@alias')` on a `cy.intercept` alias, or with a retrying `should`, rather than a fixed `cy.wait(ms)`.
@@ -113,10 +113,9 @@ ID_OWNERSHIP_CHECK — Verify each runtime ID is assigned once to one instance, 
 ALIGNMENT_CHECK — Verify every UI assertion reads the same example instance that the API setup used.
 SOURCE_CHECK — Confirm every asserted value resolves to a constraint, named example field, `l10n` key, or `colours` key, with no orphan literals.
 SELECTOR_CHECK — Confirm selectors are global variables and no literal CSS strings remain.
-START_SESSION_FOR_TITLE_ROLE_CHECK — Confirm each USER_ROLE in the titles has an active `common__getSessionUI` call before its first step.
+START_SESSION_FOR_TITLE_ROLE_CHECK — Confirm each USER_ROLE in the titles has a session or login for that role before its first step.
 WAIT_ON_ALIAS_OR_ASSERTION_CHECK — Confirm no `cy.wait(ms)` and no commented-out `cy.intercept` remain, unless a `req.bugs` link explains the wait.
 REQ_METADATA_CHECK — Verify empty `req` fields are omitted, links sit in `refs`, bugs in `bugs`, and `note` adds meaning beyond the title.
 REQ_SCOPE_CHECK — Confirm each `req` field sits on the smallest true block and is not repeated on a child.
 COMMENT_CHECK — Verify no inline priority, Jira, bug, or TODO comment remains where a `req` field should carry it.
 READABILITY_CHECK — Verify examples are referenced directly, chains are flat, and every comment adds behaviour meaning.
-

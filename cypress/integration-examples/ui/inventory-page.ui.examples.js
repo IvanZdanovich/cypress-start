@@ -9,7 +9,6 @@ export const inventoryPage__examples = {
     secondAdded: _secondAdded,
     notAdded: _notAdded,
   },
-  headerProductIndex: utils.getRandomNumber(0, PRODUCT_COUNT),
   cartBadgeCounts: {
     empty: 0,
     oneProduct: 1,

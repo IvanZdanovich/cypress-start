@@ -82,7 +82,6 @@ function setupScreenshotOrdering(on, config) {
  */
 const baseConfig = {
   watchForFileChanges: false,
-  allowCypressEnv: false,
   e2e: {
     // testIsolation: false,
     trashAssetsBeforeRuns: false,

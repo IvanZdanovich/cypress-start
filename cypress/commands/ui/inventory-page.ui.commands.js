@@ -31,7 +31,13 @@ Cypress.Commands.add('inventoryPage__verifyProductImages', () => {
   });
 });
 
-Cypress.Commands.add('inventoryPage__collectAndAddProductsToCart', (indices, chosenProducts, buggyProductData) => {
+/**
+ * Adds the products at `indices` to the cart and yields what each card showed: `[{ title, description, price }]`.
+ * The mistitled product (BUG-INVENTORY-001) is recorded under its correct title with no description.
+ * The command owns the list it builds; the spec stores the yielded value.
+ */
+Cypress.Commands.add('inventoryPage__collectAndAddProductsToCart', (indices, buggyProductData) => {
+  const chosenProducts = [];
   cy.wrap(indices).each((index) => {
     cy.get(inventoryPage.cards)
       .eq(index)
@@ -52,4 +58,5 @@ Cypress.Commands.add('inventoryPage__collectAndAddProductsToCart', (indices, cho
         cy.get(inventoryPage.card.add).click();
       });
   });
+  return cy.then(() => chosenProducts);
 });

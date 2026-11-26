@@ -28,7 +28,7 @@ Each one raises maintenance cost without improving software quality.
 This framework automates requirements directly and splits each requirement into three layers:
 
 | Layer       | Location                                                 | Holds                                                   |
-|-------------|----------------------------------------------------------|---------------------------------------------------------|
+| ----------- | -------------------------------------------------------- | ------------------------------------------------------- |
 | Constraints | `cypress/constants/{api,ui}/*.constraints.js`            | Boundaries, formats, enums, and domain constants        |
 | Examples    | `cypress/integration-examples/`, `cypress/e2e-examples/` | Named test-data instances built from constraints        |
 | Specs       | `cypress/integration/`, `cypress/e2e/`                   | Given/When/Then tests, one `it` per requirement outcome |
@@ -76,28 +76,28 @@ Feature: Login
 // login.steps.js
 Given('the user is on the login page', () => cy.visit('/'));
 When('the user enters valid credentials', () => {
-    cy.get('#username').type('standardUser');
-    cy.get('#password').type('password');
+  cy.get('#username').type('standardUser');
+  cy.get('#password').type('password');
 });
 When('clicks the login button', () => cy.get('#login').click());
 Then('the user should be navigated to the Inventory page', () => {
-    cy.url().should('include', '/inventory');
+  cy.url().should('include', '/inventory');
 });
 ```
 
 **This framework — same Gherkin language, one file:**
 
 ```javascript
-describe('LoginPage: Given STANDARD user on Login page', {testIsolation: false}, () => {
-    context('LoginPage.STANDARD: When user logs in with valid credentials', () => {
-        before(() => {
-            cy.visit('/');
-            cy.loginPage__logIn(standardUser);
-        });
-        it('LoginPage.STANDARD: Then user is navigated to Inventory page', () => {
-            cy.url().should('eq', urls.pages.inventory);
-        });
+describe('LoginPage: Given STANDARD user on Login page', { testIsolation: false }, () => {
+  context('LoginPage.STANDARD: When user logs in with valid credentials', () => {
+    before(() => {
+      cy.visit('/');
+      cy.loginPage__logIn(standardUser);
     });
+    it('LoginPage.STANDARD: Then user is navigated to Inventory page', () => {
+      cy.url().should('eq', urls.pages.inventory);
+    });
+  });
 });
 ```
 
@@ -138,25 +138,25 @@ Often the only real job such a class does is to hold locator strings. A plain ob
 ```javascript
 // login-page.js
 class LoginPage {
-    usernameInput = '#username';
-    passwordInput = '#password';
-    loginButton = '#login';
+  usernameInput = '#username';
+  passwordInput = '#password';
+  loginButton = '#login';
 
-    navigate() {
-        cy.visit('/');
-    }
+  navigate() {
+    cy.visit('/');
+  }
 
-    enterUsername(username) {
-        cy.get(this.usernameInput).type(username);
-    }
+  enterUsername(username) {
+    cy.get(this.usernameInput).type(username);
+  }
 
-    enterPassword(password) {
-        cy.get(this.passwordInput).type(password);
-    }
+  enterPassword(password) {
+    cy.get(this.passwordInput).type(password);
+  }
 
-    clickLogin() {
-        cy.get(this.loginButton).click();
-    }
+  clickLogin() {
+    cy.get(this.loginButton).click();
+  }
 }
 
 export default new LoginPage();
@@ -166,15 +166,15 @@ import loginPage from './login-page';
 import inventoryPage from './inventory-page';
 
 context('LoginPage: When user logs in with valid credentials', () => {
-    before(() => {
-        loginPage.navigate();
-        loginPage.enterUsername('user');
-        loginPage.enterPassword('pass');
-        loginPage.clickLogin();
-    });
-    it('LoginPage: Then user is navigated to Inventory page', () => {
-        inventoryPage.getTitle().should('contain', 'Products');
-    });
+  before(() => {
+    loginPage.navigate();
+    loginPage.enterUsername('user');
+    loginPage.enterPassword('pass');
+    loginPage.clickLogin();
+  });
+  it('LoginPage: Then user is navigated to Inventory page', () => {
+    inventoryPage.getTitle().should('contain', 'Products');
+  });
 });
 ```
 
@@ -183,28 +183,28 @@ context('LoginPage: When user logs in with valid credentials', () => {
 ```javascript
 // cypress/selectors/selectors.js — plain objects, exposed as globals in cypress/support/e2e.js
 const loginPage = {
-    username: '[data-test=username]',
-    password: '[data-test=password]',
-    login: '[data-test="login-button"]',
+  username: '[data-test=username]',
+  password: '[data-test=password]',
+  login: '[data-test="login-button"]',
 };
 
 // cypress/commands/ui/login-page.ui.commands.js — only reused multi-step flows become commands
 Cypress.Commands.add('loginPage__logIn', (user) => {
-    const {username, password} = user;
-    cy.get(loginPage.username).type(username, {delay: 0});
-    cy.get(loginPage.password).type(password, {log: false, delay: 0});
-    cy.get(loginPage.login).click();
+  const { username, password } = user;
+  cy.get(loginPage.username).type(username, { delay: 0 });
+  cy.get(loginPage.password).type(password, { log: false, delay: 0 });
+  cy.get(loginPage.login).click();
 });
 
 // cypress/integration/ui/login-page.ui.spec.js — no imports: selectors, urls, and l10n are globals
 context('LoginPage.STANDARD: When user logs in with valid credentials', () => {
-    before(() => {
-        cy.visit('/');
-        cy.loginPage__logIn(standardUser);
-    });
-    it('LoginPage.STANDARD: Then user is navigated to Inventory page', () => {
-        cy.url().should('eq', urls.pages.inventory);
-    });
+  before(() => {
+    cy.visit('/');
+    cy.loginPage__logIn(standardUser);
+  });
+  it('LoginPage.STANDARD: Then user is navigated to Inventory page', () => {
+    cy.url().should('eq', urls.pages.inventory);
+  });
 });
 ```
 
@@ -216,7 +216,7 @@ The framework separates concerns directly:
 - Every abstraction is treated as a cost, not as an automatic improvement.
 
 | Concern     | POM                              | This framework                                     |
-|-------------|----------------------------------|----------------------------------------------------|
+| ----------- | -------------------------------- | -------------------------------------------------- |
 | Selectors   | Class fields                     | Global objects in `cypress/selectors/selectors.js` |
 | Actions     | A method per click or type       | Inline Cypress calls; commands for reused flows    |
 | Navigation  | A `navigate()` method per page   | `cy.visit()` with `urls.pages.*`                   |
@@ -286,7 +286,7 @@ another abstraction layer. In this framework:
 Test automation is software, but it is not product software, and it has different goals.
 
 | Product code is optimized for | Automation code is optimized for |
-|-------------------------------|----------------------------------|
+| ----------------------------- | -------------------------------- |
 | Reusability                   | Fast feedback                    |
 | Extensibility                 | Readability                      |
 | Long-term feature growth      | Reliability                      |
@@ -312,12 +312,12 @@ Each `it` verifies one outcome. Setup and the action under test run in `before` 
 
 ```javascript
 it('Should display correct cart page', () => {
-    cy.get(headerComp.openCart).click();
-    cy.url().should('eq', urls.pages.cart);
-    cy.get(cartPage.title).should('have.text', l10n['cartPage.title']);
-    cy.get(cartPage.items).should('not.exist');
-    cy.get(cartPage.checkout).should('have.text', l10n['cartPage.checkout']).and('be.enabled');
-    cy.get(footerComp.linkedin).should('have.attr', 'href', urls.external.linkedin);
+  cy.get(headerComp.openCart).click();
+  cy.url().should('eq', urls.pages.cart);
+  cy.get(cartPage.title).should('have.text', l10n['cartPage.title']);
+  cy.get(cartPage.items).should('not.exist');
+  cy.get(cartPage.checkout).should('have.text', l10n['cartPage.checkout']).and('be.enabled');
+  cy.get(footerComp.linkedin).should('have.attr', 'href', urls.external.linkedin);
 });
 ```
 
@@ -327,24 +327,24 @@ The first failed assertion stops the test. Later checks never run, and the repor
 
 ```javascript
 context('CartPage.STANDARD: When user visits the page', () => {
-    before(() => {
-        cy.get(headerComp.openCart).click();
-    });
-    it('CartPage.STANDARD: Then Cart page URL should be displayed', () => {
-        cy.url().should('eq', urls.pages.cart);
-    });
-    it('CartPage.STANDARD: Then Cart page title should be displayed', () => {
-        cy.get(cartPage.title).should('have.text', l10n['cartPage.title']);
-    });
-    it('CartPage.STANDARD: Then no items should be displayed', () => {
-        cy.get(cartPage.items).should('not.exist');
-    });
-    it('CartPage.STANDARD: Then Checkout button is displayed', () => {
-        cy.get(cartPage.checkout).should('have.text', l10n['cartPage.checkout']).and('be.visible').and('be.enabled');
-    });
-    it('CartPage.Footer.STANDARD: Then LinkedIn icon with link should be displayed', () => {
-        cy.get(footerComp.linkedin).should('have.attr', 'href', urls.external.linkedin).and('be.visible');
-    });
+  before(() => {
+    cy.get(headerComp.openCart).click();
+  });
+  it('CartPage.STANDARD: Then Cart page URL should be displayed', () => {
+    cy.url().should('eq', urls.pages.cart);
+  });
+  it('CartPage.STANDARD: Then Cart page title should be displayed', () => {
+    cy.get(cartPage.title).should('have.text', l10n['cartPage.title']);
+  });
+  it('CartPage.STANDARD: Then no items should be displayed', () => {
+    cy.get(cartPage.items).should('not.exist');
+  });
+  it('CartPage.STANDARD: Then Checkout button is displayed', () => {
+    cy.get(cartPage.checkout).should('have.text', l10n['cartPage.checkout']).and('be.visible').and('be.enabled');
+  });
+  it('CartPage.Footer.STANDARD: Then LinkedIn icon with link should be displayed', () => {
+    cy.get(footerComp.linkedin).should('have.attr', 'href', urls.external.linkedin).and('be.visible');
+  });
 });
 ```
 
@@ -367,12 +367,12 @@ All tests in one file share browser state. Limiting a file to one page or compon
 
 ```javascript
 it('Then order confirmation is displayed', () => {
-    cy.visit(urls.pages.cart);
-    cy.get(cartPage.checkout).click();
-    cy.get(checkoutPage.firstName).type('John');
-    cy.get(checkoutPage.lastName).type('Doe');
-    cy.get(checkoutPage.continue).click();
-    cy.get(checkoutPage.title).should('be.visible');
+  cy.visit(urls.pages.cart);
+  cy.get(cartPage.checkout).click();
+  cy.get(checkoutPage.firstName).type('John');
+  cy.get(checkoutPage.lastName).type('Doe');
+  cy.get(checkoutPage.continue).click();
+  cy.get(checkoutPage.title).should('be.visible');
 });
 ```
 
@@ -381,13 +381,13 @@ it('Then order confirmation is displayed', () => {
 ```javascript
 // cypress/integration/ui/checkout-page.ui.spec.js (example layout; this spec is not in the repo yet)
 context('CheckoutPage.STANDARD: When user submits valid delivery info', () => {
-    before(() => {
-        cy.checkoutPage__fillDeliveryInfo(examples.deliveryInfo);
-        cy.get(checkoutPage.continue).click();
-    });
-    it('CheckoutPage.STANDARD: Then Checkout Overview page title is displayed', () => {
-        cy.get(checkoutPage.title).should('have.text', l10n['checkoutOverviewPage.title']);
-    });
+  before(() => {
+    cy.checkoutPage__fillDeliveryInfo(examples.deliveryInfo);
+    cy.get(checkoutPage.continue).click();
+  });
+  it('CheckoutPage.STANDARD: Then Checkout Overview page title is displayed', () => {
+    cy.get(checkoutPage.title).should('have.text', l10n['checkoutOverviewPage.title']);
+  });
 });
 ```
 
@@ -400,7 +400,7 @@ for example `purchasing.complete-purchase.ui.spec.js`, with titles prefixed by t
 Fixed names let tools check structure instead of people, and let anyone find a file or command by pattern.
 
 | Item                 | Pattern                                                                            |
-|----------------------|------------------------------------------------------------------------------------|
+| -------------------- | ---------------------------------------------------------------------------------- |
 | UI `describe` title  | `Page.Component: Given preconditions`                                              |
 | UI `context` title   | `Page.Component.USER_ROLE: When action`                                            |
 | UI `it` title        | `Page.Component.USER_ROLE: Then expected result`                                   |
@@ -409,8 +409,8 @@ Fixed names let tools check structure instead of people, and let anyone find a f
 | Integration UI spec  | `cypress/integration/ui/<page-name>.ui.spec.js`                                    |
 | Integration API spec | `cypress/integration/api/<domain>[.<scenario>].api.spec.js`                        |
 | E2E spec             | `cypress/e2e/ui/<workflow-name>.ui.spec.js`                                        |
-| UI command           | `page__action`, for example `loginPage__logIn`                                     |
-| API command          | `resource__action__METHOD`, for example `restfullBooker__getAuthToken__POST`       |
+| UI command           | `<page>__<action>`, for example `loginPage__logIn`                                 |
+| API command          | `<resource>__<action>__<METHOD>`, for example `restfulBooker__getAuthToken__POST`  |
 
 Custom ESLint rules enforce these patterns on every `npm run lint` and pre-commit check:
 
@@ -426,7 +426,7 @@ Each value has one source, so a change is made once and applies everywhere. A li
 and hides which rule it checks.
 
 | Value                       | Source                                                              |
-|-----------------------------|---------------------------------------------------------------------|
+| --------------------------- | ------------------------------------------------------------------- |
 | Boundaries and domain rules | `cypress/constants/{api,ui}/*.constraints.js`                       |
 | Test data instances         | `cypress/integration-examples/`, `cypress/e2e-examples/`            |
 | UI text                     | `l10n['page.key']`, loaded for the `LANGUAGE` of the run            |
@@ -439,12 +439,12 @@ verifies any language or theme without changes.
 Titles state what a value means; assertions use the constant:
 
 ```javascript
-import {PRICE} from '../../constants/api/rb.booking.api.constraints';
+import { PRICE } from '../../constants/api/rb.booking.api.constraints';
 
 context('RestfulBooker.Booking.Create.POST: When booking with minimal price is provided', () => {
-    it('RestfulBooker.Booking.Create.POST: Then created booking has minimal price', () => {
-        expect(response.body.booking.totalprice).to.eq(PRICE.MIN);
-    });
+  it('RestfulBooker.Booking.Create.POST: Then created booking has minimal price', () => {
+    expect(response.body.booking.totalprice).to.eq(PRICE.MIN);
+  });
 });
 ```
 
@@ -459,8 +459,8 @@ suite still covers the whole range.
 const _indicesOfProducts = utils.generateArrayOfRandomIndices(utils.getRandomNumber(1, PRODUCT_COUNT), PRODUCT_COUNT - 1);
 
 export const cartPage__examples = {
-    indicesOfProducts: _indicesOfProducts,
-    removedProductIndex: utils.getRandomNumber(0, _indicesOfProducts.length),
+  indicesOfProducts: _indicesOfProducts,
+  removedProductIndex: utils.getRandomNumber(0, _indicesOfProducts.length),
 };
 ```
 
@@ -526,13 +526,11 @@ needs a manual check, and what is still pending.
 
 ```javascript
 context('CartPage.STANDARD: When user visits the page', () => {
-    it('CartPage.STANDARD: Then Cart page URL should be displayed', () => {
-        cy.url().should('eq', urls.pages.cart);
-    });
-    it.skip('CartPage.Footer.STANDARD: Then Terms Of Service link should be displayed', {req: {bugs: ['BUG-FOOTER-002']}}, () => {
-    });
-    it.skip('CartPage.STANDARD: Then cart items are restored after reload', () => {
-    });
+  it('CartPage.STANDARD: Then Cart page URL should be displayed', () => {
+    cy.url().should('eq', urls.pages.cart);
+  });
+  it.skip('CartPage.Footer.STANDARD: Then Terms Of Service link should be displayed', { req: { bugs: ['BUG-FOOTER-002'] } }, () => {});
+  it.skip('CartPage.STANDARD: Then cart items are restored after reload', () => {});
 });
 ```
 
@@ -550,7 +548,7 @@ and drifts from the block it describes.
 The optional config is `{ req: { p, preconditions, refs, bugs, note } }`:
 
 | Field           | Value                                                   |
-|-----------------|---------------------------------------------------------|
+| --------------- | ------------------------------------------------------- |
 | `p`             | `'P1'` or `'P3'`; omit for `'P2'`, the default          |
 | `preconditions` | Non-empty array of strings describing required state    |
 | `refs`          | Non-empty array of HTTP or HTTPS links, such as tickets |

@@ -32,6 +32,7 @@
  *
  *   context('Second', () => { ... });
  */
+const { isSpecFile } = require('./_spec-files.js');
 
 const HOOKS = new Set(['before', 'beforeEach', 'after', 'afterEach']);
 const TESTS = new Set(['it', 'test', 'specify']);
@@ -95,8 +96,7 @@ module.exports = {
   },
 
   create(context) {
-    const filename = context.filename || context.getFilename?.() || '';
-    if (!filename.endsWith('.spec.js')) return {};
+    if (!isSpecFile(context.filename)) return {};
 
     const sourceCode = context.sourceCode || context.getSourceCode();
     const fullText = sourceCode.getText();

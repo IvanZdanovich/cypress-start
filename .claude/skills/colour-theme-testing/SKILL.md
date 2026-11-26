@@ -31,12 +31,12 @@ LEAVE_ACTIVE_MAP_GENERATED — Leave `cypress/colours/colours.json` to the gener
 Pretest copies the `COLOUR_THEME` theme file there through `node scripts/colours.js activate` and exposes it as the global `colours`. A hand edit is lost on the next run.
 
 REGENERATE_TYPES_AFTER_CHANGE — Regenerate `cypress/support/colours.d.ts` with `npm run colours:gen-types` after any add, remove, rename, or sync.
-It builds the `ColourKey` union from `default-theme-colours.json`, so a bad key becomes a type error. Stale types let a removed key compile. Pretest also runs it.
+It builds the `ColourKey` union from `default-theme-colours.json`, so the editor completes and flags keys (`checkJs` is off, so nothing fails at build time). At run time `cypress/support/strict-map.js` makes a read of an unknown key throw. Stale types let a removed key compile. Pretest also runs it.
 
 ADD_KEY_FOR_NEW_COLOUR — Add a key when a spec needs a new colour or asserts a literal `rgb(…)` or hex value, then replace the literal.
 A literal skips the theme and breaks when the app changes that colour.
 
-FIX_MISSING_KEY — Fix a reference that shows a type error or returns undefined by adding the key or correcting the name.
+FIX_MISSING_KEY — Fix a reference that throws `unknown key` or shows an editor warning by adding the key or correcting the name.
 Otherwise the assertion compares the element against undefined and fails for a reason unrelated to the colour.
 
 UPDATE_VALUE_ON_APP_CHANGE — Update the value in the theme file when the app changes a colour, and split the key when its meaning splits.

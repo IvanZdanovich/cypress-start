@@ -3,7 +3,7 @@ import { PRICE_DECIMAL_PLACES } from '../../constants/ui/checkout-overview-page.
 
 describe('CompletePurchase: Given No preconditions', { testIsolation: false }, () => {
   let standardUser;
-  const chosenProducts = [];
+  let chosenProducts;
 
   before(() => {
     cy.common__getUserDataByRole(userRoles.STANDARD).then((user) => {
@@ -21,7 +21,9 @@ describe('CompletePurchase: Given No preconditions', { testIsolation: false }, (
 
   context('CompletePurchase.STANDARD: When user adds multiple products to the shopping cart', () => {
     before(() => {
-      cy.inventoryPage__collectAndAddProductsToCart(examples.indicesOfProducts, chosenProducts, examples.buggyProductData);
+      cy.inventoryPage__collectAndAddProductsToCart(examples.indicesOfProducts, examples.buggyProductData).then((products) => {
+        chosenProducts = products;
+      });
       cy.get(headerComp.openCart).click();
     });
     it('CompletePurchase.STANDARD: Then all selected products should appear in the cart with correct titles, descriptions and prices', () => {

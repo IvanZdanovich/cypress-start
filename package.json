@@ -37,6 +37,8 @@
     "sync:l10n": "node scripts/l10n.js sync",
     "sync": "node scripts/colours.js sync && node scripts/l10n.js sync",
     "lint": "eslint . --format stylish --fix",
+    "test:rules": "node --test eslint-plugin-custom-rules/__tests__",
+    "validate": "node scripts/validate-guidance.js",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "hooks:setup": "node scripts/setup-git-hooks.js",

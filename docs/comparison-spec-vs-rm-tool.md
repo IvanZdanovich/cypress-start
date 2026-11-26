@@ -2,14 +2,14 @@
 
 Two ways to keep requirements, test cases, and bugs in sync. This picks between them.
 
-- **CES — the constraint-example-spec approach** this project uses. The executable spec *is*
+- **CES — the constraint-example-spec approach** this project uses. The executable spec _is_
   the requirement of record. A value lives in one layer and every other layer imports it:
   boundary in a constraint, named data in an example, requirement in a spec title + assertion.
   Bugs live in an issue tracker and are referenced from the spec via `req.bugs`.
   See [Constraints → Examples → Specs](constraints-examples-specs-approach.md).
 - **RM — a traditional requirements-management tool** (Jira + Xray, Zephyr, DOORS, Polarion).
   Requirements, test cases, and defects are separate records linked by a traceability matrix.
-  The automated test is a *further* record, mapped back to the test-case record by a sync plugin.
+  The automated test is a _further_ record, mapped back to the test-case record by a sync plugin.
   One platform holds everything; humans keep the links current.
 
 The rest of this page compares them on the dimensions where they actually diverge: where a fact
@@ -23,7 +23,7 @@ Every downstream difference follows from one choice — **single owner vs. copie
   constraint file; the example composes its payload from that constant; the spec title and
   assertion read the same constant. One value, three referencing layers, zero copies.
 - **RM**: the same fact is restated in the requirement record, again in the test-case steps,
-  again in the automated test, and the matrix records that they *should* agree. Four copies plus
+  again in the automated test, and the matrix records that they _should_ agree. Four copies plus
   a link asserting they match.
 
 CES trades away a shared, non-engineer-editable platform to buy this: a fact cannot disagree
@@ -35,13 +35,13 @@ This is the sharpest divide, and the reason CES exists.
 
 - **RM — curated.** Traceability is a maintained artefact: a matrix of requirement IDs ↔
   test-case IDs ↔ defect IDs. It is only as true as the last person to update it. When a
-  requirement changes but the matrix does not, coverage *looks* complete while a link is stale —
+  requirement changes but the matrix does not, coverage _looks_ complete while a link is stale —
   a silent, invisible gap.
 - **CES — structural.** Traceability is a side effect of how the code is wired. A boundary
   value flows constraint → example → spec by `import`; the chain is the dependency graph, not a
   separate document. Removing or renaming a constant breaks every import that still uses it, and
   the [custom ESLint rules](eslint-custom-rules.md) check that each spec title belongs to the
-  registered application structure. A literal that appears mid-chain with no owning layer is an *orphan*, which the spec
+  registered application structure. A literal that appears mid-chain with no owning layer is an _orphan_, which the spec
   rules forbid and review rejects.
 
 The practical consequence: in RM, "is every requirement tested?" is answered by trusting the
@@ -60,7 +60,7 @@ linked records, so each copy must be touched and re-synced.
 Counts are **CES** vs **RM**:
 
 | Change                                      | CES      | RM       |
-|---------------------------------------------|----------|----------|
+| ------------------------------------------- | -------- | -------- |
 | Add a requirement                           | 2        | 6        |
 | Change a requirement (e.g. expected result) | 1        | 4        |
 | Remove a requirement                        | 2        | 5        |
@@ -105,7 +105,7 @@ approaches handle most differently.
 - **RM** stores the same fact in several records and relies on discipline to keep them equal.
   Every change is an opportunity for one copy to be updated and the others missed. The matrix
   still shows a link, so the drift is invisible until someone reads both records side by side.
-- **CES** has nothing to drift *to*: a fact exists once and is imported, so a change is applied
+- **CES** has nothing to drift _to_: a fact exists once and is imported, so a change is applied
   at the source and observed everywhere. The only "drift" possible is an orphan literal in a
   spec, which the spec rules forbid. Drift risk is bounded by structure, not managed by process.
 
@@ -130,12 +130,12 @@ such dependency: results are a local artefact of the run.
 
 Both can produce a requirements report; they differ in where the report's truth lives.
 
-- **CES** builds the report *from the tests themselves* — titles form the Given/When/Then and
+- **CES** builds the report _from the tests themselves_ — titles form the Given/When/Then and
   `req` metadata carries priority, ticket refs, and bugs. `npm run report:signoff` joins them with
   the latest run results into an HTML checklist, and `npm run report:coverage` lists missing and
   skipped-only paths. Both are always current because the source and the report are the same
   artefact.
-- **RM** authors the report *in the platform*, from records that a human keeps aligned with the
+- **RM** authors the report _in the platform_, from records that a human keeps aligned with the
   tests. The dashboard is richer and non-engineer-friendly, but it is a second representation
   that can lag the code.
 

@@ -26,7 +26,7 @@ const mapBookingFields = (body) => {
  * @param {string} request.body.password - Password
  * @param {Object} [request.restOptions] - Additional Cypress request options
  */
-Cypress.Commands.add('restfullBooker__getAuthToken__POST', ({ body, restOptions = {} }) => {
+Cypress.Commands.add('restfulBooker__getAuthToken__POST', ({ body, restOptions = {} }) => {
   const { username, password } = body;
 
   return cy.request({
@@ -49,7 +49,7 @@ Cypress.Commands.add('restfullBooker__getAuthToken__POST', ({ body, restOptions 
  * @param {Object} request.body - Booking data
  * @param {Object} [request.restOptions] - Additional Cypress request options
  */
-Cypress.Commands.add('restfullBooker__createBooking__POST', ({ body, restOptions = {} }) => {
+Cypress.Commands.add('restfulBooker__createBooking__POST', ({ body, restOptions = {} }) => {
   const mappedBody = mapBookingFields(body);
 
   return cy.request({
@@ -72,7 +72,7 @@ Cypress.Commands.add('restfullBooker__createBooking__POST', ({ body, restOptions
  * @param {string} [request.qs.checkin] - Filter by checkin date (YYYY-MM-DD)
  * @param {string} [request.qs.checkout] - Filter by checkout date (YYYY-MM-DD)
  */
-Cypress.Commands.add('restfullBooker__getBookingIds__GET', ({ qs: params = {} } = {}) => {
+Cypress.Commands.add('restfulBooker__getBookingIds__GET', ({ qs: params = {} } = {}) => {
   const filteredParams = {};
 
   if (params.firstname !== undefined) filteredParams.firstname = params.firstname;
@@ -96,7 +96,7 @@ Cypress.Commands.add('restfullBooker__getBookingIds__GET', ({ qs: params = {} } 
  * @param {number|string} request.bookingId - Booking ID
  * @param {Object} [request.restOptions] - Additional Cypress request options
  */
-Cypress.Commands.add('restfullBooker__getBookingById__GET', ({ bookingId, restOptions = {} }) => {
+Cypress.Commands.add('restfulBooker__getBookingById__GET', ({ bookingId, restOptions = {} }) => {
   return cy.request({
     method: 'GET',
     url: `${urls.api.booking}/${bookingId}`,
@@ -116,7 +116,7 @@ Cypress.Commands.add('restfullBooker__getBookingById__GET', ({ bookingId, restOp
  * @param {Object} request.body - Complete booking data
  * @param {Object} [request.restOptions] - Additional Cypress request options
  */
-Cypress.Commands.add('restfullBooker__updateBooking__PUT', ({ token, bookingId, body, restOptions = {} }) => {
+Cypress.Commands.add('restfulBooker__updateBooking__PUT', ({ token, bookingId, body, restOptions = {} }) => {
   const mappedBody = mapBookingFields(body);
 
   return cy.request({
@@ -140,7 +140,7 @@ Cypress.Commands.add('restfullBooker__updateBooking__PUT', ({ token, bookingId, 
  * @param {Object} request.body - Partial booking data to update
  * @param {Object} [request.restOptions] - Additional Cypress request options
  */
-Cypress.Commands.add('restfullBooker__partialUpdateBooking__PATCH', ({ token, bookingId, body, restOptions = {} }) => {
+Cypress.Commands.add('restfulBooker__partialUpdateBooking__PATCH', ({ token, bookingId, body, restOptions = {} }) => {
   const mappedBody = mapBookingFields(body);
 
   return cy.request({
@@ -163,7 +163,7 @@ Cypress.Commands.add('restfullBooker__partialUpdateBooking__PATCH', ({ token, bo
  * @param {number|string} request.bookingId - Booking ID
  * @param {Object} [request.restOptions] - Additional Cypress request options
  */
-Cypress.Commands.add('restfullBooker__deleteBooking__DELETE', ({ token, bookingId, restOptions = {} }) => {
+Cypress.Commands.add('restfulBooker__deleteBooking__DELETE', ({ token, bookingId, restOptions = {} }) => {
   return cy.request({
     method: 'DELETE',
     url: `${urls.api.booking}/${bookingId}`,
@@ -181,7 +181,7 @@ Cypress.Commands.add('restfullBooker__deleteBooking__DELETE', ({ token, bookingI
  * @param {string} token - Authentication token
  * @param {Object} testDataCollection - Test data object with bookings to delete
  */
-Cypress.Commands.add('restfullBooker__bulkDelete__DELETE', (token, testDataCollection) => {
+Cypress.Commands.add('restfulBooker__bulkDelete__DELETE', (token, testDataCollection) => {
   const bookingsToQuery = [];
 
   // Helper to extract firstname/lastname from nested test data
@@ -206,10 +206,10 @@ Cypress.Commands.add('restfullBooker__bulkDelete__DELETE', (token, testDataColle
 
   // For each booking identifier, search and delete
   bookingsToQuery.forEach((identifier) => {
-    cy.restfullBooker__getBookingIds__GET({ qs: identifier }).then((response) => {
+    cy.restfulBooker__getBookingIds__GET({ qs: identifier }).then((response) => {
       if (response.status === 200 && response.body.length > 0) {
         response.body.forEach((booking) => {
-          cy.restfullBooker__deleteBooking__DELETE({ token, bookingId: booking.bookingid, restOptions: { failOnStatusCode: false } }).then((deleteResponse) => {
+          cy.restfulBooker__deleteBooking__DELETE({ token, bookingId: booking.bookingid, restOptions: { failOnStatusCode: false } }).then((deleteResponse) => {
             if (deleteResponse.status === 201) {
               cy.log(`Successfully deleted booking ID: ${booking.bookingid}`);
             }

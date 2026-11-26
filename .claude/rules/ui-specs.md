@@ -25,8 +25,8 @@ API commands  cypress/commands/api/<module-or-aspect>.api.commands.js     setup 
 constraints   cypress/constants/{api,ui}/<page-or-module-name>.{api,ui}.constraints.js
 ```
 
-NEST_CONTEXTS_IN_DESCRIBE — Nest one `describe`, then sequential `context` blocks, then `it` blocks.
-This shape lets the report read as the page states and user actions under test.
+NEST_CONTEXTS_IN_DESCRIBE — Nest exactly one `describe` per file, then sequential `context` blocks, then `it` blocks.
+This shape lets the report read as the page states and user actions under test. A second top-level `describe` is a second scenario: give it its own spec file. `custom/enforce-single-describe` reports it, and an `it` outside a `context`.
 
 DISABLE_TEST_ISOLATION — Disable isolation with `{ testIsolation: false }` on `describe` so the token, session, and created data persist across contexts.
 Default isolation clears them and forces repeated setup.
@@ -76,22 +76,22 @@ Aliases and nesting make the asserted source and command order harder to audit.
 SOURCE_ASSERTED_VALUES — Source boundaries from constraints, displayed data from named examples, UI text from `l10n`, and theme colours from `colours`.
 Inline literals are allowed only for Cypress chainer names, attribute names, or structural states. An inline value drifts from its source and hides which rule it verifies.
 
-USE_GLOBAL_SELECTORS — Use global selector variables such as `commonUI` or page objects, named `elementPurposeElementType`, never literal CSS strings.
+USE_GLOBAL_SELECTORS — Use global selector variables such as `cartPage` or `headerComp`, named `elementPurposeElementType`, never literal CSS strings.
 A literal breaks without warning when the selector changes, while purpose names stay valid when the markup changes.
 
 SCOPE_ASSERTIONS_TO_PARENT — Scope assertions within the parent element of the component under test when practical.
 A page-wide query can match a twin element elsewhere and pass for the wrong reason.
 
-EXTRACT_REUSED_INTERACTIONS — Extract reused multi-step UI interactions into `pageName__action` or `componentName__action` commands.
+EXTRACT_REUSED_INTERACTIONS — Extract reused multi-step UI interactions into `<pageName>__<action>` or `<componentName>__<action>` commands.
 One-off `.click()`, `.type()`, `.clear()`, and simple assertions stay inline. The cost is a command file to maintain.
 
-REUSE_COMMON_UI_COMMANDS — Reuse the shared widget commands in `cypress/commands/ui/common.ui.commands.js`, such as `common__selectCompany`, `common__verifyToast`, and `common__pickDate`.
-Inline copies of company selection, toasts, or date pickers miss the timing fixes in the shared command and fail at random. The cost is reading the common file before writing a step.
+REUSE_COMPONENT_COMMANDS — Reuse the shared component commands, such as `headerComp__resetAppState` and `headerComp__verifyCartBadge` in `cypress/commands/ui/header-comp.ui.commands.js` or `footerComp__verifyCopyright`.
+Inline copies of a shared flow miss the timing fixes in the command and fail at random. The cost is reading the component file before writing a step.
 
-START_SESSION_FOR_TITLE_ROLE — Start the session with `cy.common__getSessionUI(userRoles.<ROLE>)` in the `before` hook of the first context for each role in the titles.
+START_SESSION_FOR_TITLE_ROLE — Start a session for each role in the titles in the `before` hook of its first context, with `cy.common__getSessionUI(userRoles.<ROLE>)` or by logging in through `cy.loginPage__logIn`.
 A missing or commented-out session runs the spec as the last cached user, so a role title can pass for another role. The cost is one login for each role change.
 
-OPEN_PAGE_WITH_UI_URLS — Open the page under test with `cy.visit(uiUrls.<page>)`, and click through menus only when navigation is the behaviour under test.
+OPEN_PAGE_WITH_PAGE_URLS — Open the page under test with `cy.visit(urls.pages.<page>)`, and click through menus only when navigation is the behaviour under test.
 A chain of menu clicks breaks every page spec when the menu changes, although the page itself still works. The cost is a separate context for navigation coverage.
 
 RESTORE_STATE_IN_AFTER — Restore in the context `after` hook any page state the next context does not expect, such as an open dropdown or a typed filter.
@@ -117,12 +117,11 @@ CLEANUP_CHECK — Confirm `before` and `after` both run API cleanup by the name 
 ID_OWNERSHIP_CHECK — Verify each runtime ID is assigned once to one instance, and any second assignment of that value is a getter instead.
 SOURCE_CHECK — Confirm every asserted value resolves to a constraint, named example field, `l10n` key, or `colours` key, with no orphan literals.
 SELECTOR_CHECK — Confirm selectors are global variables and no literal CSS strings remain.
-START_SESSION_FOR_TITLE_ROLE_CHECK — Confirm each USER_ROLE in the titles has an active `common__getSessionUI` call for that role before its first context.
-OPEN_PAGE_WITH_UI_URLS_CHECK — Verify every context that opens the page uses `cy.visit(uiUrls...)`, unless its title names navigation as the behaviour.
+START_SESSION_FOR_TITLE_ROLE_CHECK — Confirm each USER_ROLE in the titles has a session or login for that role before its first context.
+OPEN_PAGE_WITH_PAGE_URLS_CHECK — Verify every context that opens the page uses `cy.visit(urls.pages...)` or `cy.visit('/')`, unless its title names navigation as the behaviour.
 WAIT_ON_ALIAS_OR_ASSERTION_CHECK — Confirm no `cy.wait(ms)` and no commented-out `cy.intercept` remain, unless a `req.bugs` link explains the wait.
 KEEP_RUNTIME_VALUES_IN_SPEC_CHECK — Verify the spec writes nothing to the examples object except runtime entity IDs.
 REQ_METADATA_CHECK — Verify empty `req` fields are omitted, links sit in `refs`, bugs in `bugs`, and `note` adds meaning beyond the title.
 REQ_SCOPE_CHECK — Confirm each `req` field sits on the smallest true block and is not repeated on a child.
 COMMENT_CHECK — Verify no inline priority, Jira, bug, or TODO comment remains where a `req` field should carry it.
 READABILITY_CHECK — Verify examples are referenced directly, chains are flat, and every comment adds behaviour meaning.
-
