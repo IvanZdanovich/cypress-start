@@ -40,7 +40,7 @@ describe('CompletePurchase: Given No preconditions', { testIsolation: false }, (
     it('CompletePurchase.STANDARD: Then user should see an order summary page with product details', () => {
       cy.cartPage__validateProductDetails(chosenProducts, examples.buggyProductData);
     });
-    it('CompletePurchase.STANDARD: Then user should see total price calculation', () => {
+    it('CompletePurchase.STANDARD: Then user should see total price calculation', { req: { bugs: ['BUG-PURCHASE-001'], note: 'Amounts are compared in cents: the page can show a raw floating-point item total.' } }, () => {
       cy.checkoutOverviewPage__validatePriceSummary(chosenProducts, PRICE_DECIMAL_PLACES);
     });
   });

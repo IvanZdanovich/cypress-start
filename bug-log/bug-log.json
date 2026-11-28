@@ -278,12 +278,12 @@
     "status": "Open",
     "description": "Floating-point precision error in checkout price calculation causes incorrect total display",
     "expectedBehavior": "Price calculations should handle floating-point arithmetic correctly with proper rounding to 2 decimal places",
-    "actualBehavior": "When multiple items are added to cart, the subtotal may have floating-point precision errors (e.g., 95.97000000000001 instead of 95.97)",
+    "actualBehavior": "The Checkout Overview page shows the raw floating-point sum, e.g. 'Item total: $59.980000000000004' for Sauce Labs Bike Light + Sauce Labs Fleece Jacket (6 of the 57 two-or-more product combinations).",
     "page": "Checkout Overview Page",
     "reproducible": true,
     "dateReported": "2025-11-07",
     "affectedFields": ["Item total", "Total price"],
-    "notes": "This is a common JavaScript floating-point arithmetic issue. The application should implement proper decimal handling (e.g., using toFixed(2) or a decimal library) to prevent precision errors in financial calculations. While the display may round correctly, the underlying calculation can still cause comparison failures in automated tests."
+    "notes": "This is a common JavaScript floating-point arithmetic issue. The application should implement proper decimal handling (e.g., using toFixed(2) or a decimal library) to prevent precision errors in financial calculations. While the display may round correctly, the underlying calculation can still cause comparison failures in automated tests. Confirmed on 2026-11-29: the defect is in the page, not only in test arithmetic. The price check used to skip itself in these cases; it now compares amounts in cents on every run and links this bug through req.bugs."
   },
   {
     "id": "BUG-CART-001",

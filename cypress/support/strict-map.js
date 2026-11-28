@@ -11,7 +11,8 @@ const PROBES = new Set(['then', 'toJSON', 'constructor', 'asymmetricMatch', '$$t
 export function strictMap(map, label) {
   return new Proxy(Object.freeze({ ...map }), {
     get(target, key) {
-      if (typeof key === 'symbol' || PROBES.has(key) || key in target) return target[key];
+      // Own keys only: `key in target` would also accept inherited names such as `toString`.
+      if (typeof key === 'symbol' || PROBES.has(key) || Object.hasOwn(target, key)) return target[key];
       throw new Error(`${label}: unknown key "${key}". Add it with the ${label} CLI or fix the reference.`);
     },
   });
