@@ -1,7 +1,7 @@
 # Colour theme testing
 
 Tests assert CSS colour values through the global `colours` map, never hardcoded `rgb(…)` strings. Keys are flat,
-dot-namespaced, and typed — a missing or renamed key is a dev-time error.
+dot-namespaced, and typed — a missing or renamed key is flagged in the editor and throws when a test reads it (`cypress/support/strict-map.js`).
 
 ```javascript
 cy.get(inventoryPage.card.add).should('have.css', 'background-color', colours['button.compliant']);
@@ -13,7 +13,7 @@ cy.get(inventoryPage.card.add).should('have.css', 'background-color', colours['b
   are the source files you edit.
 - `pretest` copies the `COLOUR_THEME`-selected file to the generated `cypress/colours/colours.json` (the global
   `colours` map) and regenerates `cypress/support/colours.d.ts` from the reference `default-theme-colours.json`, so the
-  typed key union is the complete, theme-independent key set — a missing or renamed key is a dev-time error (per-theme
+  typed key union is the complete, theme-independent key set — a missing or renamed key is flagged in the editor and throws when a test reads it (`cypress/support/strict-map.js`) (per-theme
   drift is reported by `npm run colours:validate` / `npm run sync:colours -- --check`).
 
 ```bash

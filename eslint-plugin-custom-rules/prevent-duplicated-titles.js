@@ -1,3 +1,4 @@
+const { isSpecFile } = require('./_spec-files.js');
 function getNodeTitle(node) {
   const arg = node.arguments[0];
   if (!arg) return null;
@@ -17,6 +18,7 @@ module.exports = {
     schema: [], // no options
   },
   create(context) {
+    if (!isSpecFile(context.filename)) return {};
     const globalTitles = new Set();
 
     function checkForDuplicate(node) {

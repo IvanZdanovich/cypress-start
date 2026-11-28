@@ -20,12 +20,12 @@ project, or to add its lint rules, parallel runner, reports, and Claude Code ski
 - [What Makes This Framework Different](#what-makes-this-framework-different)
 - [Features](#features)
 - [Running Tests](#running-tests)
-    - [Standard Test Run](#standard-test-run)
-    - [Parallel Test Execution](#parallel-test-execution)
-    - [Environment-Specific Test Run](#environment-specific-test-run)
-    - [Debug Mode](#debug-mode)
-    - [Docker Run](#docker-run)
-    - [GitHub Actions Workflow](#github-actions-workflow)
+  - [Standard Test Run](#standard-test-run)
+  - [Parallel Test Execution](#parallel-test-execution)
+  - [Environment-Specific Test Run](#environment-specific-test-run)
+  - [Debug Mode](#debug-mode)
+  - [Docker Run](#docker-run)
+  - [GitHub Actions Workflow](#github-actions-workflow)
 - [Reports](#reports)
 - [Other Commands](#other-commands)
 - [Documentation](#documentation)
@@ -333,14 +333,16 @@ Per-type coverage commands and flaky-test suppression commands are described in
 
 ## Other Commands
 
-| Command                                                                   | Purpose                                                         |
-| ------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `npm run l10n:add`, `l10n:remove`, `l10n:rename`, `l10n:list`             | Manage localization keys ([docs](docs/localization-testing.md)) |
-| `npm run colours:add`, `colours:remove`, `colours:rename`, `colours:list` | Manage colour keys ([docs](docs/colour-theme-testing.md))       |
-| `npm run l10n:validate`, `npm run colours:validate`                       | Check locale or theme files without writing                     |
-| `npm run sync`                                                            | Align locale and theme files: add missing keys and sort         |
-| `npm run format`, `npm run format:check`                                  | Format files with Prettier, or only check the formatting        |
-| `npm run hooks:setup`                                                     | Install the pre-commit hook                                     |
+| Command                                                                   | Purpose                                                            |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `npm run l10n:add`, `l10n:remove`, `l10n:rename`, `l10n:list`             | Manage localization keys ([docs](docs/localization-testing.md))    |
+| `npm run colours:add`, `colours:remove`, `colours:rename`, `colours:list` | Manage colour keys ([docs](docs/colour-theme-testing.md))          |
+| `npm run l10n:validate`, `npm run colours:validate`                       | Check locale or theme files without writing                        |
+| `npm run sync`                                                            | Align locale and theme files: add missing keys and sort            |
+| `npm run format`, `npm run format:check`                                  | Format files with Prettier, or only check the formatting           |
+| `npm run hooks:setup`                                                     | Install the pre-commit hook                                        |
+| `npm run test:rules`                                                      | Run the custom ESLint rule tests                                   |
+| `npm run validate`                                                        | Fail when docs or guidance cite a missing path, script, or command |
 
 ---
 

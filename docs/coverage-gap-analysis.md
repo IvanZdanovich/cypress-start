@@ -47,9 +47,9 @@ npm run report:coverage:check             # exits 1 when coverage is below 80%
 ## How it works
 
 1. **Load expected structure** from JSON files:
-    - `app-structure/components.json` (Integration UI)
-    - `app-structure/modules.json` (Integration API)
-    - `app-structure/workflows.json` (E2E UI)
+   - `app-structure/components.json` (Integration UI)
+   - `app-structure/modules.json` (Integration API)
+   - `app-structure/workflows.json` (E2E UI)
 
 2. **Parse test files** — use the AST to extract structure paths from test titles, inherit skipped suite state, and
    count total and active tests

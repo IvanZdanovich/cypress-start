@@ -1,3 +1,4 @@
+const { isSpecFile } = require('./_spec-files.js');
 function getNodeTitle(node) {
   const arg = node.arguments[0];
   if (!arg) return null;
@@ -147,6 +148,7 @@ module.exports = {
     schema: [],
   },
   create(context) {
+    if (!isSpecFile(context.filename)) return {};
     const filename = context.filename;
     const isApiTest = filename.includes('/integration/api/');
     const isUiTest = filename.includes('/integration/ui/') || filename.includes('/e2e/ui/');

@@ -26,7 +26,7 @@ const cachedFileIndexes = new Map();
  */
 function getTestFilePaths(workspaceRoot) {
   const testDirs = [path.join(workspaceRoot, 'cypress', 'integration'), path.join(workspaceRoot, 'cypress', 'e2e'), path.join(workspaceRoot, 'cypress', 'commands')];
-  return walkCached(fileListState, testDirs, (name) => /\.(js|cy\.js)$/.test(name) && !name.includes('integration-examples'));
+  return walkCached(fileListState, testDirs, (name) => name.endsWith('.js') && !name.endsWith('.examples.js'));
 }
 
 /**
@@ -319,7 +319,7 @@ function checkUnusedTestData(context, workspaceRoot) {
 
     context.report({
       loc: { line: value.line, column: 0 },
-      message: `Unused test-data instance: ${fullPath}`,
+      message: `Unused example instance: ${fullPath}`,
       fix(fixer) {
         // Auto-fix empty parent objects (single line: `key: {}`)
         if (value.isParent && isEmpty) {
@@ -357,11 +357,9 @@ module.exports = {
     const filename = context.filename;
     const workspaceRoot = process.cwd();
 
-    // Only run on files that live inside a integration-examples/ directory.
-    // Using a path-separator-aware check prevents false matches on filenames
-    // that merely contain the substring "integration-examples" (e.g. find-unused-integration-examples.js).
-    const isTestDataFile = /[/\\]test-data[/\\]/.test(filename) && filename.endsWith('.js') && !filename.includes('node_modules');
-
+    // Only run on example files: cypress/{integration,e2e}-examples/**/*.examples.js.
+    // The gate used to match a /test-data/ folder that no longer exists, so the rule never ran.
+    const isTestDataFile = /[/\\](integration|e2e)-examples[/\\]/.test(filename) && filename.endsWith('.examples.js') && !filename.includes('node_modules');
     if (!isTestDataFile) {
       return {};
     }

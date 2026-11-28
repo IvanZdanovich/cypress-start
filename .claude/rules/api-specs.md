@@ -21,12 +21,12 @@ Spec-specific examples mirror the spec name. The related paths are listed below.
 examples     cypress/integration-examples/api/<kebab-domain>[.<kebab-scenario>].api.examples.js
 constraints  cypress/constants/api/<module-name>.api.constraints.js
 commands     cypress/commands/api/<module-or-aspect>.api.commands.js
-urls         cypress/urls/api-urls.js
+urls         cypress/support/urls/api-urls.js
 registry     eslint-plugin-custom-rules/app-structure/modules.json
 ```
 
-NEST_CONTEXTS_IN_DESCRIBE — Nest one `describe`, then sequential `context` blocks, then `it` blocks.
-This shape lets the report read as the states or lifecycle steps of the endpoint under test.
+NEST_CONTEXTS_IN_DESCRIBE — Nest exactly one `describe` per file, then sequential `context` blocks, then `it` blocks.
+This shape lets the report read as the states or lifecycle steps of the endpoint under test. A second top-level `describe` is a second scenario: give it its own spec file. `custom/enforce-single-describe` reports it, and an `it` outside a `context`.
 
 DISABLE_TEST_ISOLATION — Disable isolation with `{ testIsolation: false }` on `describe` so the token and created data persist across contexts.
 Default isolation clears them and forces repeated setup.
@@ -110,4 +110,3 @@ REQ_METADATA_CHECK — Verify empty `req` fields are omitted, links sit in `refs
 REQ_SCOPE_CHECK — Confirm each `req` field sits on the smallest true block and is not repeated on a child.
 COMMENT_CHECK — Verify no inline priority, Jira, bug, or TODO comment remains where a `req` field should carry it.
 READABILITY_CHECK — Verify examples are referenced directly, chains are flat, and every comment adds behaviour meaning.
-

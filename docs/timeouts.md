@@ -7,15 +7,15 @@ environments inherit them.
 
 ## Defaults
 
-| `TIMEOUTS` key  | Value | Cypress global          | Applies to                                                                  |
-|-----------------|-------|-------------------------|-----------------------------------------------------------------------------|
-| `uiCommand`     | 4 s   | `defaultCommandTimeout` | DOM queries and actions (`cy.get`, `cy.find`, `cy.click`, ...)              |
-| `apiRequest`    | 5 s   | `requestTimeout`        | Waiting for an intercepted request to go out in `cy.wait('@alias')`         |
-| `apiResponse`   | 5 s   | `responseTimeout`       | Server responses for `cy.request` and `cy.wait('@alias')`                   |
-| `pageLoad`      | 10 s  | `pageLoadTimeout`       | `cy.visit` and page navigation                                              |
-| `uiAssertion`   | 3 s   | —                       | Explicit `.should()` wait on an element already expected (toasts, spinners) |
-| `fileUpload`    | 10 s  | —                       | An attachment upload finishing                                              |
-| `fileDownload`  | 10 s  | —                       | A file download finishing                                                   |
+| `TIMEOUTS` key | Value | Cypress global          | Applies to                                                                  |
+| -------------- | ----- | ----------------------- | --------------------------------------------------------------------------- |
+| `uiCommand`    | 4 s   | `defaultCommandTimeout` | DOM queries and actions (`cy.get`, `cy.find`, `cy.click`, ...)              |
+| `apiRequest`   | 5 s   | `requestTimeout`        | Waiting for an intercepted request to go out in `cy.wait('@alias')`         |
+| `apiResponse`  | 5 s   | `responseTimeout`       | Server responses for `cy.request` and `cy.wait('@alias')`                   |
+| `pageLoad`     | 10 s  | `pageLoadTimeout`       | `cy.visit` and page navigation                                              |
+| `uiAssertion`  | 3 s   | —                       | Explicit `.should()` wait on an element already expected (toasts, spinners) |
+| `fileUpload`   | 10 s  | —                       | An attachment upload finishing                                              |
+| `fileDownload` | 10 s  | —                       | A file download finishing                                                   |
 
 A wait slower than its budget fails the test, so slow responses surface as failures instead of being hidden by a
 permissive timeout. Change a default in `cypress/constants/timeouts.js` only when the whole suite needs it.

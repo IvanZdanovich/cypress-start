@@ -30,7 +30,8 @@ Holding a read to the latency of a write, or a happy path to the depth of a boun
 ENABLE_WITH_NFR_FLAG — Enable the checks with `NFR_CHECKS=true` from CI, and leave them disabled by default.
 A CI run looks like `NFR_CHECKS=true LANGUAGE=en COLOUR_THEME=default TARGET_ENV=qa npm run test`.
 
-GUARD_INSIDE_COMMANDS — Guard reusable assertion commands internally with `if (Cypress.env('NFR_CHECKS'))`, so callers never manage the flag.
+GUARD_INSIDE_COMMANDS — Guard reusable assertion commands internally with `if (Cypress.expose('nfrChecks'))`, so callers never manage the flag.
+The dev and qa configs expose `nfrChecks` from `NFR_CHECKS`; Cypress 16 removed `Cypress.env()`.
 A guard at every call site is forgotten in at least one of them.
 
 IMPORT_THRESHOLDS — Import limits from frozen constraint exports such as `PERF.MAX_RESPONSE_MS` and `SECURITY.SENSITIVE_FIELDS`.
@@ -57,8 +58,8 @@ These are the attributes a single response can prove.
 SCOPE_UI_CHECKS — Scope UI commands to element alignment, colour contrast, focus visibility, aria attributes, and render timing.
 These are the attributes a single element can prove.
 
-CHAIN_FOR_LAYERED_CHECKS — Chain assertion commands for layered checks, such as `cy.nfr__assertResponsePerformance(response)` inside an API command.
-On UI elements use `cy.get(selector).nfr__assertElementAccessibility()`. Chaining reuses one check across every flow.
+CHAIN_FOR_LAYERED_CHECKS — Chain assertion commands for layered checks, such as `cy.nfr__<assertResponsePerformance>(response)` inside an API command.
+On UI elements use `cy.get(selector).nfr__<assertElementAccessibility>()`. Chaining reuses one check across every flow.
 
 ACCEPT_RESPONSE_IN_API_COMMANDS — Accept the response and an optional threshold in API `nfr__` commands, guard on the flag, and assert with descriptive messages.
 They cover response duration, payload size, headers, or the absence of sensitive fields.
