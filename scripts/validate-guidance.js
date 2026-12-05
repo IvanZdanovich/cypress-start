@@ -41,7 +41,8 @@ function lineOf(text, index) {
 
 function exportedCommands() {
   const names = new Set();
-  for (const file of glob('cypress/**/*.js')) {
+  // Screenshots of a spec land in a folder named after it (`cypress/reports/screenshots/x.spec.js/`), so skip directories.
+  for (const file of glob('cypress/**/*.js').filter((entry) => fs.statSync(path.join(ROOT, entry)).isFile())) {
     const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
     for (const match of source.matchAll(/export\s+(?:async\s+)?(?:function|const)\s+(\w+)/g)) names.add(match[1]);
     for (const match of source.matchAll(/Cypress\.Commands\.add\(\s*['"](\w+)['"]/g)) names.add(match[1]);

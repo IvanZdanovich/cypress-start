@@ -324,7 +324,7 @@ Test runs write mochawesome JSON reports and screenshots to `cypress/reports/`. 
 | `npm run report:coverage`       | Coverage gaps for all test types → `reports/coverage-gaps.md`                           |
 | `npm run report:coverage:check` | Fails when coverage is below 80%                                                        |
 | `npm run report:flaky`          | Flaky test report → `reports/flaky-tests.md` (`:dev`, `:qa`, and `:all` variants exist) |
-| `npm run report:signoff`        | HTML sign-off checklist from the latest run → `reports/signoff-report.html`             |
+| `npm run report:signoff`        | HTML sign-off checklist from the latest run → `reports/*_signoff-report_*.html`         |
 
 Per-type coverage commands and flaky-test suppression commands are described in
 [Coverage gap analysis](docs/coverage-gap-analysis.md) and [Flaky test analysis](docs/flaky-test-analysis.md).

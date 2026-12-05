@@ -12,7 +12,9 @@ generated assets are stale, a spec file is misplaced, or lint quality in the sta
 - Only staged JS/TS files are linted. The script reads `git diff --cached --name-only --diff-filter=ACM`, excludes
   `.d.ts` files and ignored build/report directories, then resolves the remaining paths from the repo root. With no
   staged JS/TS files, the hook exits successfully.
-- ESLint runs once with `fix: true` on those staged files.
+- A file with unstaged changes is partially staged. It is linted as committed (its staged content) without `fix`, and the
+  hook lists it so you fix and stage it yourself. Cross-file rules read the index, not untracked or unstaged files.
+- ESLint runs once with `fix: true` on the other staged files.
 - `ESLint.outputFixes()` writes fixable changes to disk.
 - Files changed by auto-fix are re-staged with `git add -- <file...>` so the commit contains the fixed content.
 - The remaining ESLint output prints in `stylish` format with clickable `file:line:col` references.
@@ -64,7 +66,7 @@ Recommended recovery path:
 
 ```bash
 npm run lint
-git add .
+git add <fixed files>   # not `git add .`, which also stages hunks left out of a partial commit
 git commit -m "your message"
 ```
 

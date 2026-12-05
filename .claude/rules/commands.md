@@ -115,6 +115,9 @@ An imported copy can disagree with the registered one, and text or colours read 
 IMPORT_ASSERTION_BOUNDARIES — Import constraint constants for boundary values used inside command assertions.
 A copied literal drifts from the constraint when the rule changes.
 
+IMPORT_BUSINESS_VALUES — Import a status id, access level, or other enum the product fixes from its constraint file, never a literal in the command.
+A literal in the command drifts from the constraint that examples and specs read. The cost is one import for each value.
+
 FLATTEN_SEQUENTIAL_STEPS — Flatten sequential steps into flat `cy.then()` blocks with no nested `.then()` callbacks.
 Nested callbacks hide step order and make failures hard to locate. The cost is a value passed between blocks through a closure variable.
 
@@ -138,4 +141,5 @@ MATCH_TEXT_THROUGH_L10N_CHECK — Confirm no UI command compares or chooses a vi
 WAIT_ON_ALIAS_OR_STATE_CHECK — Confirm no UI command calls `cy.wait` with a number.
 RETURN_RESULT_TO_SPEC_CHECK — Verify every `find…` command returns the row or `null` and every save that creates an entity returns its ID.
 READ_GLOBALS_WITHOUT_IMPORT_CHECK — Confirm no command file imports `urls`, `l10n`, or `colours`.
+IMPORT_BUSINESS_VALUES_CHECK — Confirm no command holds a literal status id, access level, or other enum that a constraint owns.
 FLATTEN_SEQUENTIAL_STEPS_CHECK — Confirm no command nests a `.then()` callback inside another `.then()` callback.

@@ -210,7 +210,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: signoff-report-${{ github.run_number }}-${{ github.run_attempt }}
-          path: reports/signoff-report.html
+          path: reports/*_signoff-report_*.html
           if-no-files-found: warn
           retention-days: 30
 

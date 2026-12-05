@@ -43,6 +43,12 @@ module.exports = {
   },
   create(context) {
     if (!isSpecFile(context.filename)) return {};
+    const isBlockCallback = (fn) => fn.parent?.type === 'CallExpression' && blockName(fn.parent) !== null && fn.parent.arguments.includes(fn);
+    // An `it` declared in a helper function is placed by the helper's callers, so only a block callback counts.
+    const isInHelperFunction = (node) => {
+      const fn = context.sourceCode.getAncestors(node).findLast((ancestor) => /Function/.test(ancestor.type));
+      return Boolean(fn) && !isBlockCallback(fn);
+    };
     let topLevelDescribes = 0;
     return {
       CallExpression(node) {
@@ -53,7 +59,7 @@ module.exports = {
           topLevelDescribes += 1;
           if (topLevelDescribes > 1) context.report({ node, messageId: 'secondDescribe', data: { title: titleOf(node) } });
         }
-        if (name === 'it' && !ancestors.includes('context')) {
+        if (name === 'it' && !ancestors.includes('context') && !isInHelperFunction(node)) {
           context.report({ node, messageId: 'itOutsideContext', data: { title: titleOf(node) } });
         }
       },

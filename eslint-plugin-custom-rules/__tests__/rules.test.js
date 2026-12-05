@@ -74,7 +74,10 @@ run('enforce-spec-blank-lines', {
 });
 
 run('enforce-single-describe', {
-  valid: [{ code: spec("  context('CartPage.STANDARD: When a', () => {\n    it('CartPage.STANDARD: Then b', () => { a(); });\n  });") }],
+  valid: [
+    { code: spec("  context('CartPage.STANDARD: When a', () => {\n    it('CartPage.STANDARD: Then b', () => { a(); });\n  });") },
+    { code: spec("  const verify = () => {\n    it('CartPage.STANDARD: Then b', () => { a(); });\n  };\n  context('CartPage.STANDARD: When a', () => { verify(); });") },
+  ],
   invalid: [
     { code: `${spec('')}\n${spec('')}`, errors: [{ messageId: 'secondDescribe' }] },
     { code: spec("  it('CartPage.STANDARD: Then b', () => { a(); });"), errors: [{ messageId: 'itOutsideContext' }] },

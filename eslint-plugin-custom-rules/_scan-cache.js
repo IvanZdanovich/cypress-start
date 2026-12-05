@@ -15,6 +15,49 @@ const path = require('path');
 // picked up without a full rescan.
 // ---------------------------------------------------------------------------
 
+// Set by the pre-commit hook so cross-file rules read the commit (the git index)
+// instead of unstaged or untracked working-tree files.
+const STAGED_SNAPSHOT = Symbol.for('custom-rules.staged-snapshot');
+
+/**
+ * @param {{files: Set<string>, contentOf: (filePath: string) => string|null|undefined}|null} snapshot
+ *   `files` holds the absolute paths in the index; `contentOf` returns the staged
+ *   content, null when the file is not in the index, or undefined when the
+ *   working copy matches the index.
+ */
+function useStagedSnapshot(snapshot) {
+  globalThis[STAGED_SNAPSHOT] = snapshot;
+}
+
+function stagedSnapshot() {
+  return globalThis[STAGED_SNAPSHOT] ?? null;
+}
+
+function isWithin(filePath, dir) {
+  const relative = path.relative(dir, filePath);
+  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
+}
+
+function isFile(filePath) {
+  const snapshot = stagedSnapshot();
+  if (snapshot) return snapshot.files.has(path.normalize(filePath));
+  try {
+    return fs.statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function listFileNames(dir) {
+  const snapshot = stagedSnapshot();
+  if (snapshot) return [...snapshot.files].filter((file) => path.dirname(file) === path.normalize(dir)).map((file) => path.basename(file));
+  try {
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
 /**
  * @param {Map<string, number>} dirMtimes
  * @returns {boolean} true when every recorded directory still has its cached mtime.
@@ -49,6 +92,11 @@ function dirsUnchanged(dirMtimes) {
  * @returns {string[]}
  */
 function walkCached(state, rootDirs, fileFilter) {
+  const snapshot = stagedSnapshot();
+  if (snapshot) {
+    return [...snapshot.files].filter((file) => rootDirs.some((dir) => isWithin(file, dir)) && fileFilter(path.basename(file)));
+  }
+
   if (state.paths !== null && state.dirMtimes !== null && dirsUnchanged(state.dirMtimes)) {
     return state.paths;
   }
@@ -100,6 +148,11 @@ function walkCached(state, rootDirs, fileFilter) {
  * @returns {T|null}
  */
 function readParsedCached(cache, filePath, parse) {
+  const snapshot = stagedSnapshot();
+  const stagedContent = snapshot ? snapshot.contentOf(path.normalize(filePath)) : undefined;
+  if (stagedContent === null) return null;
+  if (stagedContent !== undefined) return parse(stagedContent, filePath);
+
   let mtimeMs;
   try {
     mtimeMs = fs.statSync(filePath).mtimeMs;
@@ -126,4 +179,4 @@ function readParsedCached(cache, filePath, parse) {
   return value;
 }
 
-module.exports = { walkCached, readParsedCached };
+module.exports = { walkCached, readParsedCached, useStagedSnapshot, isFile, listFileNames };

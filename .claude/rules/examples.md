@@ -54,6 +54,15 @@ Destructuring, spreading, or copying changes `this`, and the getter then returns
 DERIVE_VALUES_FROM_SOURCE — Derive aggregates and one-off invalid values from their source, such as `Object.keys(...).length` or `-PRICE.MAX`, and never hardcode them.
 A hardcoded copy goes stale when the structure or boundary changes. A constraint per invalid value would bloat the constraint file with values no rule owns.
 
+IMPORT_BUSINESS_VALUES — Import a status id, access level, or other enum the product fixes from its constraint file, never a literal in the example.
+A literal copy stays when the product changes the value, and the spec then tests a rule the product no longer has. The cost is one import for each value.
+
+DRAW_RANDOM_FROM_CONSTRAINTS — Draw a random value between business edges with a `utils` function called on the constraint edges.
+An example is `utils.getRandomNumber(PRICE.MIN, PRICE.MAX)`, and `PRICE.MAX + 1` for the first value outside. A literal edge in the call stays when the product changes the rule, so a valid value can become invalid. The cost is a longer call.
+
+NAME_SITE_VALUES_CLEARLY — Keep a value configured for one test company or site only in the example file, as a module-scope `const` whose name states the item and what it bounds.
+A constraint would claim a business rule the product does not have, and a bare number hides that it changes with the test data setup. The same applies to an edge the test chooses. Add a comment naming the company or site. The cost is a longer name.
+
 GENERATE_RANDOM_WITH_UTILS — Generate random names, dates, and numbers with `utils`.
 A local generator produces collisions or formats that cleanup cannot match.
 
@@ -68,5 +77,8 @@ HIDDEN_COMPOSITION_CHECK — Confirm no factory, builder, default, base object, 
 REQUEST_CHECK — Verify every request the spec sends resolves to a named instance grouped by operation with the full command-argument object.
 COMPACT_CHECK — Confirm sibling requests that share an envelope factor it once and expose only their differing fields.
 DERIVE_CHECK — Verify every aggregate and one-off invalid value is derived from its source and none is hardcoded.
+IMPORT_BUSINESS_VALUES_CHECK — Verify no example holds a literal status id, access level, or other enum that a constraint owns.
+DRAW_RANDOM_FROM_CONSTRAINTS_CHECK — Verify every random value between business edges calls `utils` on the constraint edges, with no literal edge.
+NAME_SITE_VALUES_CLEARLY_CHECK — Confirm every value of one test company or site, or chosen by the test, is a module-scope `const` named after its item and bound.
 COMPLETENESS_CHECK — Verify every instance includes all fields needed for its spec context.
 CLEANUP_CHECK — Confirm a root `namePrefix` is present and used by spec cleanup.

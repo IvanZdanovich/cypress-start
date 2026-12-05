@@ -126,7 +126,7 @@ optional `{ req: { ... } }` object on `it`, `context`, or `describe` adds requir
 - **Specs as live requirements** — titles and `req` metadata are the requirement list; no other requirement document
   exists.
 - **Sign-off report** — `npm run report:signoff` turns the specs and the latest run into the self-contained
-  `reports/signoff-report.html`. A PDF is produced on demand with its **Print / Save PDF** button. See
+  `reports/*_signoff-report_*.html`, named after the run. A PDF is produced on demand with its **Print / Save PDF** button. See
   [Sign-off report](signoff-report.md).
 - **Coverage report** — `npm run report:coverage` writes `reports/coverage-gaps.md`. See
   [Coverage gap analysis](coverage-gap-analysis.md).
@@ -141,7 +141,7 @@ disagree, the skill and rules win.
 - [constraints](../.claude/rules/constraints.md) — constraint file layout, naming, and boundary authoring.
 - [examples](../.claude/rules/examples.md) — example file layout, instance naming, composition, and aliasing.
 - [api-specs](../.claude/rules/api-specs.md), [ui-specs](../.claude/rules/ui-specs.md), [e2e-specs](../.claude/rules/e2e-specs.md) —
-  spec titles, structure, `req` usage, and cleanup.
+  spec titles, intent notes, edge-case coverage, user types, structure, `req` usage, and cleanup.
 - [commands](../.claude/rules/commands.md) — command file ownership, naming, and parameters.
 
 ## Related
