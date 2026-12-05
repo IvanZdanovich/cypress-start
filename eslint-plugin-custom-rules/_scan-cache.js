@@ -38,16 +38,6 @@ function isWithin(filePath, dir) {
   return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
 }
 
-function isFile(filePath) {
-  const snapshot = stagedSnapshot();
-  if (snapshot) return snapshot.files.has(path.normalize(filePath));
-  try {
-    return fs.statSync(filePath).isFile();
-  } catch {
-    return false;
-  }
-}
-
 function listFileNames(dir) {
   const snapshot = stagedSnapshot();
   if (snapshot) return [...snapshot.files].filter((file) => path.dirname(file) === path.normalize(dir)).map((file) => path.basename(file));
@@ -151,7 +141,13 @@ function readParsedCached(cache, filePath, parse) {
   const snapshot = stagedSnapshot();
   const stagedContent = snapshot ? snapshot.contentOf(path.normalize(filePath)) : undefined;
   if (stagedContent === null) return null;
-  if (stagedContent !== undefined) return parse(stagedContent, filePath);
+  if (stagedContent !== undefined) {
+    const cachedStaged = cache.get(filePath);
+    if (cachedStaged && cachedStaged.staged === stagedContent) return cachedStaged.value;
+    const value = parse(stagedContent, filePath);
+    cache.set(filePath, { staged: stagedContent, value });
+    return value;
+  }
 
   let mtimeMs;
   try {
@@ -179,4 +175,4 @@ function readParsedCached(cache, filePath, parse) {
   return value;
 }
 
-module.exports = { walkCached, readParsedCached, useStagedSnapshot, isFile, listFileNames };
+module.exports = { walkCached, readParsedCached, useStagedSnapshot, listFileNames };

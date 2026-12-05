@@ -39,15 +39,28 @@ module.exports = {
     messages: {
       secondDescribe: 'Only one top-level describe is allowed per spec file. Move "{{title}}" to its own spec file.',
       itOutsideContext: 'Place it "{{title}}" inside a context (When) block of the describe (Given).',
+      helperOutsideContext: 'Call the helper that declares it "{{title}}" inside a context (When) block, and call it at least once.',
     },
   },
   create(context) {
     if (!isSpecFile(context.filename)) return {};
     const isBlockCallback = (fn) => fn.parent?.type === 'CallExpression' && blockName(fn.parent) !== null && fn.parent.arguments.includes(fn);
-    // An `it` declared in a helper function is placed by the helper's callers, so only a block callback counts.
-    const isInHelperFunction = (node) => {
+    const insideContext = (node) => context.sourceCode.getAncestors(node).some((ancestor) => blockName(ancestor) === 'context');
+    // The variable a named helper (`function helper() {}` or `const helper = () => {}`) is bound to, else null.
+    const helperVariable = (fn) => {
+      const declaration = fn.type === 'FunctionDeclaration' ? fn : fn.parent?.type === 'VariableDeclarator' && fn.parent.init === fn ? fn.parent : null;
+      return declaration ? (context.sourceCode.getDeclaredVariables(declaration)[0] ?? null) : null;
+    };
+    // An `it` declared in a helper function is placed by the helper's callers, so the helper must be called, and every call must sit in a context.
+    const helperCallsAreInContext = (fn) => {
+      const variable = helperVariable(fn);
+      if (!variable) return false;
+      const reads = variable.references.filter((reference) => !reference.init && !reference.isWrite());
+      return reads.length > 0 && reads.every(({ identifier }) => identifier.parent?.type === 'CallExpression' && identifier.parent.callee === identifier && insideContext(identifier.parent));
+    };
+    const enclosingHelper = (node) => {
       const fn = context.sourceCode.getAncestors(node).findLast((ancestor) => /Function/.test(ancestor.type));
-      return Boolean(fn) && !isBlockCallback(fn);
+      return fn && !isBlockCallback(fn) ? fn : null;
     };
     let topLevelDescribes = 0;
     return {
@@ -59,8 +72,10 @@ module.exports = {
           topLevelDescribes += 1;
           if (topLevelDescribes > 1) context.report({ node, messageId: 'secondDescribe', data: { title: titleOf(node) } });
         }
-        if (name === 'it' && !ancestors.includes('context') && !isInHelperFunction(node)) {
-          context.report({ node, messageId: 'itOutsideContext', data: { title: titleOf(node) } });
+        if (name === 'it' && !ancestors.includes('context')) {
+          const helper = enclosingHelper(node);
+          if (!helper) context.report({ node, messageId: 'itOutsideContext', data: { title: titleOf(node) } });
+          else if (!helperCallsAreInContext(helper)) context.report({ node, messageId: 'helperOutsideContext', data: { title: titleOf(node) } });
         }
       },
     };

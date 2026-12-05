@@ -456,7 +456,6 @@ function buildFailures(specs, environment) {
         const failure = { file: spec.file, path: check.path, title: check.title, message: check.result.message };
         return {
           ...failure,
-          message: check.result.message,
           stack: check.result.stack,
           environment,
           refs: check.effectiveReq.refs || [],

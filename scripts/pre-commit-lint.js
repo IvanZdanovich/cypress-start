@@ -218,7 +218,7 @@ async function run() {
   const eslint = new ESLint({ cwd: repoRoot, fix: true });
   const checkOnlyEslint = new ESLint({ cwd: repoRoot });
   const stagedContents = new Map(partiallyStagedFiles.map((file) => [file, stagedSnapshot.contentOf(file)]));
-  const stagedResults = await Promise.all(partiallyStagedFiles.map(async (file) => (await checkOnlyEslint.lintText(stagedContents.get(file), { filePath: file }))[0]));
+  const stagedResults = (await Promise.all(partiallyStagedFiles.map(async (file) => (await checkOnlyEslint.lintText(stagedContents.get(file), { filePath: file }))[0]))).filter(Boolean);
   const results = [...(fixableFiles.length > 0 ? await eslint.lintFiles(fixableFiles) : []), ...stagedResults];
 
   // ── Step 3: Write fixes to disk ───────────────────────────────────────────
