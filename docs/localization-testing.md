@@ -13,7 +13,7 @@ cy.get(inventoryPage.title).should('have.text', l10n['inventoryPage.title']);
   nesting). These are the source files you edit.
 - `pretest` copies the `LANGUAGE`-selected file to the generated `cypress/localization/l10n.json` (the global `l10n`
   map) and regenerates `cypress/support/l10n.d.ts` from the reference `en-localization.json`, so the typed key union is
-  the complete, language-independent key set — a missing or renamed key is a dev-time error (per-language drift is
+  the complete, language-independent key set — a missing or renamed key is flagged in the editor and throws when a test reads it (`cypress/support/strict-map.js`) (per-language drift is
   reported by `npm run l10n:validate` / `npm run sync:l10n -- --check`).
 
 ```bash

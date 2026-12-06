@@ -2,6 +2,7 @@
  * ESLint Rule: prevent-integration-examples-loops
  * // ...existing code...
  */
+const { isSpecFile } = require('./_spec-files.js');
 
 // Patterns compiled once at module scope — reused across every file and every
 // matching AST node instead of being re-allocated inside visitor callbacks.
@@ -27,6 +28,7 @@ module.exports = {
   },
 
   create(context) {
+    if (!isSpecFile(context.filename)) return {};
     let describeDepth = 0;
     let testDepth = 0;
     let hookDepth = 0; // Tracks before/after/beforeEach/afterEach - loops here are setup, not test generation

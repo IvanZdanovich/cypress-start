@@ -1,6 +1,6 @@
 {
   "name": "cypress-start",
-  "version": "2.10.0",
+  "version": "2.10.1",
   "description": "Cypress testing framework starter - Professional test automation framework template with comprehensive structure, documentation, and best practices",
   "repository": {
     "type": "git",
@@ -37,6 +37,8 @@
     "sync:l10n": "node scripts/l10n.js sync",
     "sync": "node scripts/colours.js sync && node scripts/l10n.js sync",
     "lint": "eslint . --format stylish --fix",
+    "test:rules": "node --test eslint-plugin-custom-rules/__tests__",
+    "validate": "node scripts/validate-guidance.js",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "hooks:setup": "node scripts/setup-git-hooks.js",
@@ -50,11 +52,11 @@
     "report:flaky:all": "node scripts/analyze-flaky-tests.js --output reports/flaky-tests-all.md",
     "report:flaky:qa": "node scripts/analyze-flaky-tests.js --env qa --output reports/flaky-tests-qa.md",
     "report:flaky:dev": "node scripts/analyze-flaky-tests.js --env dev --output reports/flaky-tests-dev.md",
-    "report:suppress": "node scripts/manage-flaky-suppressions.js --add",
-    "report:unsuppress": "node scripts/manage-flaky-suppressions.js --remove",
-    "report:suppress-run": "node scripts/manage-flaky-suppressions.js --add-runs",
-    "report:unsuppress-run": "node scripts/manage-flaky-suppressions.js --remove-runs",
-    "report:review": "node scripts/manage-flaky-suppressions.js --review",
+    "report:flaky:suppress": "node scripts/manage-flaky-suppressions.js --add",
+    "report:flaky:unsuppress": "node scripts/manage-flaky-suppressions.js --remove",
+    "report:flaky:suppress-run": "node scripts/manage-flaky-suppressions.js --add-runs",
+    "report:flaky:unsuppress-run": "node scripts/manage-flaky-suppressions.js --remove-runs",
+    "report:flaky:review": "node scripts/manage-flaky-suppressions.js --review",
     "report:signoff": "node scripts/generate-signoff-report.js"
   },
   "private": false,
@@ -83,22 +85,27 @@
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.7",
     "@eslint/js": "^10.0.1",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "cross-env": "^10.1.0",
-    "cypress": "^16.2.1",
-    "eslint": "^10.14.0",
-    "eslint-config-prettier": "^10.1.8",
+    "cypress": "^16.5.0",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.1.9",
     "eslint-plugin-chai-friendly": "^1.2.1",
-    "eslint-plugin-cypress": "^7.0.2",
+    "eslint-plugin-cypress": "^7.2.0",
     "eslint-plugin-prettier": "^5.5.7",
     "espree": "^11.2.0",
-    "glob": "^14.0.3",
+    "glob": "^15.0.0",
     "mochawesome": "^8.1.1",
-    "prettier": "^3.9.10"
+    "prettier": "^3.10.2"
   },
   "overrides": {
-    "diff": "^5.2.0",
-    "serialize-javascript": "^7.0.7"
+    "diff": "^8.0.4",
+    "js-yaml": "^4.3.2",
+    "serialize-javascript": "^7.0.7",
+    "glob": "$glob",
+    "mocha": {
+      "minimatch": "^11.0.9"
+    }
   },
   "engines": {
     "node": ">=26"

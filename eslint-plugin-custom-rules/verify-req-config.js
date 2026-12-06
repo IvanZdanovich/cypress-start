@@ -25,6 +25,7 @@
  *   it('title', { req: { p: 'P1', refs: ['https://jira.example.com/browse/PROJ-123'] } }, () => {})
  *   it('title', { req: { note: 'asserts current behaviour pending BUG-BOOKING-002 fix' } }, () => {})
  */
+const { isSpecFile } = require('./_spec-files.js');
 module.exports = {
   meta: {
     type: 'problem',
@@ -36,6 +37,7 @@ module.exports = {
     schema: [],
   },
   create(context) {
+    if (!isSpecFile(context.filename)) return {};
     const VALID_PRIORITIES = ['P1', 'P2', 'P3'];
     const KNOWN_FIELDS = ['p', 'preconditions', 'refs', 'bugs', 'note'];
     const BUG_ID_PATTERN = /^BUG-[A-Z0-9]+-\d{3}$/;

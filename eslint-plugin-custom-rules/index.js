@@ -1,6 +1,7 @@
 module.exports = {
   rules: {
     'enforce-spec-blank-lines': require('./enforce-spec-blank-lines.js'),
+    'enforce-single-describe': require('./enforce-single-describe.js'),
     'do-not-allow-empty-blocks': require('./do-not-allow-empty-blocks.js'),
     'prevent-duplicated-titles': require('./prevent-duplicated-titles.js'),
     'prevent-examples-loops': require('./prevent-examples-loops.js'),

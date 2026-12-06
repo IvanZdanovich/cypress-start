@@ -9,6 +9,8 @@ const path = require('path');
 
 const {
   OPTIONAL_MODULES,
+  FULL_SETUP_SCRIPTS,
+  RETIRED_SCRIPTS,
   MANIFEST_FILE,
   validateProjectName,
   copyDirectory,
@@ -179,6 +181,43 @@ test('copyOrUpdatePackageJson is a no-op when the source package.json is missing
   });
 });
 
+test('copyOrUpdatePackageJson adds full-setup scripts only for a full setup', async () => {
+  await withTmpCwd(async (tmp) => {
+    const tempPath = path.join(tmp, 'temp-clone');
+    writeSourcePackageJson(tempPath);
+    const read = (dir) => JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+
+    const specific = path.join(tmp, 'specific');
+    fs.mkdirSync(specific, { recursive: true });
+    await copyOrUpdatePackageJson(specific, { claudeSkills: true }, tempPath);
+    assert.equal(read(specific).scripts.validate, undefined, 'a project with only some modules must not get validate');
+
+    const full = path.join(tmp, 'full');
+    fs.mkdirSync(full, { recursive: true });
+    await copyOrUpdatePackageJson(full, { claudeSkills: true }, tempPath, { fullSetup: true });
+    assert.equal(read(full).scripts.validate, FULL_SETUP_SCRIPTS.validate);
+  });
+});
+
+test('copyOrUpdatePackageJson removes retired scripts the user left unchanged and keeps edited ones', async () => {
+  await withTmpCwd(async (tmp) => {
+    const projectPath = path.join(tmp, 'project');
+    const tempPath = path.join(tmp, 'temp-clone');
+    fs.mkdirSync(projectPath, { recursive: true });
+    const scripts = { ...RETIRED_SCRIPTS, 'report:review': 'node my-review.js' };
+    fs.writeFileSync(path.join(projectPath, 'package.json'), JSON.stringify({ scripts }));
+    writeSourcePackageJson(tempPath);
+
+    await copyOrUpdatePackageJson(projectPath, { testReports: true }, tempPath);
+
+    const pkg = JSON.parse(fs.readFileSync(path.join(projectPath, 'package.json'), 'utf8'));
+    assert.equal(pkg.scripts['report:suppress'], undefined);
+    assert.equal(pkg.scripts['report:unsuppress-run'], undefined);
+    assert.equal(pkg.scripts['report:review'], 'node my-review.js', 'a script the user changed must be kept');
+    assert.equal(pkg.scripts['report:flaky:review'], OPTIONAL_MODULES.testReports.scripts['report:flaky:review']);
+  });
+});
+
 test('copySpecificFiles supports copying selected modules into the current directory', async () => {
   await withTmpCwd(async (tmp) => {
     const template = path.join(tmp, 'template-source');
@@ -267,6 +306,8 @@ test('isExcludedFromUpdate protects user-owned files but allows template files',
   assert.equal(isExcludedFromUpdate('cypress/sensitive-data/qa-users.json'), true);
   // The bin/ folder is CLI tooling — never copy it into a consumer project.
   assert.equal(isExcludedFromUpdate('bin/cypress-start.js'), true);
+  assert.equal(isExcludedFromUpdate('.github/workflows/cli-tests.yml'), true);
+  assert.equal(isExcludedFromUpdate('.github/workflows/weekly-cypress-tests.yml'), false);
   assert.equal(isExcludedFromUpdate('bin/__tests__/cypress-start.test.js'), true);
   // The example file should stay in sync with the template.
   assert.equal(isExcludedFromUpdate('cypress/sensitive-data/env-users.example.json'), false);
@@ -436,6 +477,16 @@ test('local requires/imports of each optional module resolve to files the module
         assert.ok(target && shipped.has(target), `${key}: ${file} needs ${spec}, which the module does not ship`);
       }
     }
+  }
+});
+
+test('full-setup scripts match the template package.json and retired scripts are gone from it', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', '..', 'package.json'), 'utf8'));
+  for (const [name, command] of Object.entries(FULL_SETUP_SCRIPTS)) {
+    assert.equal(command, pkg.scripts[name], `full-setup script "${name}" differs from package.json`);
+  }
+  for (const name of Object.keys(RETIRED_SCRIPTS)) {
+    assert.equal(pkg.scripts[name], undefined, `retired script "${name}" is still in package.json`);
   }
 });
 

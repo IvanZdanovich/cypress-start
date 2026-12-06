@@ -15,9 +15,11 @@ import selectors from '../selectors/selectors';
 import urls from './urls/api-urls';
 import utils from './utils/utils';
 import userRoles from '../constants/user-roles';
+import { strictMap } from './strict-map';
 
-global.l10n = l10n;
-global.colours = colours;
+// Reading a key the active map lacks throws, so a stale or misspelt key fails loudly.
+global.l10n = strictMap(l10n, 'l10n');
+global.colours = strictMap(colours, 'colours');
 global.urls = urls;
 global.utils = utils;
 global.userRoles = userRoles.userRoles;

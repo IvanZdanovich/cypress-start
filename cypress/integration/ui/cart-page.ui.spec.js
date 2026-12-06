@@ -2,7 +2,7 @@ import { cartPage__examples as examples } from '../../integration-examples/ui/ca
 
 describe('CartPage: Given STANDARD user on Cart page and no products are added to cart', { testIsolation: false }, () => {
   let standardUser;
-  let chosenProducts = [];
+  let chosenProducts;
   let removedProductTitle;
 
   before(() => {
@@ -74,7 +74,9 @@ describe('CartPage: Given STANDARD user on Cart page and no products are added t
 
   context('CartPage.STANDARD: When user adds random products and clicks Cart button', () => {
     before(() => {
-      cy.inventoryPage__collectAndAddProductsToCart(examples.indicesOfProducts, chosenProducts, examples.buggyProductData);
+      cy.inventoryPage__collectAndAddProductsToCart(examples.indicesOfProducts, examples.buggyProductData).then((products) => {
+        chosenProducts = products;
+      });
       cy.then(() => {
         cy.get(headerComp.openCart).click();
       });

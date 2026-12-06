@@ -21,12 +21,12 @@ Spec-specific examples mirror the spec name. The related paths are listed below.
 examples     cypress/integration-examples/api/<kebab-domain>[.<kebab-scenario>].api.examples.js
 constraints  cypress/constants/api/<module-name>.api.constraints.js
 commands     cypress/commands/api/<module-or-aspect>.api.commands.js
-urls         cypress/urls/api-urls.js
+urls         cypress/support/urls/api-urls.js
 registry     eslint-plugin-custom-rules/app-structure/modules.json
 ```
 
-NEST_CONTEXTS_IN_DESCRIBE — Nest one `describe`, then sequential `context` blocks, then `it` blocks.
-This shape lets the report read as the states or lifecycle steps of the endpoint under test.
+NEST_CONTEXTS_IN_DESCRIBE — Nest exactly one `describe` per file, then sequential `context` blocks, then `it` blocks.
+This shape lets the report read as the states or lifecycle steps of the endpoint under test. A second top-level `describe` is a second scenario: give it its own spec file. `custom/enforce-single-describe` reports it, and an `it` outside a `context`.
 
 DISABLE_TEST_ISOLATION — Disable isolation with `{ testIsolation: false }` on `describe` so the token and created data persist across contexts.
 Default isolation clears them and forces repeated setup.
@@ -47,10 +47,19 @@ KEEP_TITLES_UNIQUE — Keep titles unique within a `context` and prefixed with t
 Duplicate or literal titles make the report ambiguous.
 
 STATE_REQUIREMENT_IN_TITLE — State the requirement in the Given/When/Then title, and use `req` only to classify, link, and scope it.
-A long `note` duplicates the title, and the two versions then disagree.
+A `note` that repeats the title drifts from it, so keep `note` for the intention or limit the title cannot carry.
+
+STATE_INTENT_IN_NOTE — State the intention behind a block in `req.note` when the title gives only its precondition and outcome.
+Name the risk the block guards, the rule it protects, or what it deliberately does not prove. Without it a reviewer cannot tell whether a check still matters, or whether it proves less than it seems. Leave the note out when the outcome is self-evident, such as a visible menu. The cost is a note to keep true when the block changes.
+
+SPECIFY_EDGE_CASES_NOW — Specify each valuable edge case as its own block now, and skip it with a `req.note` naming the blocker when it cannot be automated yet.
+The specs are the single source of truth for automated and manual checks, and the sign-off report lists every skipped check for manual validation. Use `req.bugs` when a product defect blocks the case, and `req.refs` for any other blocker. A case kept only in a ticket is lost. The cost is more pending checks in the report.
+
+PICK_EDGE_CASES_BY_VALUE — Pick edge cases a user or the business could hit and notice, and leave out implementation details that no requirement asks for.
+Value means a real role, account state, failure, or boundary that changes the outcome. A check on an incidental detail, such as a field order no client reads, breaks on harmless refactors and proves nothing. The cost is a judgement call that a reviewer may challenge.
 
 RECORD_FACTS_IN_REQ — Record requirement facts in `req` fields that the lint rule and reporter can read, not in comments.
-Inline `// P1`, `// TODO`, or Jira comments are invisible to tooling and drift from the block they describe.
+Inline `// P1`, `// TODO`, or ticket comments are invisible to tooling and drift from the block they describe.
 
 OMIT_EMPTY_REQ_FIELDS — Omit empty fields in the optional `{ req: { p, preconditions, refs, bugs, note } }` metadata.
 Set `p` only for `'P1'` or `'P3'`, because `'P2'` is the default. Keep tickets in `refs`, tracked bugs in `bugs`, and the behaviour reason in `note`.
@@ -108,6 +117,8 @@ ASSERT_STATUS_FIRST_CHECK — Confirm every verified response asserts `response.
 FIND_LIST_ITEMS_BY_KEY_CHECK — Verify every array index on a response list is either part of an order assertion or replaced by a lookup on ID or name.
 REQ_METADATA_CHECK — Verify empty `req` fields are omitted, links sit in `refs`, bugs in `bugs`, and `note` adds meaning beyond the title.
 REQ_SCOPE_CHECK — Confirm each `req` field sits on the smallest true block and is not repeated on a child.
-COMMENT_CHECK — Verify no inline priority, Jira, bug, or TODO comment remains where a `req` field should carry it.
+COMMENT_CHECK — Verify no inline priority, ticket, bug, or TODO comment remains where a `req` field should carry it.
 READABILITY_CHECK — Verify examples are referenced directly, chains are flat, and every comment adds behaviour meaning.
-
+STATE_INTENT_IN_NOTE_CHECK — Confirm each block whose title gives only mechanics carries a `req.note` stating its intention.
+SPECIFY_EDGE_CASES_NOW_CHECK — Confirm each valuable edge case of the requirement has a block, live or skipped with a `req.note` naming the blocker.
+PICK_EDGE_CASES_BY_VALUE_CHECK — Confirm every edge case changes an outcome a user or the business could notice.

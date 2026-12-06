@@ -1,3 +1,4 @@
+const { isSpecFile } = require('./_spec-files.js');
 function getNodeTitle(node) {
   const arg = node.arguments[0];
   if (!arg) return null;
@@ -20,6 +21,7 @@ module.exports = {
   },
 
   create(context) {
+    if (!isSpecFile(context.filename)) return {};
     function checkTitlePattern(node, pattern) {
       const title = getNodeTitle(node);
       if (title && !pattern.test(title)) {

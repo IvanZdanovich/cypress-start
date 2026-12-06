@@ -21,6 +21,9 @@ function replaceCommandInContent(content, oldName, newName) {
   // Replace in cy.oldName(...) calls
   updatedContent = updatedContent.replace(new RegExp(`cy\\.${escapedOldName}\\(`, 'g'), `cy.${newName}(`);
 
+  // Replace a backticked name in Markdown docs and guidance
+  updatedContent = updatedContent.replace(new RegExp(`\`${escapedOldName}\``, 'g'), `\`${newName}\``);
+
   // Replace in error messages and comments that reference the old name
   updatedContent = updatedContent.replace(new RegExp(`'${escapedOldName}:`, 'g'), `'${newName}:`);
   updatedContent = updatedContent.replace(new RegExp(`"${escapedOldName}:`, 'g'), `"${newName}:`);
@@ -56,20 +59,21 @@ function processFile(filePath) {
   }
 }
 
-// Function to recursively find all .js files in a directory
-function getAllFiles(dirPath) {
+// Recursively find files with the given extension; a missing directory yields none
+function getAllFiles(dirPath, extension) {
+  if (!fs.existsSync(dirPath)) return [];
   return fs
     .readdirSync(dirPath, { withFileTypes: true, recursive: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
+    .filter((entry) => entry.isFile() && entry.name.endsWith(extension) && !entry.parentPath.includes(`${path.sep}reports`))
     .map((entry) => path.join(entry.parentPath, entry.name));
 }
 
 // Main execution
-const cypressDir = path.join(__dirname, '..', 'cypress');
+const root = path.join(__dirname, '..');
 console.log('Renaming commands to follow naming convention...\n');
 
-// Get all relevant files
-const allFiles = getAllFiles(cypressDir);
+// Code under cypress/, plus the docs and Claude guidance that cite command names, so no reference is left behind
+const allFiles = [...getAllFiles(path.join(root, 'cypress'), '.js'), ...getAllFiles(path.join(root, 'docs'), '.md'), ...getAllFiles(path.join(root, '.claude'), '.md'), path.join(root, 'README.md')].filter((file) => fs.existsSync(file));
 console.log(`Processing ${allFiles.length} files...\n`);
 
 // Process each file

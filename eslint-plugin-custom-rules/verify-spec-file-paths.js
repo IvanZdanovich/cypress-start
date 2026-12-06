@@ -20,17 +20,16 @@ const { walkCached } = require('./_scan-cache.js');
  * roots, so each one is reported exactly once per lint run.
  *
  * Invalid examples:
- *   cypress/integration/ui/audit.api.spec.js      — API spec in the UI folder
- *   cypress/integration/api/audit.spec.js         — missing `.api` type segment
- *   cypress/e2e/ui/audit-flow.ui.spec.skip.js    — unsupported extension
- *   cypress/integration/audit.ui.spec.js          — file outside a type folder
+ *   cypress/integration/ui/booking.api.spec.js    — API spec in the UI folder
+ *   cypress/integration/api/booking.spec.js         — missing `.api` type segment
+ *   cypress/integration/booking.ui.spec.js          — file outside a type folder
  *   cypress/integration/ui/notes.md               — non-spec file
  *
  * Valid examples:
- *   cypress/integration/api/audits/audit.api.spec.js
- *   cypress/integration/ui/audit.ui.spec.js
- *   cypress/e2e/ui/audit-flow.ui.spec.js
- *   cypress/e2e/ui/audit-flow.ui.spec.skip.js
+ *   cypress/integration/api/bookings/booking.api.spec.js
+ *   cypress/integration/ui/booking.ui.spec.js
+ *   cypress/e2e/ui/booking-flow.ui.spec.js
+ *   cypress/e2e/ui/booking-flow.ui.spec.skip.js  — disabled spec, allowed
  */
 
 const SKIP_SUFFIX = '.spec.skip.js';

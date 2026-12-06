@@ -3,7 +3,9 @@
 Script: `scripts/generate-signoff-report.js` (template: `scripts/report-template/`)
 
 Turns executable requirements and the latest Cypress results into a branded manual-testing checklist. The output is
-`reports/signoff-report.html` (self-contained: CSS, logo and screenshots are inlined). The report is HTML only. A PDF is produced on demand from the browser with the report's **Print / Save PDF** button.
+`reports/<App>_signoff-report_<environment>_<browser>_<branch>_<commit>_<build>_<execution start>.html`, for example
+`reports/Cypress-Start_signoff-report_qa_chrome_main_d634706_1234567-1_20261126T131331Z.html`, so a downloaded
+report names the run it describes (self-contained: CSS, logo and screenshots are inlined). The report is HTML only. A PDF is produced on demand from the browser with the report's **Print / Save PDF** button.
 The report is optional; in CI it is only built when the `generate_signoff_report` input is enabled.
 
 ## How it works
@@ -37,7 +39,7 @@ The report is optional; in CI it is only built when the `generate_signoff_report
   key) and link to the full URL.
 - **Failed Tests Detail** — file, title path, error message, stack trace, screenshot(s), environment / browser,
   `req.refs` / `req.bugs` (merged from enclosing blocks) and timestamp. Screenshots are matched from `cypress/reports/screenshots`
-  (override with `--screenshots-dir`) by spec folder and the Cypress `<suite> -- <test> (failed).png` name (the `NN.` capture-order prefix is ignored).
+  (override with `--screenshots-dir`) by spec folder and the Cypress `<suite> -- <test> (failed).png` name (the `NN.` capture-order prefix is ignored). When a hook failed, its `<hook suite> -- <test> -- <hook> hook (failed).png` is attached to the test the hook ran for.
 - **Specification Details** — per spec, a console-like check list with a pill per check with its automated result
   (`Passed`, `Failed`, `Skipped`, `Not Executed`; hover `Not Executed` for why). Each describe/context title appears once as an indented heading over its checks. Every
   failed, skipped or not executed check has a manual result box (blank = not checked, green tick = passed, red cross = failed), followed by a notes field and a sign-off block (tested by, date,
@@ -59,7 +61,7 @@ The HTML report is a working checklist. Its **Print / Save PDF** button prints i
 ## Usage
 
 ```bash
-# After a local run (reads cypress/reports/separate-reports, writes reports/signoff-report.html)
+# After a local run (reads cypress/reports/separate-reports, writes reports/<App>_signoff-report_<run details>.html)
 npm run report:signoff
 
 # Point at a downloaded cypress-results-<run_number> artifact and add run context
@@ -78,14 +80,14 @@ tests" step, the `cypress-tests` job, even when tests fail:
 1. sets up Node.js and runs `npm ci` (with `CYPRESS_INSTALL_BINARY=0`; only the spec parser is needed);
 2. runs `npm run report:signoff` against `cypress/reports/separate-reports` and `cypress/reports/screenshots`, the
    folders the Docker run mounts back to the runner, with `TARGET_ENV` and `BROWSER` taken from the workflow inputs;
-3. uploads `reports/signoff-report.html` as the `signoff-report-<run_number>-<run_attempt>` artifact.
+3. uploads the `reports/*_signoff-report_*.html` report as the `signoff-report-<run_number>-<run_attempt>` artifact.
 
 Set the optional repository variables `APP_NAME` and `APP_DESCRIPTION` to name the application in the report header;
 without them the report is titled "Cypress Start".
 
 For another CI system, run the same command after the Cypress step with an "always run" condition, point
 `--reports-dir` / `--screenshots-dir` at the folders that hold the run's mochawesome JSON and screenshots, and publish
-`reports/signoff-report.html`. Branch, commit and build are read from the CI variables listed under
+the `reports/*_signoff-report_*.html` report. Branch, commit and build are read from the CI variables listed under
 [How it works](#how-it-works).
 
 ## Branding

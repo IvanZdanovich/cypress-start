@@ -34,12 +34,12 @@ LEAVE_ACTIVE_MAP_GENERATED — Leave `cypress/localization/l10n.json` to the gen
 Pretest copies the `LANGUAGE` locale file there through `node scripts/l10n.js activate` and exposes it as the global `l10n`. A hand edit is lost on the next run.
 
 REGENERATE_TYPES_AFTER_CHANGE — Regenerate `cypress/support/l10n.d.ts` with `npm run l10n:gen-types` after any add, remove, rename, or sync.
-It types `l10n` as `Record<L10nKey, string>` from `en-localization.json`, so a bad key becomes a type error. Pretest also runs it, and the CLI `validate` and `sync` catch drift in other languages.
+It types `l10n` as `Record<L10nKey, string>` from `en-localization.json`, so the editor completes and flags keys (`checkJs` is off, so nothing fails at build time). At run time `cypress/support/strict-map.js` makes a read of an unknown key throw. Pretest also runs it, and the CLI `validate` and `sync` catch drift in other languages.
 
 ADD_KEY_FOR_NEW_STRING — Add a key when the app gains a user-facing string or a spec asserts literal UI text, then replace the literal.
 A literal skips the active language and breaks when the wording changes.
 
-FIX_MISSING_KEY — Fix a reference that shows a type error or returns undefined by adding the key or correcting the name.
+FIX_MISSING_KEY — Fix a reference that throws `unknown key` or shows an editor warning by adding the key or correcting the name.
 Otherwise the assertion compares the element against undefined and fails for a reason unrelated to the text.
 
 UPDATE_VALUE_ON_WORDING_CHANGE — Update the value in place when the frontend changes the text, and split the key when its meaning splits.

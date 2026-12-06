@@ -40,8 +40,8 @@ count        primitive number                       the single boundary value
 EXPORT_SCALAR_FOR_SINGLE_VALUE — Export a primitive for a single standalone boundary, and an object only when two or more related keys belong together.
 Wrapping one value in an object adds a lookup with no grouping benefit.
 
-DECLARE_READ_ONLY_EXPORTS — Declare each constraint as `export const NAME = value`, and let consumers copy it with a spread before changing anything.
-A spec that writes to a shared object corrupts the value for every later spec in the run. `Object.freeze` is optional, because it locks only the top level. The cost is that nothing stops a write at run time.
+FREEZE_GROUPED_EXPORTS — Wrap every object or array constraint export in `Object.freeze`, and let consumers copy it with a spread before changing anything.
+A spec that writes to a shared object corrupts the value for every later spec in the run. Freeze locks only the top level, so keep constraint objects flat.
 
 USE_ZERO_AS_BELOW_MIN — Use `ZERO` as the below-minimum value when `ZERO < MIN`, and add no separate `BELOW_MIN` key.
 Two keys for one value split the consumers between them.
@@ -65,6 +65,6 @@ This keeps the boundary value owned by the API layer.
 
 PATH_CHECK — Verify every constraint file exists under `cypress/constants/api` or `cypress/constants/ui`.
 NAMING_CHECK — Confirm constants use `SCREAMING_SNAKE_CASE`, keys use meaningful camelCase, and files use kebab-case.
-MUTATION_CHECK — Verify no spec, example, or command assigns to a constraint export or to one of its keys.
+FREEZE_GROUPED_EXPORTS_CHECK — Verify every object or array constraint export is wrapped in `Object.freeze` and nothing assigns to it.
 KIND_CHECK — Confirm each export matches exactly one kind in `PICK_ONE_KIND_PER_EXPORT` and uses only its keys.
 CONSUMER_CHECK — Confirm every constant has at least one example or spec consumer or a named shared-domain purpose, and remove it otherwise.

@@ -277,21 +277,38 @@ function normalise(text) {
   return text.toLowerCase().replaceAll(/[^a-z0-9]/g, '');
 }
 
+// Cypress appends this to the error of the test a failed hook ran for, naming the hook and the suite that owns it.
+const HOOK_FAILURE = /during a `((?:before|after) (?:all|each))` hook we are skipping the remaining tests in the current suite: `([^`]*)`/;
+
+/**
+ * The screenshot a failed hook takes is `<hook suite path> -- <test> -- <hook> hook (failed).png`: the suites nested
+ * below the hook's suite are left out. Returns the possible names, normalised (the error names the suite only by title,
+ * which nested suites may repeat), or none when the failure did not come from a hook.
+ */
+function hookScreenshotNames(failure) {
+  const [, hook, suite] = HOOK_FAILURE.exec(failure.message) || [];
+  if (!hook) return [];
+  return failure.path.flatMap((title, index) => (title === suite ? [normalise([...failure.path.slice(0, index + 1), failure.title, `${hook} hook`].join(' -- '))] : []));
+}
+
+const matchesPrefix = (stem, expected) => expected.length > 0 && stem.length > 0 && (expected.startsWith(stem) || stem.startsWith(expected));
+
 /** Cypress names failure screenshots `<suite> -- <test> (failed).png` inside a folder per spec file. */
 function findScreenshots(images, failure) {
   const specName = path.basename(failure.file);
   const expected = normalise([...failure.path, failure.title].join(' -- '));
+  const hookNames = hookScreenshotNames(failure);
   return images
     .filter((image) => image.split(path.sep).includes(specName))
     .filter((image) => {
-      // `setupScreenshotOrdering` prefixes screenshots with a capture counter (`01.`).
+      // `setupScreenshotOrdering` prefixes screenshots with a capture counter (`01.`) and truncates long names.
       const stem = normalise(
         path
           .basename(image, '.png')
           .replace(/^\d+\./, '')
           .replace(/\(failed\).*$/, ''),
       );
-      return stem.length > 0 && (expected.startsWith(stem) || stem.startsWith(expected));
+      return [expected, ...hookNames].some((name) => matchesPrefix(stem, name));
     })
     .map((image) => ({ name: path.relative(SCREENSHOTS_DIR, image), dataUri: `data:image/png;base64,${fs.readFileSync(image).toString('base64')}` }));
 }
@@ -399,7 +416,7 @@ function buildSpec(file, checks) {
   if (counts.failed) status = 'failed';
   else if (counts.passed === 0 && counts.checks > 0) status = counts.skipped ? 'skipped' : 'notExecuted';
   const specReq = checks.find((check) => check.suiteReqs.length)?.suiteReqs[0] || null;
-  return { file, checks, counts, status, priority: highestPriority(reqs), refs: unique(reqs.flatMap((req) => req.refs || [])), bugs: unique(reqs.flatMap((req) => req.bugs || [])), req: specReq };
+  return { file, checks, counts, status, priority: highestPriority(checks.map(effectiveReq)), refs: unique(reqs.flatMap((req) => req.refs || [])), bugs: unique(reqs.flatMap((req) => req.bugs || [])), req: specReq };
 }
 
 function compareSpecs(a, b) {
@@ -436,10 +453,9 @@ function buildFailures(specs, environment) {
     spec.checks
       .filter((check) => check.status === 'failed')
       .map((check) => {
-        const failure = { file: spec.file, path: check.path, title: check.title };
+        const failure = { file: spec.file, path: check.path, title: check.title, message: check.result.message };
         return {
           ...failure,
-          message: check.result.message,
           stack: check.result.stack,
           environment,
           refs: check.effectiveReq.refs || [],
@@ -477,6 +493,29 @@ function repositoryName() {
   );
 }
 
+// Each part is capped so a long branch name keeps the file name under the 255-byte limit.
+const fileNamePart = (value) =>
+  String(value)
+    .replace(/[^A-Za-z0-9.-]+/g, '-')
+    .split('-')
+    .filter(Boolean)
+    .join('-')
+    .slice(0, 60) || 'unknown';
+
+// Names the report after the run it describes:
+// `<App>_signoff-report_<environment>_<browser>_<branch>_<commit>_<build>_<execution start>.html`.
+function reportFileName({ environment, browser, branch, commit, started }) {
+  const buildNumber = process.env.BUILD_BUILDNUMBER;
+  const build = buildNumber ? `build${buildNumber}-attempt${process.env.SYSTEM_JOBATTEMPT || '1'}` : ciBuildId() || 'local';
+  const executed = started
+    ? new Date(started)
+        .toISOString()
+        .replace(/[-:]/g, '')
+        .replace(/\.\d+Z$/, 'Z')
+    : 'not-executed';
+  return `${[APP.name, 'signoff-report', environment, browser, branch, commit, build, executed].map(fileNamePart).join('_')}.html`;
+}
+
 function buildMetadata(runtime) {
   const generatedAt = new Date();
   const { branch, commit } = gitMeta();
@@ -485,6 +524,7 @@ function buildMetadata(runtime) {
   const browser = process.env.BROWSER || 'unknown';
   return {
     reportId: `${commit}-${generatedAt.getTime()}`,
+    fileName: reportFileName({ environment, browser, branch, commit: (process.env.BUILD_SOURCEVERSION || process.env.GITHUB_SHA || '').slice(0, 7) || commit, started }),
     environmentLabel: `${environment} / ${browser}`,
     meta: [
       { label: 'Application', value: `${APP.name} — ${APP.description}` },
@@ -511,6 +551,7 @@ function buildModel() {
     title: `${APP.name} Sign-off Report`,
     app: APP,
     reportId: metadata.reportId,
+    fileName: metadata.fileName,
     meta: metadata.meta,
     coverage: buildCoverage(specs),
     specs,
@@ -526,7 +567,7 @@ async function main() {
 
   const model = buildModel();
   fs.mkdirSync(OUTPUT_DIR, { recursive: true });
-  const htmlPath = path.join(OUTPUT_DIR, 'signoff-report.html');
+  const htmlPath = path.join(OUTPUT_DIR, model.fileName);
   fs.writeFileSync(htmlPath, renderReport(model));
 
   const { coverage } = model;

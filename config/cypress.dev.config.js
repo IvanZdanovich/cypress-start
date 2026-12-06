@@ -16,6 +16,8 @@ module.exports = defineConfig({
       envName: 'dev',
       baseUrl: 'https://www.saucedemo.com',
       baseAPIUrl: 'https://restful-booker.herokuapp.com',
+      // Non-functional checks run only when CI sets NFR_CHECKS=true (see the non-functional-testing skill).
+      nfrChecks: process.env.NFR_CHECKS === 'true',
     },
   },
 });

@@ -82,7 +82,6 @@ function setupScreenshotOrdering(on, config) {
  */
 const baseConfig = {
   watchForFileChanges: false,
-  allowCypressEnv: false,
   e2e: {
     // testIsolation: false,
     trashAssetsBeforeRuns: false,
@@ -93,6 +92,7 @@ const baseConfig = {
     video: false,
     videosFolder: './cypress/reports/videos',
     screenshotsFolder: './cypress/reports/screenshots',
+    allowCypressEnv: false,
     viewportWidth: 1600,
     viewportHeight: 1200,
     modifyObstructiveCode: false,

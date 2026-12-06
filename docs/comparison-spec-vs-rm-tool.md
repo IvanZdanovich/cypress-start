@@ -1,172 +1,183 @@
 # Requirements Management: Constraint-Example-Spec vs. a Traditional RM Tool
 
-Two ways to keep requirements, test cases, and bugs in sync. This picks between them.
+Read this page to understand why this project keeps its requirements in test code, or to choose an approach for your
+own team. You don't need experience with either approach. If you haven't seen the code structure yet, start with
+[Constraints → Examples → Specs](constraints-examples-specs-approach.md).
 
-- **CES — the constraint-example-spec approach** this project uses. The executable spec *is*
-  the requirement of record. A value lives in one layer and every other layer imports it:
-  boundary in a constraint, named data in an example, requirement in a spec title + assertion.
-  Bugs live in an issue tracker and are referenced from the spec via `req.bugs`.
-  See [Constraints → Examples → Specs](constraints-examples-specs-approach.md).
-- **RM — a traditional requirements-management tool** (Jira + Xray, Zephyr, DOORS, Polarion).
-  Requirements, test cases, and defects are separate records linked by a traceability matrix.
-  The automated test is a *further* record, mapped back to the test-case record by a sync plugin.
-  One platform holds everything; humans keep the links current.
+Every software team must keep three things in step: what the system should do (requirements), how it is checked (tests),
+and what is broken (bugs). This page compares two ways to do that:
 
-The rest of this page compares them on the dimensions where they actually diverge: where a fact
-lives, how traceability is maintained, edits per change, drift, cost/risk, and reporting.
+- Constraint-example-spec (CES) keeps requirements in the test code. This project uses it.
+- A requirements-management (RM) tool keeps them as records on a separate platform.
 
-## The root difference: where a fact lives
+Because this project uses CES, read this page as the case for CES. Its limits are listed in
+[What CES does not guarantee](#what-ces-does-not-guarantee).
 
-Every downstream difference follows from one choice — **single owner vs. copies**.
+## Terms used on this page
 
-- **CES**: each fact has exactly one home. A booking's minimum price is a constant in a
-  constraint file; the example composes its payload from that constant; the spec title and
-  assertion read the same constant. One value, three referencing layers, zero copies.
-- **RM**: the same fact is restated in the requirement record, again in the test-case steps,
-  again in the automated test, and the matrix records that they *should* agree. Four copies plus
-  a link asserting they match.
+| Term                | Meaning                                                                                    |
+| ------------------- | ------------------------------------------------------------------------------------------ |
+| Requirement         | A statement of what the system must do.                                                    |
+| Test script         | A written description of how to check a requirement, with steps and an expected result.    |
+| Defect              | Another word for a bug. RM tools usually use this word.                                    |
+| Record              | One item stored in a tool, like one Jira ticket.                                           |
+| Traceability        | Being able to follow a requirement to its tests and bugs, and back again.                  |
+| Traceability matrix | A table that links requirement, test-script, and defect records.                           |
+| Drift               | When a copy of a fact no longer matches the original.                                      |
+| Sync plugin         | An add-on that sends automated test results to the RM tool.                                |
+| System of record    | The one official place that an organization treats as the true version of its information. |
+| Sign-off            | A person's formal confirmation that a release has been checked.                            |
 
-CES trades away a shared, non-engineer-editable platform to buy this: a fact cannot disagree
-with itself because it exists once.
+## Where to find things in this project
 
-## Traceability: structural vs. curated
+If you have used an RM tool before, this table shows where each item lives here.
 
-This is the sharpest divide, and the reason CES exists.
+| You are looking for    | In an RM tool          | In this project                                                                                                            |
+| ---------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| A requirement          | Requirement record     | Spec titles in `cypress/integration/` and `cypress/e2e/`                                                                   |
+| A limit or valid value | Requirement text       | Constraint files in `cypress/constants/`                                                                                   |
+| Test data              | Test-script steps      | Example files in `cypress/integration-examples/` and `cypress/e2e-examples/`                                               |
+| A known bug            | Defect record          | [`bug-log/bug-log.json` or the issue tracker](../.claude/skills/bug-tracking/SKILL.md), linked from `req.bugs` in the spec |
+| Coverage               | Traceability dashboard | `npm run report:coverage`                                                                                                  |
+| Release checklist      | Test cycle report      | `npm run report:signoff`                                                                                                   |
 
-- **RM — curated.** Traceability is a maintained artefact: a matrix of requirement IDs ↔
-  test-case IDs ↔ defect IDs. It is only as true as the last person to update it. When a
-  requirement changes but the matrix does not, coverage *looks* complete while a link is stale —
-  a silent, invisible gap.
-- **CES — structural.** Traceability is a side effect of how the code is wired. A boundary
-  value flows constraint → example → spec by `import`; the chain is the dependency graph, not a
-  separate document. Removing or renaming a constant breaks every import that still uses it, and
-  the [custom ESLint rules](eslint-custom-rules.md) check that each spec title belongs to the
-  registered application structure. A literal that appears mid-chain with no owning layer is an *orphan*, which the spec
-  rules forbid and review rejects.
+## Which approach to choose
 
-The practical consequence: in RM, "is every requirement tested?" is answered by trusting the
-matrix. In CES, it is answered by the code itself and by `npm run report:coverage`, which
-compares spec titles against the expected structure and lists missing paths.
+Most engineers joining this project won't make this choice, so read this section for the reasoning behind it.
 
-## The core trade-off: edits per change
+Choose an RM tool if any of these apply:
 
-When something changes, how many places must a person open and save?
-
-Each count is one distinct place a person opens and saves — create, edit, or delete a file or
-record. System-generated output counts 0. The gap comes from where a fact lives: in CES each
-fact has one home, so one save covers it; in RM the same fact is duplicated across separate
-linked records, so each copy must be touched and re-synced.
-
-Counts are **CES** vs **RM**:
-
-| Change                                      | CES      | RM       |
-|---------------------------------------------|----------|----------|
-| Add a requirement                           | 2        | 6        |
-| Change a requirement (e.g. expected result) | 1        | 4        |
-| Remove a requirement                        | 2        | 5        |
-| Change one shared value used by N tests     | 1        | 1 + N    |
-| Log a bug                                   | 2        | 3        |
-| Coverage report / audit                     | 0 (auto) | 0 (auto) |
-
-**Average per change: CES ≈ 1, RM ≈ 3.**
-
-The gap grows with the suite: change a limit shared by 20 tests and CES needs 1 edit (the
-constraint), RM needs 21. In CES that value has one home and every test reads from it; in RM it
-is copied into each test-case record.
-
-### How each row is counted
-
-- **Add a requirement** — CES: the spec (title + assertion) + its constraint/example data. RM:
-  requirement record + test-case record + their mapping link + automated test code + code-to-test-case
-  link + placement in a plan or cycle.
-- **Change a requirement** — CES: edit the one spec in place (or the one constraint it reads). RM:
-  requirement record + test-case steps + automated test code + re-sync so the mapping and last
-  result stay consistent.
-- **Remove a requirement** — CES: delete the spec + drop its now-unused constraint/example data.
-  RM: deprecate the requirement record + test-case record + mapping link + automated test code +
-  execution history.
-- **Change one shared value** — CES: change the constraint constant once; all examples and specs
-  read from it. RM: update the definition plus every test-case record it was copied into, hence
-  `1 + N`.
-- **Log a bug** — CES: create the issue + reference it from the spec via `req.bugs`. RM: defect
-  record + link to test case + link to requirement.
-- **Coverage report / audit** — both derive from existing records automatically, so neither needs
-  a manual save. In CES the reports are built from spec titles, `req` metadata, and run results
-  (`npm run report:coverage`, `npm run report:signoff`); in RM they are generated by the platform.
-
-Counts model drift risk and coordination cost, not time or effort; exact RM counts vary ±1 with
-the platform and its sync plugin. See [What the numbers leave out](#what-the-numbers-leave-out).
-
-## Drift: why the copies diverge
-
-Drift is a copy disagreeing with the fact it was copied from. It is the failure mode the two
-approaches handle most differently.
-
-- **RM** stores the same fact in several records and relies on discipline to keep them equal.
-  Every change is an opportunity for one copy to be updated and the others missed. The matrix
-  still shows a link, so the drift is invisible until someone reads both records side by side.
-- **CES** has nothing to drift *to*: a fact exists once and is imported, so a change is applied
-  at the source and observed everywhere. The only "drift" possible is an orphan literal in a
-  spec, which the spec rules forbid. Drift risk is bounded by structure, not managed by process.
-
-## Cost and risk
-
-- **Licence cost** — CES: low or free (issue tracker only); RM: paid per seat.
-- **Who can author requirements** — CES: engineers, in code; RM: anyone with platform access,
-  including non-engineers.
-- **Requirement is executable** — CES: yes — the spec runs, so a requirement that disagrees with
-  the system fails the build; RM: no — requirement prose is inert and can silently diverge from
-  the code that implements it.
-- **Ways the pipeline can break** — CES: 1 (a broken test); RM: 5 (API down, expired token,
-  plugin/version, stale link, schema change).
-- **Vendor lock-in** — CES: none (plain files in git); RM: tied to the platform and its export
-  format.
-
-RM adds a live connection to an outside service on every test run. When that connection fails,
-tests still pass but results may not arrive — a failure unrelated to test quality. CES has no
-such dependency: results are a local artefact of the run.
-
-## Reporting requirements
-
-Both can produce a requirements report; they differ in where the report's truth lives.
-
-- **CES** builds the report *from the tests themselves* — titles form the Given/When/Then and
-  `req` metadata carries priority, ticket refs, and bugs. `npm run report:signoff` joins them with
-  the latest run results into an HTML checklist, and `npm run report:coverage` lists missing and
-  skipped-only paths. Both are always current because the source and the report are the same
-  artefact.
-- **RM** authors the report *in the platform*, from records that a human keeps aligned with the
-  tests. The dashboard is richer and non-engineer-friendly, but it is a second representation
-  that can lag the code.
-
-## When each wins
-
-**Choose CES when:**
-
-- Engineers write both the requirements and the tests.
-- No regulator demands an official external system of record.
-- Requirements change often and you want drift kept structurally low.
-- Traceability must be verifiable from the code, not trusted from a matrix.
-
-**Choose RM when:**
-
-- A regulator requires a validated system of record (FDA, SOX, ISO).
-- Non-engineers must write or approve requirements.
-- Manual test cases must sit next to automated ones.
+- A regulator or auditor requires a validated system of record, which means a system formally tested and approved for
+  that purpose. This often comes up in regulated industries, for example under FDA rules for medical products, SOX
+  rules for financial reporting, or ISO standards.
+- People who are not engineers must write or approve requirements.
+- Manual test scripts must be managed next to automated ones, beyond a checklist of checks that did not pass.
 - One requirement spans several teams or repositories.
-- Formal sign-off with named approvers is required.
+- Formal sign-off needs an approval workflow with named approvers.
 
-## Hybrid
+Otherwise, choose CES. It fits best when engineers write both the requirements and the tests, and requirements change
+often.
 
-Keep CES as the source of truth; publish generated, read-only output such as the sign-off report
-(`npm run report:signoff`) into the platform for dashboards and sign-off. Engineers still edit only
-the code; the platform receives a generated, never hand-edited view. This gives most of RM's
-visibility and audit surface at CES's low edit cost — at the price of one more generated
-integration to keep running.
+If you want CES for engineers but stakeholders need a platform to view results, consider the
+[hybrid setup](#hybrid-setup).
 
-## What the numbers leave out
+## How the two approaches work
 
-"Edits per change" counts places to save, not time or effort. It ignores how long each edit
-takes, the value of one shared platform for non-engineers, the maturity of a platform's
-sign-off and audit tooling, and whether a given regulator accepts a code-and-git history as a
-system of record. Those depend on your organisation.
+In CES, the executable spec is the official statement of the requirement. A boundary lives in a constraint, named data
+lives in an example, and the requirement lives in a spec title and its assertions.
+
+An RM tool, such as Jira with Xray or Zephyr, DOORS, or Polarion, stores requirements, test scripts, and defects as
+separate linked records. A sync plugin maps each automated test back to its test-script record. One platform holds
+everything, and people keep the links current.
+
+## The main difference: where a fact lives
+
+CES keeps one owner for each value, while an RM tool keeps copies. Most other differences follow from this choice.
+
+To see the effect, suppose a booking's minimum price changes from 1 to 5.
+
+In CES, you make one change:
+
+1. Change `MIN` in the constraint file. The example and the assertion both import it, so they follow.
+
+With an RM tool where the value was copied into each record, you make three changes:
+
+1. Update the requirement record.
+2. Update the steps in the test-script record.
+3. Update the automated test.
+
+If you forget step 2, the tool still shows a link between the requirement and the test script, so everything looks fine.
+This is drift, and nobody sees it until someone compares the records side by side.
+
+This model has a price: CES gives people who are not engineers no shared platform where they can edit requirements.
+
+## Traceability
+
+Traceability answers the question "Is every requirement tested?"
+
+In an RM tool, people maintain the answer by hand in the matrix. It is only as accurate as its last update, so you have
+to trust that everyone kept it current.
+
+In CES, the links come from the code. A value moves from constraint to example to spec through `import` statements, so
+you can follow it in your editor without opening a separate document. Two tools check the structure of the suite:
+
+- The `verify-test-title-against-structure` rule from the [custom ESLint rules](eslint-custom-rules.md) checks that each
+  title prefix, such as `RestfulBooker.Booking.Create.POST`, exists in the registered application structure.
+- `npm run report:coverage` lists registered paths that have no active test. See
+  [Coverage gap analysis](coverage-gap-analysis.md).
+
+## Edits per change
+
+This section counts how many places a person must touch for a common change, because each extra place is another chance
+to forget one. CES needs 1 to 3 places for each change, against 3 to 6 in an RM tool.
+
+A place is one file or record that a person must create, edit, or delete. Generated output counts as 0. In the table, N
+is the number of tests that use a shared value.
+
+| Change                | CES places                                           | RM tool places                                                                                   |
+| --------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Add a requirement     | 2-3: spec, example, and the constraint if it is new  | 6: requirement, test script, their link, automated test, code-to-test-script link, plan or cycle |
+| Change a requirement  | 1: the spec or the constraint it reads               | 4: requirement, test-script steps, automated test, re-sync of the mapping and last result        |
+| Remove a requirement  | 2-3: spec, example, and the constraint if now unused | 5: requirement, test script, link, automated test, execution history                             |
+| Change a shared value | 1: the constraint                                    | 1 + N: the definition and each of the N test-script records that copy it                         |
+| Log a bug             | 2: bug entry and `req.bugs`                          | 3: defect, link to test script, link to requirement                                              |
+| Produce a report      | 0: generated                                         | 0: generated                                                                                     |
+
+The shared-value row shows the largest gap. If 20 tests use one limit, CES needs 1 edit and an RM tool needs 21.
+
+These counts are an illustrative model, not measurements:
+
+- RM counts vary by about one with the platform and its sync plugin. Shared steps or parameters, where a platform offers
+  them, reduce N.
+- A new API or page also needs a Cypress command in CES. The table does not count it, because RM automation needs that
+  code too.
+- The counts ignore how long each edit takes, how useful a shared platform is, and how mature its audit tools are. They
+  also do not show whether your regulator accepts code and git history as a system of record.
+
+## Other differences
+
+| Topic                   | CES                                                                          | RM tool                                                              |
+| ----------------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Licence cost            | Low or free                                                                  | Usually paid per user                                                |
+| Who writes requirements | Engineers, in code                                                           | Anyone with platform access                                          |
+| Executable requirement  | Yes: the spec runs                                                           | No: the text can differ from the system without any test failing     |
+| Sync failures           | None: run results are local files                                            | API outage, expired token, plugin version, stale link, schema change |
+| Vendor lock-in          | None: plain files in git                                                     | Tied to the platform and its export format                           |
+| Requirements report     | [Sign-off report](signoff-report.md) generated from specs and the latest run | Platform dashboards built from linked records                        |
+| Sign-off                | Tested-by, date, and signature fields; archive as PDF; no approval workflow  | Depends on the platform; can include approval workflows              |
+
+Vendor lock-in means that leaving a product is hard because your data and processes depend on it.
+
+When an RM sync fails, tests can pass while their results never reach the platform. That failure says nothing about test
+quality, but someone still has to investigate it.
+
+## What CES does not guarantee
+
+CES removes copied values, but it doesn't make mistakes impossible. Watch for these gaps when you write or review a spec:
+
+| Gap                                     | What can go wrong                                                                                                                                                   | What to do                                                    |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| Titles are plain text                   | Nothing checks a title against its assertions, so a title can claim something the test doesn't verify.                                                              | When you change an assertion, reread the title.               |
+| Coverage checks paths, not requirements | `npm run lint` adds new title paths to the structure. A requirement nobody wrote as a spec appears nowhere.                                                         | Compare specs with the requirement when you review.           |
+| A passing test can include a known bug  | For a known bug, the spec [asserts the current behaviour](../.claude/skills/bug-tracking/SKILL.md) and passes. `BUG-BOOKING-002` expects a status 500, for example. | Check `req.bugs` before you read a pass as correct behaviour. |
+| Lint misses renamed constants           | ESLint doesn't report a removed or renamed constant. A renamed key such as `PRICE.MIN` reads as `undefined` with no import error.                                   | Run the affected specs after you rename a constant.           |
+| Lint misses most typed values           | `no-magic-numbers` only warns, and only for numbers in spec files. Other literals pass lint.                                                                        | Look for typed values in code review.                         |
+| Reports can be out of date              | The sign-off report reads the latest results, and CI builds it only when `generate_signoff_report` is enabled.                                                      | Check the run date in the report before you rely on it.       |
+
+## Hybrid setup
+
+A hybrid setup gives stakeholders a platform view while engineers keep working in code:
+
+1. Keep CES as the source of truth, so engineers edit only the code.
+2. Generate read-only output, such as the sign-off report.
+3. Publish that output to the platform for dashboards and sign-off.
+
+Nobody edits the published copy by hand, so it can't become a second version of the requirements. This gives most of the
+visibility of an RM tool at the lower edit cost of CES. You must build and run the publishing step yourself, because this
+project does not include one.
+
+## Related
+
+- [FAQ: Why avoid test management tools?](faq.md#15-why-avoid-test-management-tools)
+- [Constraints → Examples → Specs](constraints-examples-specs-approach.md)
+- [Sign-off report](signoff-report.md)

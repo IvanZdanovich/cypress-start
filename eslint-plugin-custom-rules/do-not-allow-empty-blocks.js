@@ -1,3 +1,4 @@
+const { isSpecFile } = require('./_spec-files.js');
 module.exports = {
   meta: {
     type: 'problem',
@@ -9,6 +10,7 @@ module.exports = {
     schema: [], // no options
   },
   create(context) {
+    if (!isSpecFile(context.filename)) return {};
     return {
       'CallExpression[callee.name="it"], CallExpression[callee.name="context"], CallExpression[callee.object.name="context"][callee.property.name="skip"]'(node) {
         const args = node.arguments;

@@ -88,10 +88,7 @@ One JSON object per line, one line per CI run:
   "failures": [
     {
       "file": "cypress/integration/api/module.api.spec.js",
-      "context": [
-        "Module.Sub: Given preconditions",
-        "Module.Sub.Retrieve.GET: When retrieving"
-      ],
+      "context": ["Module.Sub: Given preconditions", "Module.Sub.Retrieve.GET: When retrieving"],
       "it": "Module.Sub.Retrieve.GET: Then retrieves correctly",
       "duration": 5000,
       "error": "Expected 200 but got 500"
@@ -114,7 +111,7 @@ push. This bounds the ledger file size and keeps `git show` / analysis fast rega
 - **Disable:** set `--max-runs 0` (or `RESULTS_MAX_RUNS=0`) for an unbounded ledger.
 - **Concurrency-safe:** pruning rides on the existing fetch → dedup → retry loop, so parallel pipelines converge on the
   same trimmed state.
-- **Scope:** retention trims the ledger *file content*. Commit history is bounded separately (see below).
+- **Scope:** retention trims the ledger _file content_. Commit history is bounded separately (see below).
 
 ```bash
 # Keep only the last 50 runs
@@ -203,19 +200,19 @@ recur. If the test fails again after that date, the suppression lapses and all o
 
 ```bash
 # Add test suppressions — shows unsuppressed failures, multi-select, prompts for ticket/reason/expiry
-npm run report:suppress
+npm run report:flaky:suppress
 
 # Remove test suppressions — shows current entries, multi-select to unsuppress
-npm run report:unsuppress
+npm run report:flaky:unsuppress
 
 # Add run suppressions — shows recent ledger runs, multi-select, prompts for incident/reason
-npm run report:suppress-run
+npm run report:flaky:suppress-run
 
 # Remove run suppressions — shows current run entries, multi-select to restore
-npm run report:unsuppress-run
+npm run report:flaky:unsuppress-run
 
 # Review — cleans expired test entries, shows status summary, offers test/run add/remove
-npm run report:review
+npm run report:flaky:review
 ```
 
 Select tests or runs that share a common reason and ticket in one session. Run again for a different group.

@@ -11,6 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const { gitExecutable, sanitizedEnv } = require('./git-exec-lib');
 const { findInvalidSpecPaths } = require('../eslint-plugin-custom-rules/verify-spec-file-paths.js');
+const { useStagedSnapshot } = require('../eslint-plugin-custom-rules/_scan-cache.js');
 
 const nodeExecutable = process.execPath;
 
@@ -64,6 +65,58 @@ function getRepoRoot() {
     return process.cwd();
   }
   return result.stdout.trim();
+}
+
+// The staged blob of a file, so a partially staged file is linted as it will be committed.
+function readStagedContent(repoRoot, file) {
+  const result = spawnSync(gitExecutable, ['show', `:${path.relative(repoRoot, file).split(path.sep).join('/')}`], { encoding: 'utf8', cwd: repoRoot, env: sanitizedEnv, maxBuffer: 64 * 1024 * 1024 });
+  if (result.error || result.status !== 0) {
+    console.error(`git show failed for ${file}: ${result.stderr || result.error?.message}`);
+    process.exit(1);
+  }
+  return result.stdout;
+}
+
+// The commit as cross-file rules should see it: tracked paths come from the index,
+// and files with unstaged changes are read from their staged blob.
+function createStagedSnapshot(repoRoot, unstagedFiles) {
+  const result = spawnSync(gitExecutable, ['ls-files', '-z'], { encoding: 'utf8', cwd: repoRoot, env: sanitizedEnv, maxBuffer: 64 * 1024 * 1024 });
+  if (result.error || result.status !== 0) {
+    console.error(`git ls-files failed: ${result.stderr || result.error?.message}`);
+    process.exit(1);
+  }
+  const files = new Set(
+    result.stdout
+      .split('\0')
+      .filter((file) => file.length > 0)
+      .map((file) => path.join(repoRoot, file)),
+  );
+  const contents = new Map();
+  return {
+    files,
+    contentOf(file) {
+      if (!files.has(file)) return null;
+      if (!unstagedFiles.has(file)) return undefined;
+      if (!contents.has(file)) contents.set(file, readStagedContent(repoRoot, file));
+      return contents.get(file);
+    },
+  };
+}
+
+// Files with unstaged changes: auto-fixing and re-staging them would commit the
+// hunks the developer left out, so they are linted without fixes.
+function getUnstagedFiles(repoRoot) {
+  const result = spawnSync(gitExecutable, ['diff', '--name-only', '-z'], { encoding: 'utf8', cwd: repoRoot, env: sanitizedEnv });
+  if (result.error || result.status !== 0) {
+    console.error(`git diff failed: ${result.stderr || result.error?.message}`);
+    process.exit(1);
+  }
+  return new Set(
+    result.stdout
+      .split('\0')
+      .filter((file) => file.length > 0)
+      .map((file) => path.join(repoRoot, file)),
+  );
 }
 
 /**
@@ -121,8 +174,22 @@ async function run() {
   if (!coloursPassed || !l10nPassed) process.exit(1);
 
   // ── Step 1: Collect staged files only ────────────────────────────────────
+  const unstagedFiles = getUnstagedFiles(repoRoot);
+  const stagedSnapshot = createStagedSnapshot(repoRoot, unstagedFiles);
+  useStagedSnapshot(stagedSnapshot);
+
   // Spec placement is checked across the whole tree: the rule only sees the
   // files ESLint lints, and a commit may stage no JS file at all.
+  // Guidance and docs must cite only paths, npm scripts, and commands that exist (scripts/validate-guidance.js).
+  const guidanceScript = path.join(__dirname, 'validate-guidance.js');
+  if (fs.existsSync(guidanceScript)) {
+    console.log('\nRunning guidance reference check...');
+    const guidance = spawnSync(nodeExecutable, [guidanceScript], { encoding: 'utf8', cwd: repoRoot, env: sanitizedEnv });
+    process.stdout.write(guidance.stdout || '');
+    process.stderr.write(guidance.stderr || '');
+    if (guidance.status !== 0) process.exit(1);
+  }
+
   const invalidSpecPaths = findInvalidSpecPaths(repoRoot);
   if (invalidSpecPaths.length > 0) {
     console.error('\nFAIL Spec file path check (custom/verify-spec-file-paths):');
@@ -140,8 +207,19 @@ async function run() {
   console.log(`   (Fixable issues are corrected automatically and re-staged.)\n`);
 
   // ── Step 2: ESLint with fix — single pass ─────────────────────────────────
+  const fixableFiles = files.filter((file) => !unstagedFiles.has(file));
+  const partiallyStagedFiles = files.filter((file) => unstagedFiles.has(file));
+  if (partiallyStagedFiles.length > 0) {
+    console.log(`Not auto-fixing ${partiallyStagedFiles.length} partially staged file(s); fix and stage them yourself:`);
+    partiallyStagedFiles.forEach((file) => console.log(`   ${path.relative(repoRoot, file)}`));
+    console.log('');
+  }
+
   const eslint = new ESLint({ cwd: repoRoot, fix: true });
-  const results = await eslint.lintFiles(files);
+  const checkOnlyEslint = new ESLint({ cwd: repoRoot });
+  const stagedContents = new Map(partiallyStagedFiles.map((file) => [file, stagedSnapshot.contentOf(file)]));
+  const stagedResults = (await Promise.all(partiallyStagedFiles.map(async (file) => (await checkOnlyEslint.lintText(stagedContents.get(file), { filePath: file }))[0]))).filter(Boolean);
+  const results = [...(fixableFiles.length > 0 ? await eslint.lintFiles(fixableFiles) : []), ...stagedResults];
 
   // ── Step 3: Write fixes to disk ───────────────────────────────────────────
   await ESLint.outputFixes(results);
@@ -170,7 +248,8 @@ async function run() {
   // written fixes to disk), and results.warningCount / errorCount also reflect
   // the post-fix state — so numerator and denominator are consistent.
   // Formula: (issues / total staged-file lines) × 100, rounded to 2 decimals.
-  const totalLines = countLinesOfCode(files);
+  // Partially staged files count the lines being committed, not the working copy.
+  const totalLines = countLinesOfCode(fixableFiles) + [...stagedContents.values()].reduce((total, content) => total + content.split(/\r\n|\r|\n/).length, 0);
   let totalWarnings = 0;
   let totalErrors = 0;
   for (const r of results) {
