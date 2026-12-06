@@ -243,6 +243,25 @@ function buildLocal(signoff, ciTests) {
   };
 }
 
+/**
+ * When the dashboard is built in the CI job that ran the tests, its local results are that run's results. Mark the
+ * run and point each of its failures at the local failure with the same key, so the CI runs tab can show the
+ * screenshots embedded once in `local.failures`. Returns the run's ids, or null when the run is not in the history.
+ */
+function linkCurrentRun(ci, local, buildId) {
+  const run = buildId && local.available ? ci.runs.find((entry) => entry.buildId === buildId) : null;
+  if (!run) return null;
+  const localKeys = new Set(local.failures.filter((failure) => failure.screenshots.length).map((failure) => failure.key));
+  run.current = true;
+  for (const failure of run.failures) failure.screenshotsOf = localKeys.has(failure.key) ? failure.key : null;
+  return { runId: run.runId, buildId: run.buildId };
+}
+
+/** The build id collect-test-results.js records for this GitHub Actions run, or null outside one. */
+function currentBuildId(env = process.env) {
+  return env.GITHUB_RUN_ID ? `${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT || '1'}` : null;
+}
+
 // ---------------------------------------------------------------------------
 // Coverage and plan
 // ---------------------------------------------------------------------------
@@ -365,6 +384,7 @@ function ticketTemplate(value) {
  * @param {string} sources.today ISO date used for suppression expiry.
  * @param {{ refs: object, error: string|null }} [sources.references] Bug id → where and when it was added (references.js).
  * @param {{ ticketUrl?: string }} [sources.config] scripts/dashboard/config.json.
+ * @param {string|null} [sources.currentBuildId] The CI build whose results are the local results (see currentBuildId).
  */
 function assembleModel(sources) {
   const links = linkBuilder(sources.project.repository);
@@ -372,6 +392,8 @@ function assembleModel(sources) {
   const staticChecks = flattenStaticChecks(sources.staticSpecs, sources.effectiveReq);
   const coverage = buildCoverage(sources.coverageResults);
   const references = sources.references || { refs: {}, error: null };
+  const local = buildLocal(sources.signoff, ci.scopes.all.tests);
+  local.ciRun = linkCurrentRun(ci, local, sources.currentBuildId || null);
   return {
     generatedAt: sources.generatedAt,
     project: { ...sources.project, resultsBranch: RESULTS_BRANCH },
@@ -379,7 +401,7 @@ function assembleModel(sources) {
     references: { error: references.error },
     ledger: { runs: sources.runs.length, error: sources.ledgerError },
     ci,
-    local: buildLocal(sources.signoff, ci.scopes.all.tests),
+    local,
     coverage,
     bugs: bugsSummary(sources.bugs, staticChecks),
     plan: buildPlan({ staticChecks, coverage, bugs: sources.bugs, scope: ci.scopes.all, references: references.refs }),
@@ -463,6 +485,7 @@ function buildDashboardModel({ runs, ledgerError = null, suppressionsPath = SUPP
     effectiveReq: signoff.effectiveReq,
     references: attempt('bug reference dates', () => loadReferences(staticSpecs, signoff.effectiveReq, today), { refs: {}, error: 'The dates when bug references were added could not be read.' }),
     config: loadConfig(),
+    currentBuildId: currentBuildId(),
     bugs: readJson(BUG_LOG_PATH, []),
     project: { name: pkg.name || path.basename(WORKSPACE), repository: parseGitHubRemote(remote), branch: gitValue(['rev-parse', '--abbrev-ref', 'HEAD']), commit: gitValue(['rev-parse', '--short', 'HEAD']) },
     generatedAt: new Date().toISOString(),
@@ -479,4 +502,4 @@ function loadRuns({ fetch = true } = {}) {
   }
 }
 
-module.exports = { assembleModel, buildDashboardModel, loadRuns, parseGitHubRemote, linkBuilder, suppressionStatus, ticketTemplate, LOCAL_RUN, WORKSPACE };
+module.exports = { assembleModel, buildDashboardModel, loadRuns, parseGitHubRemote, linkBuilder, suppressionStatus, ticketTemplate, currentBuildId, LOCAL_RUN, WORKSPACE };

@@ -16,7 +16,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { buildDashboardModel, loadRuns, WORKSPACE } = require('./model');
+const { buildDashboardModel, loadRuns, currentBuildId, WORKSPACE } = require('./model');
 
 const LIST_LIMIT = 10;
 
@@ -100,7 +100,7 @@ function renderSummary(model, { buildId } = {}) {
   lines.push(...list(actionable, (test) => `${testLabel(test)}: ${test.streak} failing run(s) in a row`).map((line) => `  ${line}`));
   lines.push(`- Suppressions to review: ${review.length}`);
   lines.push(...list(review, (rule) => `${md(rule.ticket)}: ${testLabel(rule)} (${rule.status})`).map((line) => `  ${line}`));
-  lines.push('', '_Full detail: download the `test-dashboard` artifact of this run and open `dashboard.html`._', '');
+  lines.push('', `_Full detail${run.failures.length ? ', with the screenshots of this run' : ''}: download the \`test-dashboard\` artifact of this run and open \`dashboard.html\`._`, '');
   return lines.join('\n');
 }
 
@@ -112,8 +112,7 @@ function argValue(argv, flag) {
 function main() {
   const argv = process.argv.slice(2);
   const model = buildDashboardModel(loadRuns({ fetch: !argv.includes('--no-fetch') }));
-  const buildId = process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT || '1'}` : undefined;
-  const markdown = renderSummary(model, { buildId });
+  const markdown = renderSummary(model, { buildId: currentBuildId() || undefined });
   const output = argValue(argv, '--output') ? path.resolve(WORKSPACE, argValue(argv, '--output')) : process.env.GITHUB_STEP_SUMMARY;
   if (!output) {
     process.stdout.write(`${markdown}\n`);

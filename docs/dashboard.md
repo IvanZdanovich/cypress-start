@@ -32,7 +32,9 @@ npm run dashboard:build -- --output reports/run-42.html --no-fetch
 
 The CI workflow builds the static file after every run, unless the `generate_dashboard` input is turned off, and uploads it as the
 `test-dashboard-<run>-<attempt>` artifact. It is built after the run is added to the CI history, so it includes that
-run, and its "Latest local run" tab shows that CI run's results and screenshots.
+run. Its local results are that CI run's, so the tab is named **This CI run**, and on the CI runs tab the run is marked
+**This build** with each failure's screenshots. The screenshots are embedded in the file, so each artifact keeps the
+screenshots of its own run and nothing is stored in git; older runs show their errors only.
 
 The workflow also writes a short summary to the run's page on GitHub (`npm run dashboard:summary`): the run's result,
 its new failures, tests that passed only on a retry, a probable outage, slower specs, and what needs action. Run it

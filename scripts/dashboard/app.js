@@ -149,6 +149,11 @@
     );
   }
 
+  function screenshot(shot) {
+    if (!/^data:image\/png;base64,/.test(shot.dataUri)) return null;
+    return h('figure', { class: 'shot' }, h('img', { src: shot.dataUri, alt: shot.name, loading: 'lazy', onclick: (event) => event.currentTarget.classList.toggle('zoomed') }), h('figcaption', null, shot.name));
+  }
+
   /** Re-render while typing in a search box without losing the caret. */
   function renderKeepingFocus(input) {
     const position = input.selectionStart;
@@ -194,6 +199,9 @@
   // -------------------------------------------------------------------------
 
   const scope = () => state.model.ci.scopes[state.scope] || state.model.ci.scopes.all;
+  // Built in the CI job that ran the tests: the "local" results are that CI run's.
+  const localLabel = () => (state.model.local.ciRun ? 'This CI run' : 'Latest local run');
+  const localScreenshots = (key) => state.model.local.failures.find((failure) => failure.key === key)?.screenshots || [];
 
   async function api(path, body) {
     const response = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -318,7 +326,7 @@
         goTo('flaky'),
       ),
       kpi('Slower specs', current.durations.length ? slower : '—', current.durations.length ? 'latest run vs the median before it' : 'no run records spec durations yet', slower ? 'warn' : null, () => goTo('runs')),
-      kpi('Latest local run', local.available ? `${local.coverage.failed} failed` : '—', local.available ? `${local.coverage.passed}/${local.coverage.checks} passed` : 'no local reports', local.available && local.coverage.failed ? 'bad' : null, () =>
+      kpi(localLabel(), local.available ? `${local.coverage.failed} failed` : '—', local.available ? `${local.coverage.passed}/${local.coverage.checks} passed` : 'no local reports', local.available && local.coverage.failed ? 'bad' : null, () =>
         goTo('local'),
       ),
       kpi('Path coverage', lowestCoverage === null ? '—' : `${lowestCoverage}%`, 'lowest of the test types', lowestCoverage !== null && lowestCoverage < 80 ? 'warn' : 'good', () => goTo('plan')),
@@ -645,7 +653,7 @@
       'tr',
       { class: `clickable ${open ? 'open' : ''} ${ciRun.suppression ? 'excluded' : ''}`, onclick: () => toggle(state.expanded, id, !open) },
       LIVE ? h('td', { class: 'select' }, ciRun.suppression ? null : checkbox(state.selectedRuns.has(ciRun.commit), (on) => toggle(state.selectedRuns, ciRun.commit, on), `Select run ${ciRun.runId}`)) : null,
-      h('td', null, fmtDate(ciRun.timestamp)),
+      h('td', null, fmtDate(ciRun.timestamp), ciRun.current ? h('div', null, badge('This build', 'muted')) : null),
       h('td', null, ciRun.branch || state.model.ci.mainBranch),
       h('td', null, link(ciRun.commitUrl, ciRun.commit || '—')),
       h('td', null, ciRun.env || '—'),
@@ -693,6 +701,7 @@
             h('div', { class: 'title' }, failure.it, failure.isNew ? badge('new', 'bad') : null, failure.suppressed ? badge('suppressed', 'muted') : null),
             h('div', { class: 'muted' }, `${failure.file} › ${failure.context.join(' › ')} · ${fmtDuration(failure.duration)}`),
             h('pre', { class: 'error' }, failure.error || 'No error message recorded.'),
+            failure.screenshotsOf ? h('div', { class: 'shots' }, localScreenshots(failure.screenshotsOf).map(screenshot)) : null,
           ),
         )
       : h('p', { class: 'muted' }, 'No failures recorded in this run.');
@@ -793,11 +802,6 @@
     return [badge(`${CLASS_LABELS[ci.classification]} in CI`, ci.classification === 'consistent' ? 'bad' : 'warn'), h('span', { class: 'muted' }, text), timeline(ci.timeline)];
   }
 
-  function screenshot(shot) {
-    if (!/^data:image\/png;base64,/.test(shot.dataUri)) return null;
-    return h('figure', { class: 'shot' }, h('img', { src: shot.dataUri, alt: shot.name, loading: 'lazy', onclick: (event) => event.currentTarget.classList.toggle('zoomed') }), h('figcaption', null, shot.name));
-  }
-
   function renderLocal() {
     const local = state.model.local;
     if (!local.available) {
@@ -805,8 +809,12 @@
     }
     const totalRuns = state.model.ci.scopes.all.totalRuns;
     const coverage = local.coverage;
+    const ciRunNote = local.ciRun
+      ? h('p', { class: 'notice notice-info' }, `This file was built by CI run ${local.ciRun.buildId}, so this tab shows that run's results and screenshots. Its failures on the CI runs tab show the same screenshots.`)
+      : null;
     const notExecuted = local.specs.reduce((sum, spec) => sum + spec.counts.notExecuted, 0);
     return [
+      ciRunNote,
       h(
         'dl',
         { class: 'meta' },
@@ -1081,7 +1089,7 @@
     document.getElementById('tabs').replaceChildren(
       ...TABS.map(([id, label]) => {
         const count = tabCount(id);
-        return h('a', { href: `#${id}`, class: state.tab === id ? 'active' : null, 'aria-current': state.tab === id ? 'page' : null }, label, count ? h('span', { class: 'count' }, count) : null);
+        return h('a', { href: `#${id}`, class: state.tab === id ? 'active' : null, 'aria-current': state.tab === id ? 'page' : null }, id === 'local' ? localLabel() : label, count ? h('span', { class: 'count' }, count) : null);
       }),
     );
     const notices = [];

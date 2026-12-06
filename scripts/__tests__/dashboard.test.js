@@ -7,7 +7,7 @@ const path = require('path');
 
 const { parseLedger } = require('../ledger-lib');
 const lib = require('../flaky-suppressions-lib');
-const { assembleModel, parseGitHubRemote, linkBuilder, ticketTemplate } = require('../dashboard/model');
+const { assembleModel, parseGitHubRemote, linkBuilder, ticketTemplate, currentBuildId } = require('../dashboard/model');
 const insights = require('../dashboard/insights');
 const { firstAdded } = require('../dashboard/references');
 const { renderSummary, md } = require('../dashboard/summary');
@@ -43,8 +43,9 @@ function fixtureRuns() {
 
 const emptyFile = () => ({ ...lib.emptySuppressionsFile() });
 
-function model({ runs = fixtureRuns(), suppressionsFile = emptyFile(), staticSpecs = new Map(), bugs = [], coverageResults = [], signoff = null, references, config } = {}) {
+function model({ runs = fixtureRuns(), suppressionsFile = emptyFile(), staticSpecs = new Map(), bugs = [], coverageResults = [], signoff = null, references, config, buildId = null } = {}) {
   return assembleModel({
+    currentBuildId: buildId,
     references,
     config,
     runs,
@@ -411,6 +412,37 @@ describe('dashboard insights', () => {
     assert.equal(ticketTemplate('javascript:alert({id})'), null);
     assert.equal(ticketTemplate('https://jira.example.com/browse/'), null);
     assert.equal(model({ config: { ticketUrl: 'https://t.example/{id}' } }).config.ticketUrl, 'https://t.example/{id}');
+  });
+});
+
+describe('dashboard screenshots of the CI run that built it', () => {
+  const shot = { name: '01.broken.png', dataUri: 'data:image/png;base64,AAAA' };
+  const signoff = {
+    reportCount: 1,
+    meta: [],
+    coverage: { checks: 2, passed: 1, failed: 1, skipped: 0, notExecuted: 0 },
+    specs: [],
+    failures: [{ file: SPEC, path: CONTEXT, title: 'CartPage.STANDARD: Then Broken', message: 'x', refs: [], bugs: [], screenshots: [shot] }],
+  };
+
+  test('links the failures of the current CI run to the screenshots of the local results', () => {
+    const runs = fixtureRuns();
+    const result = model({ runs, signoff, buildId: runs[9].buildId });
+    const current = result.ci.runs.find((run) => run.current);
+    assert.deepEqual(result.local.ciRun, { runId: runs[9].runId, buildId: runs[9].buildId });
+    assert.equal(current.runId, runs[9].runId);
+    assert.deepEqual(
+      current.failures.map((failure) => failure.screenshotsOf),
+      [KEY('CartPage.STANDARD: Then Broken')],
+    );
+    assert.equal(result.ci.runs.filter((run) => run.current).length, 1);
+  });
+
+  test('links nothing outside CI or when the run is not in the history', () => {
+    assert.equal(model({ signoff }).local.ciRun, null);
+    assert.equal(model({ signoff, buildId: '999-1' }).local.ciRun, null);
+    assert.equal(currentBuildId({ GITHUB_RUN_ID: '42', GITHUB_RUN_ATTEMPT: '2' }), '42-2');
+    assert.equal(currentBuildId({}), null);
   });
 });
 
