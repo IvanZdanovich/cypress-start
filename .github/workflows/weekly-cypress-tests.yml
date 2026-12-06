@@ -111,6 +111,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          # Full history: the dashboard dates each bug reference by the commit that added it.
+          fetch-depth: 0
 
       - name: Create sensitive data from secrets
         run: |
@@ -232,7 +235,14 @@ jobs:
           BROWSER: ${{ inputs.browser || 'chrome' }}
           APP_NAME: ${{ vars.APP_NAME }}
           APP_DESCRIPTION: ${{ vars.APP_DESCRIPTION }}
+          # Optional repository variable, e.g. https://your-tracker/browse/{id}: links ticket and bug ids.
+          DASHBOARD_TICKET_URL: ${{ vars.DASHBOARD_TICKET_URL }}
         run: npm run dashboard:build -- --output reports/dashboard.html
+
+      # The run's result, new failures, retries, a probable outage and slower specs, on the run's summary page.
+      - name: Write test summary
+        if: ${{ always() && inputs.generate_dashboard != false }}
+        run: npm run dashboard:summary -- --no-fetch
 
       - name: Upload test dashboard
         if: ${{ always() && inputs.generate_dashboard != false }}

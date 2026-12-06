@@ -11,6 +11,9 @@
 
   const LIVE = document.body.dataset.mode === 'live';
   const TIMELINE_RUNS = 40;
+  // Live mode: how often to check for new local results, and the key that remembers the auto-refresh choice.
+  const LOCAL_POLL_MS = 4000;
+  const AUTO_REFRESH_KEY = 'dashboard.autoRefresh';
   const TABS = [
     ['overview', 'Overview'],
     ['flaky', 'Flaky tests'],
@@ -36,6 +39,7 @@
     selectedSuppressions: new Set(),
     selectedRuns: new Set(),
     expanded: new Set(),
+    autoRefresh: LIVE && localStorage.getItem(AUTO_REFRESH_KEY) !== 'off',
   };
 
   // Assigned in the Frame section; declared first so every view can re-render after a change.
@@ -69,6 +73,14 @@
   }
 
   const badge = (text, kind) => h('span', { class: `badge badge-${kind}` }, text);
+
+  /** A ticket or bug id, linked through the configured `ticketUrl` template when there is one. */
+  function ticket(id) {
+    const template = state.model?.config?.ticketUrl;
+    return template && id ? link(template.replaceAll('{id}', encodeURIComponent(id)), id) : h('span', null, id || '—');
+  }
+
+  const tickets = (ids) => ids.flatMap((id, index) => (index ? [', ', ticket(id)] : [ticket(id)]));
   const fmtDate = (iso) => (iso ? String(iso).slice(0, 16).replace('T', ' ') : '—');
   const fmtDay = (iso) => (iso ? String(iso).slice(0, 10) : '—');
   const pct = (value) => `${(value * 100).toFixed(1)}%`;
@@ -148,9 +160,20 @@
     }
   }
 
+  /** When the item's bug reference entered the code, and where it is now. */
+  function addedCell(item) {
+    if (!item.added) return h('td', { class: 'muted' }, '—');
+    return h(
+      'td',
+      { class: 'nowrap', title: item.added.commit ? `First added in commit ${item.added.commit}` : 'Not committed yet' },
+      item.added.date,
+      h('div', { class: 'muted' }, ticket(item.added.id), ` · ${fileName(item.added.file)}:${item.added.line}`),
+    );
+  }
+
   function planTable(items) {
     return table(
-      ['Priority', 'Kind', 'Item', 'Detail'],
+      ['Priority', 'Kind', 'Item', 'Detail', 'Reference added'],
       items.map((item) =>
         h(
           'tr',
@@ -158,7 +181,8 @@
           h('td', null, badge(item.priority, item.priority.toLowerCase())),
           h('td', { class: 'nowrap' }, PLAN_LABELS[item.kind] || item.kind),
           h('td', null, h('div', { class: 'title' }, item.title), item.file ? h('div', { class: 'muted' }, item.file) : null),
-          h('td', null, item.detail),
+          h('td', null, item.detail, item.bugs.length && item.kind !== 'bug' ? h('div', { class: 'muted' }, 'Bugs: ', tickets(item.bugs)) : null),
+          addedCell(item),
         ),
       ),
       'Nothing to plan: no failing tests, gaps, skipped checks, or open bugs.',
@@ -263,6 +287,8 @@
     const lowestCoverage = model.coverage.length ? Math.min(...model.coverage.map((result) => result.summary.coveragePercent)) : null;
     const openBugs = model.bugs.filter((bug) => /^(open|in progress|reopened|new)$/i.test(bug.status || '')).length;
     const local = model.local;
+    const passedOnRetry = current.retried.filter((test) => test.passedOnRetry > 0).length;
+    const slower = current.durations.filter((entry) => entry.slower).length;
 
     const cards = h(
       'div',
@@ -278,6 +304,20 @@
       kpi('Need action', actionable, 'failing now: streak or recent majority', actionable ? 'bad' : 'good', () => ((state.flaky.status = 'actionable'), goTo('flaky'))),
       kpi('Suppressions to review', review, 'expired or failing again', review ? 'warn' : 'good', () => goTo('flaky')),
       kpi('Latest CI run', lastRun ? `${lastRun.stats.failed || 0} failed` : '—', lastRun ? `${fmtDate(lastRun.timestamp)} · ${lastRun.branch}` : 'no CI history', lastRun && lastRun.stats.failed ? 'bad' : 'good', () => goTo('runs')),
+      kpi(
+        'New failures, latest CI run',
+        lastRun ? lastRun.newFailures : '—',
+        lastRun ? `never failed on ${model.ci.mainBranch} before${lastRun.outage ? '; probable outage' : ''}` : 'no CI history',
+        lastRun && lastRun.newFailures ? 'bad' : 'good',
+        () => {
+          if (lastRun) state.expanded.add(`run:${lastRun.runId}`);
+          goTo('runs');
+        },
+      ),
+      kpi('Passed only on a retry', current.retriesRecorded ? passedOnRetry : '—', current.retriesRecorded ? `tests, in ${current.retriesRecorded} runs that record retries` : 'no run records retries yet', passedOnRetry ? 'warn' : null, () =>
+        goTo('flaky'),
+      ),
+      kpi('Slower specs', current.durations.length ? slower : '—', current.durations.length ? 'latest run vs the median before it' : 'no run records spec durations yet', slower ? 'warn' : null, () => goTo('runs')),
       kpi('Latest local run', local.available ? `${local.coverage.failed} failed` : '—', local.available ? `${local.coverage.passed}/${local.coverage.checks} passed` : 'no local reports', local.available && local.coverage.failed ? 'bad' : null, () =>
         goTo('local'),
       ),
@@ -340,6 +380,7 @@
     const statusBadges = [
       test.actionable ? badge('Needs action', 'bad') : null,
       test.isNew ? badge('New', 'warn') : null,
+      test.passedOnRetry ? badge(`Passed on retry ×${test.passedOnRetry}`, 'warn') : null,
       test.streak >= 2 ? badge(`${test.streak} in a row`, 'bad') : null,
       test.suppressedBy ? badge(`Suppressed ${test.suppressedBy.ticket}`, 'muted') : null,
     ];
@@ -365,7 +406,8 @@
           { colspan: LIVE ? '7' : '6' },
           h('p', null, h('strong', null, 'File: '), test.file),
           h('p', null, h('strong', null, 'Context: '), test.context.join(' › ')),
-          test.suppressedBy ? h('p', null, h('strong', null, 'Suppressed: '), `${test.suppressedBy.ticket} — ${test.suppressedBy.reason}${test.suppressedBy.expiresAt ? ` (expires ${test.suppressedBy.expiresAt})` : ''}`) : null,
+          test.suppressedBy ? h('p', null, h('strong', null, 'Suppressed: '), ticket(test.suppressedBy.ticket), ` — ${test.suppressedBy.reason}${test.suppressedBy.expiresAt ? ` (expires ${test.suppressedBy.expiresAt})` : ''}`) : null,
+          test.passedOnRetry ? h('p', null, h('strong', null, 'Also passed only on a retry: '), `${test.passedOnRetry} run(s)`) : null,
           h('p', null, h('strong', null, `Distinct errors (${test.errors.length}):`)),
           test.errors.map((error) => h('pre', { class: 'error' }, error)),
         ),
@@ -387,7 +429,7 @@
             )
           : null,
         h('td', null, h('div', { class: 'title' }, rule.it), h('div', { class: 'muted' }, fileName(rule.file))),
-        h('td', null, rule.ticket, h('div', { class: 'muted' }, rule.reason)),
+        h('td', null, ticket(rule.ticket), h('div', { class: 'muted' }, rule.reason)),
         h('td', { class: 'nowrap' }, rule.suppressedAt || '—'),
         h('td', { class: 'nowrap' }, rule.expiresAt || 'never'),
         h('td', { class: 'nowrap' }, fmtDay(rule.lastFailed)),
@@ -420,11 +462,64 @@
         h('td', null, rule.commit),
         h('td', null, rule.runDate || '—', h('div', { class: 'muted' }, [rule.branch, rule.env].filter(Boolean).join(' · '))),
         h('td', null, link(rule.buildUrl, rule.buildId || '—')),
-        h('td', null, rule.ticket, h('div', { class: 'muted' }, rule.reason)),
+        h('td', null, ticket(rule.ticket), h('div', { class: 'muted' }, rule.reason)),
         h('td', null, rule.suppressedAt || '—'),
         LIVE ? h('td', null, h('button', { type: 'button', disabled: state.busy, onclick: () => post('Restoring run', '/api/run-suppressions/remove', { commits: [rule.commit] }) }, 'Restore')) : null,
       ),
     );
+  }
+
+  function retriedRows(current) {
+    return current.retried.map((test) =>
+      h(
+        'tr',
+        null,
+        h('td', null, h('div', { class: 'title' }, test.it), h('div', { class: 'muted' }, `${fileName(test.file)} › ${test.context.join(' › ')}`)),
+        h('td', { class: 'num' }, test.passedOnRetry),
+        h('td', { class: 'num' }, test.failedAllAttempts),
+        h('td', { class: 'num' }, test.maxAttempts),
+        h('td', null, timeline(test.timeline)),
+        h('td', { class: 'nowrap' }, fmtDay(test.lastSeen), h('div', { class: 'muted' }, test.lastBranch)),
+        h('td', null, test.suppressed ? badge('Suppressed', 'muted') : null),
+      ),
+    );
+  }
+
+  function errorGroupRows(current) {
+    return current.errorGroups.map((group) => {
+      const id = `group:${group.signature}`;
+      const open = state.expanded.has(id);
+      const row = h(
+        'tr',
+        { class: `clickable ${open ? 'open' : ''}`, onclick: () => toggle(state.expanded, id, !open) },
+        h('td', null, h('code', { class: 'signature' }, group.signature)),
+        h('td', { class: 'num' }, group.failures),
+        h('td', { class: 'num' }, group.tests),
+        h('td', { class: 'num' }, group.specs),
+        h('td', { class: 'num' }, group.runs),
+        h('td', { class: 'nowrap' }, fmtDay(group.lastSeen), group.suppressed === group.failures ? h('div', null, badge('all suppressed', 'muted')) : null),
+      );
+      if (!open) return [row];
+      return [
+        row,
+        h(
+          'tr',
+          { class: 'detail' },
+          h(
+            'td',
+            { colspan: '6' },
+            h('p', null, h('strong', null, `Tests (${group.tests}${group.tests > group.titles.length ? `, first ${group.titles.length}` : ''}):`)),
+            h(
+              'ul',
+              null,
+              group.titles.map((title) => h('li', null, title)),
+            ),
+            h('p', null, h('strong', null, 'Latest error:')),
+            h('pre', { class: 'error' }, group.sample || 'No error message recorded.'),
+          ),
+        ),
+      ];
+    });
   }
 
   function renderFlaky() {
@@ -487,6 +582,18 @@
         ),
       ),
       section(
+        `Passed only on a retry (${current.retried.length})`,
+        current.retriesRecorded
+          ? `Tests that needed more than one attempt in the ${current.retriesRecorded} analysed runs that record retries. A pass on a retry is the clearest flaky signal; it never shows as a failure above.`
+          : 'No analysed run records retries yet. The CI collector records them from this version on, when the test runner is configured to retry.',
+        table(['Test', 'Passed on retry', 'Failed every attempt', 'Most attempts', `Last ${TIMELINE_RUNS} runs`, 'Last seen', ''], retriedRows(current), 'No test needed a retry.'),
+      ),
+      section(
+        `Error groups (${current.errorGroups.length})`,
+        'Every recorded failure grouped by its error, with numbers, ids and URLs masked. One error across many tests or spec files usually means a shared cause: an environment outage, test data, or a common component. Click a group for its tests.',
+        table(['Error', 'Failures', 'Tests', 'Spec files', 'Runs', 'Last seen'], errorGroupRows(current), 'No failures recorded.'),
+      ),
+      section(
         `Test suppressions (${current.suppressions.length})`,
         'A suppression hides a known failure from the actionable lists until it fails again after its expiry. Expired ones need a decision: remove or extend.',
         suppressionActions(current),
@@ -522,10 +629,12 @@
 
   function runResultBadge(ciRun) {
     const failed = ciRun.failures.length;
-    if (failed === 0) return badge('Passed', 'good');
+    const retried = ciRun.retried.filter((entry) => entry.state === 'passed').length;
+    const extra = [ciRun.newFailures ? badge(`${ciRun.newFailures} new`, 'bad') : null, ciRun.outage ? badge('Probable outage', 'warn') : null, retried ? badge(`${retried} passed on retry`, 'warn') : null];
+    if (failed === 0) return [badge('Passed', 'good'), extra];
     const suppressed = ciRun.failures.filter((failure) => failure.suppressed).length;
-    if (suppressed === failed) return badge(`${failed} failed spec(s), all suppressed`, 'muted');
-    return badge(`${failed} failed spec(s)${suppressed ? `, ${suppressed} suppressed` : ''}`, 'bad');
+    if (suppressed === failed) return [badge(`${failed} failed spec(s), all suppressed`, 'muted'), extra];
+    return [badge(`${failed} failed spec(s)${suppressed ? `, ${suppressed} suppressed` : ''}`, 'bad'), extra];
   }
 
   function runRows(ciRun) {
@@ -546,18 +655,73 @@
       h('td', null, ciRun.suppression ? badge(`Excluded ${ciRun.suppression.ticket}`, 'muted') : runResultBadge(ciRun)),
     );
     if (!open) return [row];
+    const mainBranch = state.model.ci.mainBranch;
+    const context = [
+      ciRun.outage
+        ? h(
+            'p',
+            { class: 'notice notice-warn' },
+            `${ciRun.outage.specs} of ${ciRun.outage.failedSpecs} failed spec files share one error, which usually means an environment problem rather than separate failures: ${ciRun.outage.signature}.${LIVE && !ciRun.suppression ? ' If it was an outage, select the run and exclude it.' : ''}`,
+          )
+        : null,
+      ciRun.failures.length
+        ? h(
+            'p',
+            { class: 'muted' },
+            ciRun.newFailures ? `${ciRun.newFailures} of ${ciRun.failures.length} failure(s) are new: the test never failed on ${mainBranch} before this run.` : `Every failure here had failed on ${mainBranch} before.`,
+            ciRun.baseline ? ` Last ${mainBranch} run with no failures before it: ${fmtDate(ciRun.baseline.timestamp)} (${ciRun.baseline.commit}).` : ` No earlier ${mainBranch} run without failures.`,
+          )
+        : null,
+      ciRun.retried.length
+        ? h(
+            'details',
+            null,
+            h('summary', null, `Needed a retry (${ciRun.retried.length})`),
+            h(
+              'ul',
+              null,
+              ciRun.retried.map((entry) => h('li', null, `${entry.it} — ${fileName(entry.file)}: ${entry.attempts} attempts, ${entry.state === 'passed' ? 'passed on a retry' : 'failed every attempt'}`)),
+            ),
+          )
+        : null,
+    ];
     const detail = ciRun.failures.length
       ? ciRun.failures.map((failure) =>
           h(
             'div',
             { class: 'failure' },
-            h('div', { class: 'title' }, failure.it, failure.suppressed ? badge('suppressed', 'muted') : null),
+            h('div', { class: 'title' }, failure.it, failure.isNew ? badge('new', 'bad') : null, failure.suppressed ? badge('suppressed', 'muted') : null),
             h('div', { class: 'muted' }, `${failure.file} › ${failure.context.join(' › ')} · ${fmtDuration(failure.duration)}`),
             h('pre', { class: 'error' }, failure.error || 'No error message recorded.'),
           ),
         )
       : h('p', { class: 'muted' }, 'No failures recorded in this run.');
-    return [row, h('tr', { class: 'detail' }, h('td', { colspan: LIVE ? '9' : '8' }, ciRun.suppression ? h('p', null, `Excluded from statistics: ${ciRun.suppression.ticket} — ${ciRun.suppression.reason}`) : null, detail))];
+    return [row, h('tr', { class: 'detail' }, h('td', { colspan: LIVE ? '9' : '8' }, ciRun.suppression ? h('p', null, 'Excluded from statistics: ', ticket(ciRun.suppression.ticket), ` — ${ciRun.suppression.reason}`) : null, context, detail))];
+  }
+
+  /** Bars of the recent durations of one spec, scaled to its slowest. */
+  function durationBars(values) {
+    const max = Math.max(...values, 1);
+    return h(
+      'span',
+      { class: 'spark', title: values.map(fmtDuration).join(' → ') },
+      values.map((value) => h('i', { style: `height:${Math.max(8, Math.round((value / max) * 100))}%` })),
+    );
+  }
+
+  function durationRows(durations) {
+    return durations.map((entry) =>
+      h(
+        'tr',
+        null,
+        h('td', null, entry.file),
+        h('td', { class: 'num' }, fmtDuration(entry.latest)),
+        h('td', { class: 'num' }, entry.median === null ? '—' : fmtDuration(entry.median)),
+        h('td', { class: 'num' }, entry.median ? `${entry.latest >= entry.median ? '+' : ''}${Math.round(((entry.latest - entry.median) / entry.median) * 100)}%` : '—'),
+        h('td', null, durationBars(entry.recent)),
+        h('td', null, entry.slower ? badge('Slower', 'warn') : null),
+      ),
+    );
   }
 
   function renderRuns() {
@@ -607,6 +771,11 @@
           runs.flatMap(runRows),
           'No runs match the filters.',
         ),
+      ),
+      section(
+        'Spec durations',
+        `Each spec file's duration in the latest run that recorded it, against the median of the runs before it. Slower means at least half as slow again and 5 s more.${state.scope === 'all' && model.ci.envs.length > 1 ? ' Pick an environment on the Overview tab to compare like with like.' : ''}`,
+        table(['Spec', 'Latest', 'Median before', 'Change', 'Recent runs', ''], durationRows(scope().durations), 'No run records spec durations yet: the CI collector records them from this version on.'),
       ),
     ];
   }
@@ -664,7 +833,7 @@
                 h('h3', null, failure.title),
                 h('p', { class: 'muted' }, `${failure.file} › ${failure.path.join(' › ')} · ${failure.duration} · ${fmtDate(failure.timestamp)}`),
                 h('p', { class: 'verdict' }, ciVerdict(failure, totalRuns)),
-                failure.refs.length || failure.bugs.length ? h('p', null, failure.refs.length ? `Refs: ${failure.refs.join(', ')} ` : '', failure.bugs.length ? `Bugs: ${failure.bugs.join(', ')}` : '') : null,
+                failure.refs.length || failure.bugs.length ? h('p', null, failure.refs.length ? `Refs: ${failure.refs.join(', ')} ` : '', failure.bugs.length ? ['Bugs: ', tickets(failure.bugs)] : null) : null,
                 h('pre', { class: 'error' }, failure.message),
                 failure.stack ? h('details', null, h('summary', null, 'Stack trace'), h('pre', null, failure.stack)) : null,
                 failure.screenshots.length ? h('div', { class: 'shots' }, failure.screenshots.map(screenshot)) : h('p', { class: 'muted' }, 'No screenshot found for this failure.'),
@@ -702,10 +871,12 @@
   }
 
   function planMarkdown(items) {
+    const cell = (text) => String(text).replaceAll('|', '\\|');
+    const added = (item) => (item.added ? `${item.added.date} (${item.added.id}, ${item.added.file}:${item.added.line})` : '');
     return [
-      '| Priority | Kind | Item | Detail |',
-      '| --- | --- | --- | --- |',
-      ...items.map((item) => `| ${item.priority} | ${PLAN_LABELS[item.kind]} | ${[item.title, item.file].filter(Boolean).join(' — ').replaceAll('|', '\\|')} | ${String(item.detail).replaceAll('|', '\\|')} |`),
+      '| Priority | Kind | Item | Detail | Reference added |',
+      '| --- | --- | --- | --- | --- |',
+      ...items.map((item) => `| ${item.priority} | ${PLAN_LABELS[item.kind]} | ${cell([item.title, item.file].filter(Boolean).join(' — '))} | ${cell(item.detail)} | ${cell(added(item))} |`),
     ].join('\n');
   }
 
@@ -802,7 +973,8 @@
     return [
       section(
         `Work plan (${items.length})`,
-        'Derived from the CI history, suppressions, coverage gaps, skipped checks and the bug log; most urgent first.',
+        'Derived from the CI history, suppressions, coverage gaps, skipped checks and the bug log. Ordered by priority, then kind, then the date the bug reference was first added to the code, oldest first. An open bug a spec references takes the highest req() priority of those blocks; otherwise its severity sets it.',
+        state.model.references.error ? h('p', { class: 'notice notice-warn' }, state.model.references.error) : null,
         h(
           'div',
           { class: 'toolbar' },
@@ -821,7 +993,7 @@
             h(
               'tr',
               null,
-              h('td', null, h('div', { class: 'title' }, bug.id), h('div', { class: 'muted' }, bug.description)),
+              h('td', null, h('div', { class: 'title' }, ticket(bug.id)), h('div', { class: 'muted' }, bug.description)),
               h('td', null, bug.severity),
               h('td', null, bug.status),
               h('td', null, [bug.module, bug.submodule].filter(Boolean).join(' / ')),
@@ -832,6 +1004,46 @@
         ),
       ),
     ];
+  }
+
+  // -------------------------------------------------------------------------
+  // Auto-refresh of local results (live mode)
+  // -------------------------------------------------------------------------
+
+  let localVersion = null;
+  let pendingVersion = null;
+
+  function setAutoRefresh(on) {
+    state.autoRefresh = on;
+    localStorage.setItem(AUTO_REFRESH_KEY, on ? 'on' : 'off');
+    render();
+  }
+
+  /**
+   * Reload the model once the local results stop changing: a new fingerprint must be seen on two polls in a row, so a
+   * run that is still writing reports is not read half-way.
+   */
+  async function pollLocalResults() {
+    if (!state.autoRefresh || state.busy || document.hidden) return;
+    try {
+      const { version } = await api('/api/local-version');
+      if (localVersion === null) localVersion = version;
+      if (version === localVersion) {
+        pendingVersion = null;
+        return;
+      }
+      if (version !== pendingVersion) {
+        pendingVersion = version;
+        return;
+      }
+      localVersion = version;
+      pendingVersion = null;
+      state.model = await api('/api/model');
+      state.notice = { kind: 'success', text: `Local results changed: reloaded at ${new Date().toLocaleTimeString()}.` };
+      render();
+    } catch {
+      // The server stopped or restarted; the next poll tries again.
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -851,7 +1063,21 @@
   function renderFrame() {
     const model = state.model;
     document.getElementById('project-line').textContent = `${model.project.name} · ${model.project.branch}@${model.project.commit} · ${model.ledger.runs} CI runs · generated ${fmtDate(model.generatedAt)} UTC`;
-    document.getElementById('topbar-actions').replaceChildren(LIVE ? h('button', { type: 'button', class: 'primary', disabled: state.busy, onclick: refresh }, 'Refresh from origin') : badge('Read-only snapshot', 'muted'));
+    document
+      .getElementById('topbar-actions')
+      .replaceChildren(
+        ...(LIVE
+          ? [
+              h(
+                'label',
+                { class: 'field inline', title: 'Reload the Latest local run tab when a local test run writes new results' },
+                checkbox(state.autoRefresh, setAutoRefresh, 'Auto-refresh local results'),
+                h('span', null, 'Auto-refresh local results'),
+              ),
+              h('button', { type: 'button', class: 'primary', disabled: state.busy, onclick: refresh }, 'Refresh from origin'),
+            ]
+          : [badge('Read-only snapshot', 'muted')]),
+      );
     document.getElementById('tabs').replaceChildren(
       ...TABS.map(([id, label]) => {
         const count = tabCount(id);
@@ -891,6 +1117,11 @@
       }
       if (state.model.ledger.error) state.notice = { kind: 'warn', text: state.model.ledger.error.message };
       render();
+      if (LIVE) {
+        // The fingerprint of the results this model was built from, so a run that ends before the first poll counts.
+        localVersion = (await api('/api/local-version').catch(() => ({ version: null }))).version;
+        setInterval(pollLocalResults, LOCAL_POLL_MS);
+      }
     } catch (error) {
       document.getElementById('view').replaceChildren(h('p', { class: 'notice notice-error' }, `Could not load the dashboard: ${error.message}`));
     }

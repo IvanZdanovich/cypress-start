@@ -98,6 +98,7 @@ const OPTIONAL_MODULES = {
       'report:signoff': 'node scripts/generate-signoff-report.js',
       dashboard: 'node scripts/dashboard/server.js',
       'dashboard:build': 'node scripts/dashboard/build.js',
+      'dashboard:summary': 'node scripts/dashboard/summary.js',
       'test:scripts': 'node --test scripts/__tests__',
     },
     devDependencies: ['espree'],

@@ -16,10 +16,14 @@
  * Flags:
  *   --port <n>   Port to listen on (default 4173, or PORT).
  *   --no-fetch   Read the last fetched ledger without contacting the remote (offline use).
+ *
+ * The page polls GET /api/local-version and reloads itself when a local run writes new results.
  */
 
+const fs = require('fs');
 const http = require('http');
-const { buildDashboardModel, loadRuns } = require('./model');
+const path = require('path');
+const { buildDashboardModel, loadRuns, LOCAL_RUN, WORKSPACE } = require('./model');
 const { renderPage } = require('./page');
 const { actions, ROUTES, ActionError } = require('./actions');
 const { loadSuppressionsFile, saveSuppressionsFile, todayIso, SUPPRESSIONS_PATH } = require('../flaky-suppressions-lib');
@@ -62,12 +66,39 @@ function readBody(req) {
 }
 
 /**
+ * A fingerprint of the local results (file count, total size, newest change) under the watched paths. The page polls
+ * it and reloads the model when it changes, so a local run shows up without a manual reload.
+ */
+function localResultsVersion(paths = LOCAL_RUN.watch.map((entry) => path.join(WORKSPACE, entry))) {
+  let files = 0;
+  let bytes = 0;
+  let newest = 0;
+  const visit = (entry) => {
+    let stat;
+    try {
+      stat = fs.statSync(entry);
+    } catch {
+      return;
+    }
+    if (stat.isDirectory()) {
+      for (const child of fs.readdirSync(entry)) visit(path.join(entry, child));
+      return;
+    }
+    files++;
+    bytes += stat.size;
+    newest = Math.max(newest, stat.mtimeMs);
+  };
+  paths.forEach(visit);
+  return `${files}:${bytes}:${Math.round(newest)}`;
+}
+
+/**
  * Create the request handler. The ledger is read once and cached, since fetching it is the slow part; `POST
  * /api/refresh` fetches it again. Everything else is re-read on every request, so edits made outside the dashboard
  * show up on reload.
- * @param {{ port: number, fetch?: boolean, suppressionsPath?: string, loadLedger?: Function, buildModel?: Function }} options
+ * @param {{ port: number, fetch?: boolean, suppressionsPath?: string, loadLedger?: Function, buildModel?: Function, localVersion?: Function }} options
  */
-function createHandler({ port, fetch = true, suppressionsPath = SUPPRESSIONS_PATH, loadLedger = loadRuns, buildModel = buildDashboardModel }) {
+function createHandler({ port, fetch = true, suppressionsPath = SUPPRESSIONS_PATH, loadLedger = loadRuns, buildModel = buildDashboardModel, localVersion = localResultsVersion }) {
   const allowedHosts = new Set([`${HOST}:${port}`, `localhost:${port}`]);
   let ledger = null;
   const currentLedger = (refetch = false) => {
@@ -83,6 +114,7 @@ function createHandler({ port, fetch = true, suppressionsPath = SUPPRESSIONS_PAT
 
       if (req.method === 'GET' && pathname === '/') return send(res, 200, renderPage({ mode: 'live' }), 'text/html; charset=utf-8');
       if (req.method === 'GET' && pathname === '/api/model') return send(res, 200, model());
+      if (req.method === 'GET' && pathname === '/api/local-version') return send(res, 200, { version: localVersion() });
       if (req.method !== 'POST') return send(res, 404, { error: 'Not found.' });
 
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) return send(res, 415, { error: 'Send JSON.' });
@@ -123,6 +155,6 @@ function main() {
   });
 }
 
-module.exports = { createHandler };
+module.exports = { createHandler, localResultsVersion };
 
 if (require.main === module) main();

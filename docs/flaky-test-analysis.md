@@ -93,13 +93,31 @@ One JSON object per line, one line per CI run:
       "duration": 5000,
       "error": "Expected 200 but got 500"
     }
-  ]
+  ],
+  "retried": [
+    {
+      "file": "cypress/integration/ui/cart-page.ui.spec.js",
+      "context": ["CartPage: Given user on Cart page", "CartPage.STANDARD: When user removes an item"],
+      "it": "CartPage.STANDARD: Then the badge count drops",
+      "attempts": 2,
+      "state": "passed"
+    }
+  ],
+  "specDurations": { "cypress/integration/api/module.api.spec.js": 41000 }
 }
 ```
 
 Only the **first failure per spec file** is recorded — tests within a file are dependent on previous ones, so subsequent
 failures are unreliable. Each failure includes `file`, `context` (describe/context block titles), and
 `it` (test title) for precise location.
+
+Since 2.10.2, two fields feed the [test dashboard](dashboard.md); older runs without them are still read:
+
+- `retried`: every test that needed more than one attempt, with `state` `passed` (it passed on a retry, so it never
+  appears in `failures`) or `failed` (every attempt failed). Cypress's mochawesome report shows a retried pass as a
+  plain pass, so `setupRetryRecording` in `config/cypress.base.config.js` writes these to `cypress/reports/retries/`.
+  Nothing is recorded while `retries` stays at its default of 0; set `retries` in the config to collect them.
+- `specDurations`: how long each spec file ran, in milliseconds.
 
 ## Retention
 

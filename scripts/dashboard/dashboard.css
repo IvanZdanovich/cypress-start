@@ -614,3 +614,35 @@ details summary {
     grid-template-columns: max-content 1fr;
   }
 }
+
+/* Recent spec durations, one bar per run, scaled to the slowest. */
+.spark {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 22px;
+}
+
+.spark i {
+  display: block;
+  width: 5px;
+  background: var(--brand-primary);
+  opacity: 0.7;
+  border-radius: 1px;
+}
+
+code.signature {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12px;
+}
+
+.title .badge {
+  margin-left: 6px;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}

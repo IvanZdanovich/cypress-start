@@ -1,4 +1,4 @@
-const { defineConfig, baseConfig, getSpecPattern, setupScreenshotOrdering } = require('./cypress.base.config');
+const { defineConfig, baseConfig, getSpecPattern, setupScreenshotOrdering, setupRetryRecording } = require('./cypress.base.config');
 
 /**
  * QA Environment Configuration
@@ -11,6 +11,7 @@ module.exports = defineConfig({
     specPattern: getSpecPattern(process.env.SPEC_PATTERN),
     setupNodeEvents(on, config) {
       setupScreenshotOrdering(on, config);
+      setupRetryRecording(on);
     },
     expose: {
       envName: 'qa',

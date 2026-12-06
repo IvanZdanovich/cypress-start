@@ -6,7 +6,9 @@
  * - Suppressions: scripts/flaky-suppressions.json, with each entry's live status.
  * - Latest local run: the mochawesome reports and screenshots read by the sign-off report.
  * - Coverage: the app-structure comparison of `npm run report:coverage`.
- * - Plan: work derived from the above: missing paths, skipped checks, open bugs, suppressions to review.
+ * - Plan: work derived from the above: missing paths, skipped checks, open bugs, suppressions to review, each bug
+ *   reference dated by the commit that added it (references.js).
+ * - Insights: error groups, failures new to the main branch, retries, and spec durations (insights.js).
  *
  * `buildDashboardModel()` reads the sources; `assembleModel()` is pure and takes them as arguments, so tests build a
  * model from fixtures without git or the file system.
@@ -18,9 +20,12 @@ const flaky = require('../analyze-flaky-tests');
 const { readLedger, RESULTS_BRANCH } = require('../ledger-lib');
 const { loadSuppressionsFile, SUPPRESSIONS_PATH, todayIso } = require('../flaky-suppressions-lib');
 const { gitExecFileSync } = require('../git-exec-lib');
+const insights = require('./insights');
+const { referenceDates } = require('./references');
 
 const WORKSPACE = path.resolve(__dirname, '../..');
 const BUG_LOG_PATH = path.join(WORKSPACE, 'bug-log/bug-log.json');
+const CONFIG_PATH = path.join(__dirname, 'config.json');
 const PRIORITY_RANK = { P1: 1, P2: 2, P3: 3 };
 const DEFAULT_PRIORITY = 'P2';
 const OPEN_BUG = /^(open|in progress|reopened|new)$/i;
@@ -28,9 +33,13 @@ const OPEN_BUG = /^(open|in progress|reopened|new)$/i;
 const LOCAL_RUN = {
   commands: ['npm test', 'npm run test:parallel'],
   source: 'the mochawesome reports in cypress/reports/separate-reports and the screenshots in cypress/reports/screenshots, like the sign-off report',
+  // Paths the live dashboard watches to reload the "Latest local run" tab when a run writes new results.
+  watch: ['cypress/reports/separate-reports', 'cypress/reports/screenshots'],
 };
 // Within one priority: test-suite health first (it hides real failures), then planned test work, then product bugs.
+// Within one kind, the oldest reference first (see references.js); items with no date last.
 const PLAN_KIND_ORDER = ['failing', 'suppression', 'skipped', 'missing', 'bug'];
+const SEVERITY_PRIORITY = { critical: 'P1', high: 'P1', medium: 'P2', low: 'P3' };
 
 // ---------------------------------------------------------------------------
 // Repository links
@@ -81,7 +90,8 @@ function suppressionStatus(rule, failMap, today) {
   return { status: 'active', lastFailed };
 }
 
-function describeRun(run, links, runRule, suppressedKeys) {
+function describeRun(run, links, runRule, suppressedKeys, novelty) {
+  const newKeys = novelty?.newKeys || new Set();
   return {
     runId: run.runId || '',
     timestamp: run.timestamp || '',
@@ -95,6 +105,10 @@ function describeRun(run, links, runRule, suppressedKeys) {
     specFiles: run.specFiles || 0,
     stats: run.stats || {},
     suppression: runRule || null,
+    baseline: novelty?.baseline || null,
+    newFailures: (run.failures || []).filter((failure) => newKeys.has(flaky.failureKey(failure))).length,
+    outage: insights.outageHint(run),
+    retried: (run.retried || []).map((entry) => ({ file: entry.file, context: contextOf(entry), it: entry.it || '', attempts: entry.attempts || 0, state: entry.state || '' })),
     failures: (run.failures || []).map((failure) => ({
       key: flaky.failureKey(failure),
       file: failure.file || '',
@@ -103,6 +117,7 @@ function describeRun(run, links, runRule, suppressedKeys) {
       duration: failure.duration || 0,
       error: failure.error || '',
       suppressed: suppressedKeys.has(flaky.failureKey(failure)),
+      isNew: newKeys.has(flaky.failureKey(failure)),
     })),
   };
 }
@@ -124,6 +139,8 @@ function analyzeScope(allRuns, suppressionsFile, links, today) {
   const flakyKeysAll = new Set([...fullMap].filter(([, data]) => classOf(data) === 'flaky').map(([key]) => key));
   const mainRuns = runs.filter(flaky.isMainBranch);
   const perRunKeys = runs.map((run) => new Set((run.failures || []).map(flaky.failureKey)));
+  const retried = insights.retriedTests(runs);
+  const retriedByKey = new Map(retried.map((test) => [test.key, test]));
 
   const tests = [...fullMap].map(([key, data]) => {
     const suppressed = suppressedMap.get(key);
@@ -152,6 +169,7 @@ function analyzeScope(allRuns, suppressionsFile, links, today) {
       lastBuildUrl: links.build(data.lastBuild),
       lastEnv: data.lastEnv,
       errors: data.errors,
+      passedOnRetry: retriedByKey.get(key)?.passedOnRetry || 0,
       suppressedBy: suppressed ? { ticket: suppressed.rule.ticket, reason: suppressed.rule.reason, expiresAt: suppressed.rule.expiresAt || null } : null,
     };
   });
@@ -166,6 +184,10 @@ function analyzeScope(allRuns, suppressionsFile, links, today) {
     },
     tests: tests.toSorted((a, b) => Number(b.actionable) - Number(a.actionable) || (b.lastFailed || '').localeCompare(a.lastFailed || '') || b.count - a.count),
     suppressions: suppressionsFile.suppressions.map((rule, index) => ({ index, ...rule, ...suppressionStatus(rule, fullMap, today) })),
+    errorGroups: insights.errorGroups(runs, suppressedKeys),
+    retried: retried.map((test) => ({ ...test, suppressed: suppressedKeys.has(test.key) })),
+    retriesRecorded: runs.filter((run) => Array.isArray(run.retried)).length,
+    durations: insights.specDurationTrends(runs),
   };
 }
 
@@ -183,11 +205,12 @@ function buildCi(runs, suppressionsFile, links, today) {
   }
   const runRules = new Map(suppressionsFile.runSuppressions.map((rule) => [rule.commit, rule]));
   const suppressedKeys = new Set(scopes.all.tests.filter((test) => test.suppressedBy).map((test) => test.key));
+  const novelty = insights.newFailuresByRun(runs);
   return {
     envs,
     branches: [...new Set(runs.map((run) => run.branch).filter(Boolean))].toSorted(),
     mainBranch: flaky.MAIN_BRANCH,
-    runs: runs.map((run) => describeRun(run, links, runRules.get(run.commit), suppressedKeys)).toReversed(),
+    runs: runs.map((run) => describeRun(run, links, runRules.get(run.commit), suppressedKeys, novelty.get(run.runId))).toReversed(),
     scopes,
     runSuppressions: suppressionsFile.runSuppressions.map((rule, index) => ({ index, ...rule, buildUrl: links.build(rule.buildId) })),
   };
@@ -239,12 +262,26 @@ function buildCoverage(results) {
 }
 
 const priorityOf = (req) => (PRIORITY_RANK[req?.p] ? req.p : DEFAULT_PRIORITY);
+const highestPriority = (priorities) => priorities.toSorted((a, b) => PRIORITY_RANK[a] - PRIORITY_RANK[b])[0];
+
+/** The earliest-added reference among the given bug ids, or null. */
+function earliestReference(ids, references) {
+  return (
+    ids
+      .map((id) => (references[id] ? { id, ...references[id] } : null))
+      .filter(Boolean)
+      .toSorted((a, b) => a.date.localeCompare(b.date))[0] || null
+  );
+}
 
 /**
  * Work items, most urgent first: failing tests that need action, suppressions to review, structure paths with no
  * test, checks written but skipped, and open bugs.
+ *
+ * An open bug takes the highest `req()` priority of the blocks that reference it, and its severity only when no spec
+ * references it. Within one priority and kind, the item whose bug reference was added to the code first comes first.
  */
-function buildPlan({ staticChecks, coverage, bugs, scope }) {
+function buildPlan({ staticChecks, coverage, bugs, scope, references = {} }) {
   const items = [];
   for (const test of scope.tests.filter((entry) => entry.actionable)) {
     items.push({ kind: 'failing', priority: 'P1', title: test.it, file: test.file, detail: `${test.streak} failing run(s) in a row; ${test.count}/${scope.totalRuns} runs failed`, bugs: [] });
@@ -263,22 +300,33 @@ function buildPlan({ staticChecks, coverage, bugs, scope }) {
     for (const missingPath of result.missing) items.push({ kind: 'missing', priority: 'P2', title: missingPath, file: '', detail: `${result.name}: no active test covers this path`, bugs: [] });
   }
   for (const check of staticChecks.filter((entry) => entry.skipped)) {
-    items.push({ kind: 'skipped', priority: priorityOf(check.req), title: check.title, file: check.file, detail: check.req.note || 'Skipped, and no req() note says why', bugs: check.req.bugs || [], path: check.path });
+    const added = earliestReference(check.req.bugs || [], references);
+    items.push({ kind: 'skipped', priority: priorityOf(check.req), title: check.title, file: check.file, detail: check.req.note || 'Skipped, and no req() note says why', bugs: check.req.bugs || [], path: check.path, added });
   }
   const linked = new Map();
   for (const check of staticChecks) for (const id of check.req.bugs || []) linked.set(id, [...(linked.get(id) || []), check]);
   for (const bug of bugs.filter((entry) => OPEN_BUG.test(entry.status || ''))) {
     const checks = linked.get(bug.id) || [];
+    const severityPriority = SEVERITY_PRIORITY[String(bug.severity).toLowerCase()] || DEFAULT_PRIORITY;
+    const blockPriority = checks.length ? highestPriority(checks.map((check) => priorityOf(check.req))) : null;
     items.push({
       kind: 'bug',
-      priority: { critical: 'P1', high: 'P1', medium: 'P2', low: 'P3' }[String(bug.severity).toLowerCase()] || DEFAULT_PRIORITY,
+      priority: blockPriority || severityPriority,
       title: `${bug.id}: ${bug.description || ''}`,
       file: '',
-      detail: [[bug.module, bug.submodule].filter(Boolean).join(' / '), `${checks.length} check(s) reference it${checks.some((check) => check.skipped) ? ', some skipped' : ''}`].filter(Boolean).join('; '),
+      detail: [
+        [bug.module, bug.submodule].filter(Boolean).join(' / '),
+        checks.length ? `${checks.length} check(s) reference it${checks.some((check) => check.skipped) ? ', some skipped' : ''}; block priority ${blockPriority}` : 'no check references it; priority from severity',
+        bug.severity ? `severity ${bug.severity}` : '',
+      ]
+        .filter(Boolean)
+        .join('; '),
       bugs: [bug.id],
+      added: earliestReference([bug.id], references),
     });
   }
-  return items.toSorted((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || PLAN_KIND_ORDER.indexOf(a.kind) - PLAN_KIND_ORDER.indexOf(b.kind));
+  const addedDate = (item) => item.added?.date || '9999';
+  return items.toSorted((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || PLAN_KIND_ORDER.indexOf(a.kind) - PLAN_KIND_ORDER.indexOf(b.kind) || addedDate(a).localeCompare(addedDate(b)));
 }
 
 /** Static checks of every spec, flattened, with their effective `req` merged over enclosing blocks. */
@@ -295,6 +343,12 @@ function bugsSummary(bugs, staticChecks) {
 // Assembly
 // ---------------------------------------------------------------------------
 
+/** The ticket link template if it is an https URL with an `{id}` placeholder; anything else turns ticket links off. */
+function ticketTemplate(value) {
+  const template = String(value || '').trim();
+  return /^https:\/\/[^\s]+$/.test(template) && template.includes('{id}') ? template : null;
+}
+
 /**
  * Pure assembly of the dashboard model from already-read sources.
  * @param {object} sources
@@ -309,21 +363,26 @@ function bugsSummary(bugs, staticChecks) {
  * @param {object} sources.project `{ name, repository, branch, commit }`.
  * @param {string} sources.generatedAt ISO timestamp.
  * @param {string} sources.today ISO date used for suppression expiry.
+ * @param {{ refs: object, error: string|null }} [sources.references] Bug id → where and when it was added (references.js).
+ * @param {{ ticketUrl?: string }} [sources.config] scripts/dashboard/config.json.
  */
 function assembleModel(sources) {
   const links = linkBuilder(sources.project.repository);
   const ci = buildCi(sources.runs, sources.suppressionsFile, links, sources.today);
   const staticChecks = flattenStaticChecks(sources.staticSpecs, sources.effectiveReq);
   const coverage = buildCoverage(sources.coverageResults);
+  const references = sources.references || { refs: {}, error: null };
   return {
     generatedAt: sources.generatedAt,
     project: { ...sources.project, resultsBranch: RESULTS_BRANCH },
+    config: { ticketUrl: ticketTemplate(sources.config?.ticketUrl) },
+    references: { error: references.error },
     ledger: { runs: sources.runs.length, error: sources.ledgerError },
     ci,
     local: buildLocal(sources.signoff, ci.scopes.all.tests),
     coverage,
     bugs: bugsSummary(sources.bugs, staticChecks),
-    plan: buildPlan({ staticChecks, coverage, bugs: sources.bugs, scope: ci.scopes.all }),
+    plan: buildPlan({ staticChecks, coverage, bugs: sources.bugs, scope: ci.scopes.all, references: references.refs }),
   };
 }
 
@@ -333,6 +392,20 @@ function readJson(filePath, fallback) {
   } catch {
     return fallback;
   }
+}
+
+/** scripts/dashboard/config.json, with DASHBOARD_TICKET_URL taking precedence for the ticket link template. */
+function loadConfig() {
+  const file = readJson(CONFIG_PATH, {});
+  return { ...file, ticketUrl: process.env.DASHBOARD_TICKET_URL || file.ticketUrl || '' };
+}
+
+/** Where and when each bug id referenced by a spec was added. */
+function loadReferences(staticSpecs, effectiveReq, today) {
+  const checks = flattenStaticChecks(staticSpecs, effectiveReq);
+  const ids = [...new Set(checks.flatMap((check) => check.req.bugs || []))];
+  const { refs, error } = referenceDates({ files: [...staticSpecs.keys()], ids, cwd: WORKSPACE, today });
+  return { refs: Object.fromEntries(refs), error };
 }
 
 /** Run `read`, returning its result, or `fallback` with the error logged, so one broken source does not blank the page. */
@@ -369,6 +442,8 @@ function buildDashboardModel({ runs, ledgerError = null, suppressionsPath = SUPP
   const signoff = require('../generate-signoff-report');
   const remote = gitValue(['config', '--get', 'remote.origin.url']);
   const pkg = readJson(path.join(WORKSPACE, 'package.json'), {});
+  const staticSpecs = attempt('spec parsing', () => quietly(() => signoff.parseStaticSpecs()), new Map());
+  const today = todayIso();
   return assembleModel({
     runs: runs || [],
     ledgerError,
@@ -384,12 +459,14 @@ function buildDashboardModel({ runs, ledgerError = null, suppressionsPath = SUPP
         ),
       [],
     ),
-    staticSpecs: attempt('spec parsing', () => quietly(() => signoff.parseStaticSpecs()), new Map()),
+    staticSpecs,
     effectiveReq: signoff.effectiveReq,
+    references: attempt('bug reference dates', () => loadReferences(staticSpecs, signoff.effectiveReq, today), { refs: {}, error: 'The dates when bug references were added could not be read.' }),
+    config: loadConfig(),
     bugs: readJson(BUG_LOG_PATH, []),
     project: { name: pkg.name || path.basename(WORKSPACE), repository: parseGitHubRemote(remote), branch: gitValue(['rev-parse', '--abbrev-ref', 'HEAD']), commit: gitValue(['rev-parse', '--short', 'HEAD']) },
     generatedAt: new Date().toISOString(),
-    today: todayIso(),
+    today,
   });
 }
 
@@ -402,4 +479,4 @@ function loadRuns({ fetch = true } = {}) {
   }
 }
 
-module.exports = { assembleModel, buildDashboardModel, loadRuns, parseGitHubRemote, linkBuilder, suppressionStatus, WORKSPACE };
+module.exports = { assembleModel, buildDashboardModel, loadRuns, parseGitHubRemote, linkBuilder, suppressionStatus, ticketTemplate, LOCAL_RUN, WORKSPACE };

@@ -34,6 +34,21 @@ The CI workflow builds the static file after every run, unless the `generate_das
 `test-dashboard-<run>-<attempt>` artifact. It is built after the run is added to the CI history, so it includes that
 run, and its "Latest local run" tab shows that CI run's results and screenshots.
 
+The workflow also writes a short summary to the run's page on GitHub (`npm run dashboard:summary`): the run's result,
+its new failures, tests that passed only on a retry, a probable outage, slower specs, and what needs action. Run it
+locally to print the same Markdown.
+
+## Configuration
+
+`scripts/dashboard/config.json`:
+
+| Key         | Effect                                                                                                                      |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `ticketUrl` | An `https` URL with an `{id}` placeholder, for example `https://your-tracker/browse/{id}`. Ticket and bug ids become links. |
+
+The `DASHBOARD_TICKET_URL` environment variable overrides `ticketUrl`; the CI workflow passes the repository variable
+of the same name.
+
 ## Sources
 
 | Tab              | Source                                                                                  |
@@ -54,6 +69,14 @@ Lists every test that failed in the analysed CI runs, with its class (flaky 10â€
 commit and the GitHub Actions run. **Needs action** marks a test failing right now: 3 or more failures in a row, or
 most of the last 5 runs. Click a row for its distinct errors.
 
+Two more sections:
+
+- **Passed only on a retry:** tests that failed and then passed within one run, from the ledger's `retried` field. This
+  is the clearest flaky signal, and such a test never appears among the failures. It needs `retries` set above 0 in
+  the test runner config.
+- **Error groups:** every failure grouped by its error, with numbers, ids and URLs masked. One error across many tests
+  usually has one cause: an outage, test data, or a shared component.
+
 In the live dashboard:
 
 - **Suppress:** select failing tests, enter a ticket, a reason, and an expiry in days, then **Suppress**.
@@ -70,6 +93,16 @@ Every recorded CI run, newest first, filtered by environment, branch, or runs wi
 failures. In the live dashboard, select runs spoiled by an outage and **Exclude** them: one entry per commit in
 `runSuppressions`, which removes those runs from every statistic.
 
+Each run also shows:
+
+- **New failures:** failures of a test that had never failed on the main branch before that run, with the last earlier
+  main-branch run that had no failures. Suspect the change first.
+- **Probable outage:** at least 3 failed spec files, and at least half of them, share one error.
+- **Passed on retry:** tests of the run that needed another attempt.
+
+**Spec durations** compares each spec file's latest duration with the median of up to 10 runs before it, and flags it
+**Slower** when it is at least half as slow again and 5 s more.
+
 ## Latest local run tab
 
 The newest mochawesome report of each spec set, as the sign-off report reads them, with:
@@ -81,14 +114,20 @@ The newest mochawesome report of each spec set, as the sign-off report reads the
   - **Flaky in CI** or **Consistent in CI:** a known problem; see the Flaky tests tab.
   - **Known: ticket:** a suppressed known issue.
 
-Run the tests first (`npm test` or `npm run test:parallel`), then reload the page.
+Run the tests first (`npm test` or `npm run test:parallel`). The live dashboard watches the report folders and reloads
+the tab once a run's results stop changing; untick **Auto-refresh local results** to turn it off.
 
 ## Coverage & plan tab
 
 - **Work plan:** urgent items first: failing tests that need action, lapsed or expired suppressions, then paths of
-  the app structure with no active test, skipped checks (with their `req()` priority, bugs, and note), and open bugs
-  (priority from severity). **Copy as Markdown** puts the filtered list on the clipboard for a ticket or a planning
-  page.
+  the app structure with no active test, skipped checks (with their `req()` priority, bugs, and note), and open bugs.
+  An open bug takes the highest `req()` priority of the blocks that reference it through `req({ bugs })`; a bug no
+  spec references takes its priority from its severity. **Copy as Markdown** puts the filtered list on the clipboard
+  for a ticket or a planning page.
+- **Reference added:** for items with a bug id, when the id first entered a spec (the first commit whose diff added a
+  line with it, so later edits to the line do not reset it) and where it is now. Items of the same priority and kind
+  are ordered oldest first, so the issue that has waited longest comes first. Uncommitted references count as today.
+  This reads the git history, so CI checks out the full history (`fetch-depth: 0`); a shallow clone shows no dates.
 - **Coverage per test type:** path coverage per component, with paths that have no test, only skipped tests, or are
   missing from the app structure.
 - **Bug log:** every bug with its status, and whether any spec references it through `req({ bugs })`. An open bug that

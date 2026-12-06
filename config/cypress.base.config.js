@@ -76,6 +76,24 @@ function setupScreenshotOrdering(on, config) {
   });
 }
 
+// Tests that needed more than one attempt, one JSON file per spec. mochawesome reports a test that passed on a retry
+// as a plain pass, so this is the only record that it failed first; collect-test-results.js reads it into the ledger.
+const RETRIES_DIR = 'cypress/reports/retries';
+
+/**
+ * Records every test that needed a retry, from Cypress's own per-attempt results (`after:spec`, run mode only).
+ * Writes nothing for a spec whose tests all passed or failed at the first attempt.
+ */
+function setupRetryRecording(on) {
+  on('after:spec', async (spec, results) => {
+    const tests = (results?.tests || []).filter((test) => (test.attempts || []).length > 1).map((test) => ({ context: test.title.slice(0, -1), it: test.title.at(-1), attempts: test.attempts.length, state: test.state }));
+    if (tests.length === 0) return;
+    const file = spec.relative.replace(/\\/g, '/');
+    await fs.promises.mkdir(RETRIES_DIR, { recursive: true });
+    await fs.promises.writeFile(path.join(RETRIES_DIR, `${file.replaceAll('/', '__')}.json`), JSON.stringify({ file, tests }, null, 2));
+  });
+}
+
 /**
  * Base Cypress Configuration
  * Shared settings across all environments
@@ -143,4 +161,5 @@ module.exports = {
   baseConfig,
   getSpecPattern,
   setupScreenshotOrdering,
+  setupRetryRecording,
 };

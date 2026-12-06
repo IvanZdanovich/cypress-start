@@ -37,6 +37,8 @@ function argValue(flag, fallback) {
 }
 
 const REPORTS_DIR = path.resolve(WORKSPACE, argValue('--reports-dir', 'cypress/reports/separate-reports'));
+// Written by setupRetryRecording in config/cypress.base.config.js: tests that needed more than one attempt.
+const RETRIES_DIR = path.resolve(WORKSPACE, argValue('--retries-dir', 'cypress/reports/retries'));
 
 /**
  * Rolling-window retention: keep at most this many of the most recent runs in
@@ -215,6 +217,27 @@ function parseReport(filePath) {
     console.error(`  Skipping ${path.basename(filePath)}: ${err.message}`);
     return null;
   }
+}
+
+/**
+ * Tests that needed a retry, from the per-spec files of setupRetryRecording. mochawesome reports a test that passed
+ * on its second attempt as a plain pass, so this is the only record of the first failure.
+ * @returns {Array<{ file: string, context: string[], it: string, attempts: number, state: string }>}
+ */
+function readRetried(dir = RETRIES_DIR) {
+  if (!fs.existsSync(dir)) return [];
+  return fs
+    .readdirSync(dir)
+    .filter((name) => name.endsWith('.json'))
+    .flatMap((name) => {
+      try {
+        const { file, tests } = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
+        return (tests || []).map((test) => ({ file, context: test.context || [], it: test.it || '', attempts: test.attempts || 0, state: test.state || '' }));
+      } catch (err) {
+        console.error(`  Skipping ${name}: ${err.message}`);
+        return [];
+      }
+    });
 }
 
 /**
@@ -460,6 +483,7 @@ function main() {
 
   const aggregatedStats = { total: 0, passed: 0, failed: 0, pending: 0, skipped: 0, duration: 0 };
   const failures = [];
+  const specDurations = {};
   let specCount = 0;
 
   for (const file of reportFiles) {
@@ -473,6 +497,7 @@ function main() {
     aggregatedStats.pending += parsed.stats.pending;
     aggregatedStats.skipped += parsed.stats.skipped;
     aggregatedStats.duration += parsed.stats.duration;
+    specDurations[parsed.file] = (specDurations[parsed.file] || 0) + parsed.stats.duration;
 
     const firstFailure = parsed.tests.find((t) => t.state === 'failed');
     if (firstFailure) {
@@ -496,6 +521,9 @@ function main() {
     specFiles: specCount,
     stats: aggregatedStats,
     failures,
+    // Since 2.10.2, for the dashboard: tests that needed a retry, and how long each spec file ran (ms).
+    retried: readRetried(),
+    specDurations,
   };
 
   const newEntryLine = JSON.stringify(entry);
@@ -511,6 +539,7 @@ function main() {
   console.log(`  Tests passed:      ${aggregatedStats.passed}`);
   console.log(`  Tests failed:      ${aggregatedStats.failed}`);
   console.log(`  Tests pending:     ${aggregatedStats.pending}`);
+  console.log(`  Needed a retry:    ${entry.retried.length}`);
   if (failures.length > 0) {
     console.log(`  First failure per failed spec file (${failures.length}):`);
     for (const f of failures) {
@@ -526,4 +555,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { ciBranch, gitBranchFromRef, gitMeta, ciBuildId, extractTests, parseReport };
+module.exports = { ciBranch, gitBranchFromRef, gitMeta, ciBuildId, extractTests, parseReport, readRetried };

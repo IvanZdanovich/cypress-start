@@ -306,7 +306,7 @@ To start it manually:
 - `generate_flaky_report` — build the flaky test report (default: `false`)
 - `flaky_report_env` — scope of the flaky report: `dev`, `qa`, or `all` (default: `dev`)
 - `generate_signoff_report` — build the HTML sign-off report (default: `false`)
-- `generate_dashboard` — build the read-only test dashboard (default: `true`)
+- `generate_dashboard` — build the read-only test dashboard and the job summary (default: `true`)
 
 **Test filtering:**
 
@@ -336,6 +336,7 @@ Test runs write mochawesome JSON reports and screenshots to `cypress/reports/`. 
 | `npm run report:signoff`        | HTML sign-off checklist from the latest run → `reports/*_signoff-report_*.html`         |
 | `npm run dashboard`             | Live test dashboard on `http://127.0.0.1:4173`; can suppress flaky tests                |
 | `npm run dashboard:build`       | Read-only test dashboard → `reports/dashboard.html`                                     |
+| `npm run dashboard:summary`     | Markdown summary of the latest CI run (the GitHub job summary in CI)                    |
 
 Per-type coverage commands and flaky-test suppression commands are described in
 [Coverage gap analysis](docs/coverage-gap-analysis.md) and [Flaky test analysis](docs/flaky-test-analysis.md).
