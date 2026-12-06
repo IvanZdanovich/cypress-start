@@ -44,12 +44,13 @@ locally to print the same Markdown.
 
 `scripts/dashboard/config.json`:
 
-| Key         | Effect                                                                                                                      |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `ticketUrl` | An `https` URL with an `{id}` placeholder, for example `https://your-tracker/browse/{id}`. Ticket and bug ids become links. |
+| Key          | Effect                                                                                                                      |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `ticketUrl`  | An `https` URL with an `{id}` placeholder, for example `https://your-tracker/browse/{id}`. Ticket and bug ids become links. |
+| `defaultEnv` | The environment the dashboard leads with (`dev` by default, as in the CI workflow). See [Environments](#environments).      |
 
-The `DASHBOARD_TICKET_URL` environment variable overrides `ticketUrl`; the CI workflow passes the repository variable
-of the same name.
+The `DASHBOARD_TICKET_URL` and `DASHBOARD_DEFAULT_ENV` environment variables override the two keys; the CI workflow
+passes the repository variables of the same names.
 
 ## Sources
 
@@ -66,9 +67,15 @@ the CI tabs say so; run `gh auth login` or use an SSH remote, then press **Refre
 
 ## Environments
 
+The dashboard leads with the default environment (`defaultEnv`): it opens filtered to it, and the work plan, the tab
+counts, the job summary, and the CI verdict on each local failure use its history. While the product is developed, a
+shared working environment can be unstable, and its failures would drown the signal; the default environment's
+results are the ones to act on. Pick **All environments** or another one in the **Environment** filter at any time.
+When the default environment has no CI runs, the dashboard says so and shows all of them.
+
 The overview compares every environment with CI runs: runs, pass rates on the main branch and on all branches, flaky
 result rate, failing tests, tests that need action or passed on a retry, and the latest run. The environment with the
-highest pass rate over at least 3 runs is marked **Cleanest**. Click a row, or use the **Environment** filter, to see
+highest pass rate over at least 3 runs is marked **Cleanest**, and the default environment is listed first. Click a row, or use the **Environment** filter, to see
 the whole dashboard for one environment.
 
 On the Flaky tests tab, a test that fails in one environment only, while every other environment has at least 3
@@ -85,8 +92,8 @@ most of the last 5 runs. Click a row for its distinct errors.
 Two more sections:
 
 - **Passed only on a retry:** tests that failed and then passed within one run, from the ledger's `retried` field. This
-  is the clearest flaky signal, and such a test never appears among the failures. CI retries each test once
-  (`retries` in `config/cypress.base.config.js`, when `CI=true`); local runs do not retry.
+  is the clearest flaky signal, and such a test never appears among the failures. Retries are off (`retries: 0`), so
+  that a passing retry cannot hide a failure from the results, and this section stays empty unless you enable them.
 - **Error groups:** every failure grouped by its error, with numbers, ids and URLs masked. One error across many tests
   usually has one cause: an outage, test data, or a shared component.
 

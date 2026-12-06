@@ -116,8 +116,8 @@ Since 2.10.2, two fields feed the [test dashboard](dashboard.md); older runs wit
 - `retried`: every test that needed more than one attempt, with `state` `passed` (it passed on a retry, so it never
   appears in `failures`) or `failed` (every attempt failed). Cypress's mochawesome report shows a retried pass as a
   plain pass, so `setupRetryRecording` in `config/cypress.base.config.js` writes these to `cypress/reports/retries/`.
-  CI retries each test once (`retries.runMode` is 1 when `CI=true`), so a test that passes on its retry keeps the run
-  green and is recorded only here.
+  Retries are off (`retries: 0`), so nothing is recorded unless they are enabled; a test that passed on its retry
+  would keep the run green and be recorded only here.
 - `specDurations`: how long each spec file ran, in milliseconds.
 
 ## Retention
@@ -292,7 +292,7 @@ rate scope. The report has one title and these sections in order:
   Failing Tests, Rare Failures, and Error Patterns. Suppressed tests and runs, with ticket or incident, date, branch,
   environment, and commit, are collapsed at the bottom.
 - **Passed Only on a Retry** — tests that failed and then passed on their retry, with how many recorded runs that
-  happened in. Shown once runs record `retried`.
+  happened in. Shown only when a run needed a retry.
 - **Recommendations & Next Actions** — numbered actions naming the regressed, broken, and flaky spec files.
 
 ## CI integration

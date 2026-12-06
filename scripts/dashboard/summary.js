@@ -56,7 +56,8 @@ function renderSummary(model, { buildId } = {}) {
   const run = model.ci.runs.find((entry) => buildId && entry.buildId === buildId) || model.ci.runs[0];
   if (!run) return [...lines, 'No CI runs recorded yet.', ''].join('\n');
 
-  const scope = model.ci.scopes.all;
+  // The configured default environment's history, the most telling while other environments may be unstable.
+  const scope = model.ci.scopes[model.ci.primaryScope] || model.ci.scopes.all;
   const stats = run.stats || {};
   const newFailures = run.failures.filter((failure) => failure.isNew);
   const knownFailures = run.failures.length - newFailures.length;
@@ -93,7 +94,7 @@ function renderSummary(model, { buildId } = {}) {
     lines.push(`### Slower specs (${slower.length})`, '', '| Spec | This run | Median before |', '| --- | --- | --- |');
     lines.push(...slower.slice(0, LIST_LIMIT).map((entry) => `| ${code(entry.file)} | ${seconds(durations.get(entry.file).latest)} | ${seconds(entry.median)} |`), '');
   }
-  lines.push('### Across the CI history', '');
+  lines.push(`### Across the CI history${model.ci.primaryScope !== 'all' ? ` of ${code(model.ci.primaryScope)}, the default environment` : ''}`, '');
   lines.push(`- Pass rate: ${main ? `${main.averagePassRate}% on ${code(model.ci.mainBranch)} (${scope.mainRuns} runs), ` : ''}${scope.stats.all.averagePassRate}% on all branches (${scope.totalRuns} runs)`);
   lines.push(`- Flaky result rate: ${scope.stats.all.flakyResultRate}%`);
   if (model.ci.environments.length > 1) {

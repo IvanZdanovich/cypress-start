@@ -1,3 +1,4 @@
 {
-  "ticketUrl": ""
+  "ticketUrl": "",
+  "defaultEnv": "dev"
 }

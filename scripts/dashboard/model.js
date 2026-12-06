@@ -196,7 +196,7 @@ function analyzeScope(allRuns, suppressionsFile, links, today) {
 const MIN_ENV_RUNS = 3;
 
 /** One row per environment: its run count, pass rates, flakiness, and what is failing there now. */
-function environmentSummaries(envs, scopes, runs) {
+function environmentSummaries(envs, scopes, runs, defaultEnv) {
   const rows = envs.map((env) => {
     const scope = envs.length > 1 ? scopes[env] : scopes.all;
     const last = runs.findLast((run) => String(run.env || '').toLowerCase() === env);
@@ -211,6 +211,7 @@ function environmentSummaries(envs, scopes, runs) {
       actionable: scope.tests.filter((test) => test.actionable).length,
       passedOnRetry: scope.retried.filter((test) => test.passedOnRetry > 0).length,
       lastRun: last ? { timestamp: last.timestamp, branch: last.branch, failed: (last.failures || []).length } : null,
+      isDefault: env === defaultEnv,
       cleanest: false,
     };
   });
@@ -219,7 +220,7 @@ function environmentSummaries(envs, scopes, runs) {
     const best = comparable.toSorted((a, b) => b.passRateAll - a.passRateAll || a.flakyResultRate - b.flakyResultRate || a.failingTests - b.failingTests)[0];
     best.cleanest = true;
   }
-  return rows;
+  return rows.toSorted((a, b) => Number(b.isDefault) - Number(a.isDefault));
 }
 
 /**
@@ -238,7 +239,15 @@ function addEnvironmentBreakdown(tests, envs, scopes) {
   }
 }
 
-function buildCi(runs, suppressionsFile, links, today) {
+/**
+ * The scope the dashboard leads with: the configured default environment, whose results matter most while other
+ * environments may be unstable during development. `all` when there is one environment, or the default has no runs.
+ */
+function primaryScopeOf(scopes, envs, defaultEnv) {
+  return envs.length > 1 && scopes[defaultEnv] ? defaultEnv : 'all';
+}
+
+function buildCi(runs, suppressionsFile, links, today, defaultEnv = '') {
   const envs = [...new Set(runs.map((run) => String(run.env || '').toLowerCase()).filter(Boolean))].toSorted();
   const scopes = { all: analyzeScope(runs, suppressionsFile, links, today) };
   if (envs.length > 1) {
@@ -256,7 +265,11 @@ function buildCi(runs, suppressionsFile, links, today) {
   addEnvironmentBreakdown(scopes.all.tests, envs, scopes);
   return {
     envs,
-    environments: environmentSummaries(envs, scopes, runs),
+    defaultEnv: defaultEnv || null,
+    // True when a default environment is configured but has no CI runs: the dashboard then leads with all of them.
+    defaultEnvMissing: Boolean(defaultEnv) && envs.length > 0 && !envs.includes(defaultEnv),
+    primaryScope: primaryScopeOf(scopes, envs, defaultEnv),
+    environments: environmentSummaries(envs, scopes, runs, defaultEnv),
     branches: [...new Set(runs.map((run) => run.branch).filter(Boolean))].toSorted(),
     mainBranch: flaky.MAIN_BRANCH,
     runs: runs.map((run) => describeRun(run, links, runRules.get(run.commit), suppressedKeys, novelty.get(run.runId))).toReversed(),
@@ -432,28 +445,32 @@ function ticketTemplate(value) {
  * @param {string} sources.generatedAt ISO timestamp.
  * @param {string} sources.today ISO date used for suppression expiry.
  * @param {{ refs: object, error: string|null }} [sources.references] Bug id → where and when it was added (references.js).
- * @param {{ ticketUrl?: string }} [sources.config] scripts/dashboard/config.json.
+ * @param {{ ticketUrl?: string, defaultEnv?: string }} [sources.config] scripts/dashboard/config.json.
  * @param {string|null} [sources.currentBuildId] The CI build whose results are the local results (see currentBuildId).
  */
 function assembleModel(sources) {
   const links = linkBuilder(sources.project.repository);
-  const ci = buildCi(sources.runs, sources.suppressionsFile, links, sources.today);
+  const defaultEnv = String(sources.config?.defaultEnv || '')
+    .trim()
+    .toLowerCase();
+  const ci = buildCi(sources.runs, sources.suppressionsFile, links, sources.today, defaultEnv);
+  const primary = ci.scopes[ci.primaryScope];
   const staticChecks = flattenStaticChecks(sources.staticSpecs, sources.effectiveReq);
   const coverage = buildCoverage(sources.coverageResults);
   const references = sources.references || { refs: {}, error: null };
-  const local = buildLocal(sources.signoff, ci.scopes.all.tests);
+  const local = buildLocal(sources.signoff, primary.tests);
   local.ciRun = linkCurrentRun(ci, local, sources.currentBuildId || null);
   return {
     generatedAt: sources.generatedAt,
     project: { ...sources.project, resultsBranch: RESULTS_BRANCH },
-    config: { ticketUrl: ticketTemplate(sources.config?.ticketUrl) },
+    config: { ticketUrl: ticketTemplate(sources.config?.ticketUrl), defaultEnv: defaultEnv || null },
     references: { error: references.error },
     ledger: { runs: sources.runs.length, error: sources.ledgerError },
     ci,
     local,
     coverage,
     bugs: bugsSummary(sources.bugs, staticChecks),
-    plan: buildPlan({ staticChecks, coverage, bugs: sources.bugs, scope: ci.scopes.all, references: references.refs }),
+    plan: buildPlan({ staticChecks, coverage, bugs: sources.bugs, scope: primary, references: references.refs }),
   };
 }
 
@@ -465,10 +482,10 @@ function readJson(filePath, fallback) {
   }
 }
 
-/** scripts/dashboard/config.json, with DASHBOARD_TICKET_URL taking precedence for the ticket link template. */
+/** scripts/dashboard/config.json; DASHBOARD_TICKET_URL and DASHBOARD_DEFAULT_ENV take precedence over its keys. */
 function loadConfig() {
   const file = readJson(CONFIG_PATH, {});
-  return { ...file, ticketUrl: process.env.DASHBOARD_TICKET_URL || file.ticketUrl || '' };
+  return { ...file, ticketUrl: process.env.DASHBOARD_TICKET_URL || file.ticketUrl || '', defaultEnv: process.env.DASHBOARD_DEFAULT_ENV || file.defaultEnv || '' };
 }
 
 /** Where and when each bug id referenced by a spec was added. */

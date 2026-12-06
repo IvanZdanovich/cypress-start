@@ -199,6 +199,9 @@
   // -------------------------------------------------------------------------
 
   const scope = () => state.model.ci.scopes[state.scope] || state.model.ci.scopes.all;
+  // The configured default environment's scope: the plan, tab counts and local verdicts are built from it.
+  const primaryScope = () => state.model.ci.scopes[state.model.ci.primaryScope] || state.model.ci.scopes.all;
+  const envLabel = (env) => (env === state.model.ci.defaultEnv ? `${env} (default)` : env);
   // Built in the CI job that ran the tests: the "local" results are that CI run's.
   const localLabel = () => (state.model.local.ciRun ? 'This CI run' : 'Latest local run');
   const localScreenshots = (key) => state.model.local.failures.find((failure) => failure.key === key)?.screenshots || [];
@@ -243,7 +246,7 @@
   function scopeSelect() {
     const envs = state.model.ci.envs;
     if (envs.length < 2) return null;
-    return select(state.scope, [['all', 'All environments'], ...envs.map((env) => [env, env])], (value) => ((state.scope = value), render()), 'Environment');
+    return select(state.scope, [['all', 'All environments'], ...envs.map((env) => [env, envLabel(env)])], (value) => ((state.scope = value), render()), 'Environment');
   }
 
   /** Inline form for a ticket, a reason and, optionally, an expiry in days. */
@@ -299,7 +302,7 @@
             class: `${rows.length > 1 ? 'clickable' : ''} ${state.scope === row.env ? 'open' : ''}`,
             onclick: rows.length > 1 ? () => ((state.scope = state.scope === row.env ? 'all' : row.env), render()) : null,
           },
-          h('td', null, h('strong', null, row.env), row.cleanest ? h('div', null, badge('Cleanest', 'good')) : null),
+          h('td', null, h('strong', null, row.env), row.isDefault || row.cleanest ? h('div', null, row.isDefault ? badge('Default', 'muted') : null, row.cleanest ? badge('Cleanest', 'good') : null) : null),
           h('td', { class: 'num' }, row.runs, h('div', { class: 'muted' }, `${row.mainRuns} on ${state.model.ci.mainBranch}`)),
           h('td', { class: 'num' }, pctText(row.passRateMain)),
           h('td', { class: 'num' }, pctText(row.passRateAll)),
@@ -314,7 +317,7 @@
     );
     const intro =
       rows.length > 1
-        ? 'Each environment on its own: the cleanest has the highest pass rate over at least 3 runs. A test failing in only one environment points at that environment, its data or its configuration. Click a row to filter the dashboard to it.'
+        ? `Each environment on its own. ${state.model.ci.defaultEnv && !state.model.ci.defaultEnvMissing ? `The dashboard leads with the default environment, ${state.model.ci.defaultEnv}: the work plan and the verdicts on local failures use its results, since other environments may be unstable while the product is developed. ` : ''}The cleanest has the highest pass rate over at least 3 runs. A test failing in only one environment points at that environment, its data or its configuration. Click a row to filter the dashboard to it.`
         : `Only ${rows[0].env} has CI runs so far. Run the workflow with another target environment to compare them here.`;
     return section('Environments', intro, comparison);
   }
@@ -833,9 +836,10 @@
   /** What the CI history says about a test that failed locally. */
   function ciVerdict(failure, totalRuns) {
     const ci = failure.ci;
-    if (!ci) return [badge('Not seen failing in CI', 'warn'), h('span', { class: 'muted' }, ` No failure in the last ${totalRuns} CI runs: look at your change or your local environment first.`)];
+    const where = state.model.ci.primaryScope === 'all' ? 'CI runs' : `CI runs on ${state.model.ci.primaryScope}`;
+    if (!ci) return [badge('Not seen failing in CI', 'warn'), h('span', { class: 'muted' }, ` No failure in the last ${totalRuns} ${where}: look at your change or your local environment first.`)];
     if (ci.suppressedBy) return [badge(`Known: ${ci.suppressedBy.ticket}`, 'muted'), h('span', { class: 'muted' }, ` ${ci.suppressedBy.reason}`)];
-    const text = ` Failed in ${ci.count}/${totalRuns} CI runs, last ${fmtDay(ci.lastFailed)}.`;
+    const text = ` Failed in ${ci.count}/${totalRuns} ${where}, last ${fmtDay(ci.lastFailed)}.`;
     return [badge(`${CLASS_LABELS[ci.classification]} in CI`, ci.classification === 'consistent' ? 'bad' : 'warn'), h('span', { class: 'muted' }, text), timeline(ci.timeline)];
   }
 
@@ -844,7 +848,7 @@
     if (!local.available) {
       return [section('No local run found', null, h('p', null, 'Run the tests, then reload this page:'), h('pre', null, local.howTo.commands.join('\n')), h('p', { class: 'muted' }, `The dashboard reads ${local.howTo.source}.`))];
     }
-    const totalRuns = state.model.ci.scopes.all.totalRuns;
+    const totalRuns = primaryScope().totalRuns;
     const coverage = local.coverage;
     const ciRunNote = local.ciRun
       ? h('p', { class: 'notice notice-info' }, `This file was built by CI run ${local.ciRun.buildId}, so this tab shows that run's results and screenshots. Its failures on the CI runs tab show the same screenshots.`)
@@ -1099,7 +1103,7 @@
 
   function tabCount(tab) {
     const model = state.model;
-    if (tab === 'flaky') return model.ci.scopes.all.tests.filter((test) => test.actionable).length;
+    if (tab === 'flaky') return primaryScope().tests.filter((test) => test.actionable).length;
     if (tab === 'local') return model.local.failures.length;
     if (tab === 'plan') return model.plan.length;
     return 0;
@@ -1160,7 +1164,11 @@
       } else {
         state.model = JSON.parse(document.getElementById('dashboard-data').textContent);
       }
+      state.scope = state.model.ci.primaryScope;
       if (state.model.ledger.error) state.notice = { kind: 'warn', text: state.model.ledger.error.message };
+      else if (state.model.ci.defaultEnvMissing) {
+        state.notice = { kind: 'warn', text: `The default environment ${state.model.ci.defaultEnv} has no CI runs, so the dashboard shows all environments. Set defaultEnv in scripts/dashboard/config.json.` };
+      }
       render();
       if (LIVE) {
         // The fingerprint of the results this model was built from, so a run that ends before the first poll counts.

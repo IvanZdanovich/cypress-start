@@ -237,11 +237,15 @@ jobs:
           APP_DESCRIPTION: ${{ vars.APP_DESCRIPTION }}
           # Optional repository variable, e.g. https://your-tracker/browse/{id}: links ticket and bug ids.
           DASHBOARD_TICKET_URL: ${{ vars.DASHBOARD_TICKET_URL }}
+          # Optional repository variable: the environment the dashboard leads with (defaultEnv in config.json otherwise).
+          DASHBOARD_DEFAULT_ENV: ${{ vars.DASHBOARD_DEFAULT_ENV }}
         run: npm run dashboard:build -- --output reports/dashboard.html
 
       # The run's result, new failures, retries, a probable outage and slower specs, on the run's summary page.
       - name: Write test summary
         if: ${{ always() && inputs.generate_dashboard != false }}
+        env:
+          DASHBOARD_DEFAULT_ENV: ${{ vars.DASHBOARD_DEFAULT_ENV }}
         run: npm run dashboard:summary -- --no-fetch
 
       - name: Upload test dashboard

@@ -473,6 +473,30 @@ describe('dashboard environments', () => {
     assert.equal(byTitle('Flaky').envOnly, null);
   });
 
+  test('leads with the configured default environment and lists it first', () => {
+    const result = model({ runs: twoEnvRuns(), config: { defaultEnv: 'QA' } });
+    assert.equal(result.ci.defaultEnv, 'qa');
+    assert.equal(result.ci.primaryScope, 'qa');
+    assert.equal(result.ci.defaultEnvMissing, false);
+    assert.deepEqual(
+      result.ci.environments.map((row) => [row.env, row.isDefault]),
+      [
+        ['qa', true],
+        ['dev', false],
+      ],
+    );
+    // The plan comes from qa's history: 4 qa runs, "Broken" failing in all of them.
+    const failing = result.plan.find((item) => item.kind === 'failing');
+    assert.equal(failing.detail, '4 failing run(s) in a row; 4/4 runs failed');
+  });
+
+  test('falls back to all environments when the default has no runs', () => {
+    const result = model({ runs: twoEnvRuns(), config: { defaultEnv: 'staging' } });
+    assert.equal(result.ci.primaryScope, 'all');
+    assert.equal(result.ci.defaultEnvMissing, true);
+    assert.equal(model({ config: { defaultEnv: 'dev' } }).ci.primaryScope, 'all');
+  });
+
   test('with one environment nothing is marked cleanest or environment-specific', () => {
     const result = model();
     assert.deepEqual(
@@ -490,6 +514,7 @@ describe('flaky report retries', () => {
     const lines = buildRetriedSection([{ timestamp: '2026-12-01T00:00:00Z', retried: retried('passed') }, { timestamp: '2026-12-02T00:00:00Z', retried: retried('failed') }, { timestamp: 'x' }]);
     assert.ok(lines.includes('| Then a \\| b | ' + SPEC + ' | 1/2 | 2026-12-01 |'));
     assert.deepEqual(buildRetriedSection([{ timestamp: 'x' }]), []);
+    assert.deepEqual(buildRetriedSection([{ timestamp: 'x', retried: retried('failed') }]), []);
   });
 });
 
