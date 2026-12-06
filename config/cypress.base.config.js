@@ -100,6 +100,9 @@ function setupRetryRecording(on) {
  */
 const baseConfig = {
   watchForFileChanges: false,
+  // One retry per test in CI (CI=true: GitHub Actions and the Docker image), none locally. A test that passes on its
+  // retry keeps the run green; setupRetryRecording records it, and the dashboard and flaky report list it as flaky.
+  retries: { runMode: process.env.CI === 'true' ? 1 : 0, openMode: 0 },
   e2e: {
     // testIsolation: false,
     trashAssetsBeforeRuns: false,

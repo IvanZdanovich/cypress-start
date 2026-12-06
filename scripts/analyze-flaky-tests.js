@@ -774,6 +774,33 @@ function computeBranchStats(runs, suppressedKeys, flakyKeys, flakyKeysAll) {
  * Generate the markdown report.
  * @param {string} [generatedAt] ISO timestamp shown in the header — passed in so the report stays pure.
  */
+/**
+ * Tests that failed and then passed on a retry within one run (the ledger's `retried`, recorded since 2.10.2). CI
+ * retries each test once, so such a test never reaches `failures`: this section is where its flakiness shows.
+ */
+function buildRetriedSection(runs) {
+  const recorded = runs.filter((run) => Array.isArray(run.retried));
+  if (recorded.length === 0) return [];
+  const tests = new Map();
+  for (const run of recorded) {
+    for (const entry of run.retried.filter((item) => item.state === 'passed')) {
+      const key = failureKey(entry);
+      const test = tests.get(key) || { entry, count: 0, last: '' };
+      test.count++;
+      if ((run.timestamp || '') > test.last) test.last = run.timestamp || '';
+      tests.set(key, test);
+    }
+  }
+  const lines = ['## Passed Only on a Retry', '', `Tests that failed and then passed on a retry, in ${recorded.length} run(s) that record retries.`, ''];
+  if (tests.size === 0) return [...lines, 'None.', ''];
+  lines.push('| Test | File | Runs | Last seen |', '| --- | --- | --- | --- |');
+  for (const { entry, count, last } of [...tests.values()].toSorted((a, b) => b.count - a.count || b.last.localeCompare(a.last))) {
+    const cell = (text) => clean(text).replaceAll('|', '\\|');
+    lines.push(`| ${cell(entry.it)} | ${cell(entry.file)} | ${count}/${recorded.length} | ${dateOnly(last) || '—'} |`);
+  }
+  return [...lines, ''];
+}
+
 function generateReport(runs, failMap, suppressedMap = new Map(), excludedRuns = [], generatedAt = 'N/A') {
   const totalRuns = runs.length;
   // The effectively-suppressed key set — lapsed suppressions are already absent.
@@ -825,6 +852,7 @@ function generateReport(runs, failMap, suppressedMap = new Map(), excludedRuns =
     ...buildSummarySection({ failMap, buckets, actionable, stats }),
     ...buildQualityMetricsSection({ runs, buckets, stats, suppressedMap, excludedRuns, branchBreakdown, suppressedKeys }),
     ...buildFailedFlakySection({ failMap, buckets, actionable, recency, totalRuns, groupedErrors, suppressedMap, excludedRuns }),
+    ...buildRetriedSection(runs),
     ...buildRecommendationsSection({ buckets, actionable, groupedErrors, suppressedMap }),
   ];
 
@@ -889,6 +917,7 @@ function main() {
 }
 
 module.exports = {
+  buildRetriedSection,
   analyzeRecency,
   needsAction,
   aggregateFailures,

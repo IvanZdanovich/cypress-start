@@ -285,6 +285,40 @@
   // Overview
   // -------------------------------------------------------------------------
 
+  /** Environments side by side; a row selects that environment for the whole dashboard. */
+  function environmentsSection() {
+    const rows = state.model.ci.environments;
+    if (rows.length === 0) return null;
+    const pctText = (value) => (value === null || Number.isNaN(value) ? '—' : `${value.toFixed(2)}%`);
+    const comparison = table(
+      ['Environment', 'Runs', `Pass rate, ${state.model.ci.mainBranch}`, 'Pass rate, all', 'Flaky result rate', 'Failing tests', 'Need action', 'Passed on retry', 'Latest run'],
+      rows.map((row) =>
+        h(
+          'tr',
+          {
+            class: `${rows.length > 1 ? 'clickable' : ''} ${state.scope === row.env ? 'open' : ''}`,
+            onclick: rows.length > 1 ? () => ((state.scope = state.scope === row.env ? 'all' : row.env), render()) : null,
+          },
+          h('td', null, h('strong', null, row.env), row.cleanest ? h('div', null, badge('Cleanest', 'good')) : null),
+          h('td', { class: 'num' }, row.runs, h('div', { class: 'muted' }, `${row.mainRuns} on ${state.model.ci.mainBranch}`)),
+          h('td', { class: 'num' }, pctText(row.passRateMain)),
+          h('td', { class: 'num' }, pctText(row.passRateAll)),
+          h('td', { class: 'num' }, pctText(row.flakyResultRate)),
+          h('td', { class: 'num' }, row.failingTests),
+          h('td', { class: 'num' }, row.actionable ? h('span', { class: 'ko' }, row.actionable) : 0),
+          h('td', { class: 'num' }, row.passedOnRetry),
+          h('td', { class: 'nowrap' }, row.lastRun ? [fmtDate(row.lastRun.timestamp), h('div', { class: 'muted' }, `${row.lastRun.branch} · ${row.lastRun.failed ? `${row.lastRun.failed} failed spec(s)` : 'passed'}`)] : '—'),
+        ),
+      ),
+      'No CI runs recorded yet.',
+    );
+    const intro =
+      rows.length > 1
+        ? 'Each environment on its own: the cleanest has the highest pass rate over at least 3 runs. A test failing in only one environment points at that environment, its data or its configuration. Click a row to filter the dashboard to it.'
+        : `Only ${rows[0].env} has CI runs so far. Run the workflow with another target environment to compare them here.`;
+    return section('Environments', intro, comparison);
+  }
+
   function renderOverview() {
     const model = state.model;
     const current = scope();
@@ -359,6 +393,7 @@
     return [
       h('div', { class: 'toolbar' }, scopeSelect()),
       cards,
+      environmentsSection(),
       section(
         'CI history',
         `Each square is a CI run, oldest on the left: green passed, red had failures, grey is excluded from statistics. ${runsShown.length} of ${model.ci.runs.length} runs.`,
@@ -389,6 +424,7 @@
       test.actionable ? badge('Needs action', 'bad') : null,
       test.isNew ? badge('New', 'warn') : null,
       test.passedOnRetry ? badge(`Passed on retry ×${test.passedOnRetry}`, 'warn') : null,
+      test.envOnly ? badge(`Only in ${test.envOnly}`, 'warn') : null,
       test.streak >= 2 ? badge(`${test.streak} in a row`, 'bad') : null,
       test.suppressedBy ? badge(`Suppressed ${test.suppressedBy.ticket}`, 'muted') : null,
     ];
@@ -414,6 +450,7 @@
           { colspan: LIVE ? '7' : '6' },
           h('p', null, h('strong', null, 'File: '), test.file),
           h('p', null, h('strong', null, 'Context: '), test.context.join(' › ')),
+          test.byEnv && test.byEnv.length > 1 ? h('p', null, h('strong', null, 'By environment: '), test.byEnv.map((entry) => `${entry.env} ${entry.count}/${entry.runs}`).join(' · ')) : null,
           test.suppressedBy ? h('p', null, h('strong', null, 'Suppressed: '), ticket(test.suppressedBy.ticket), ` — ${test.suppressedBy.reason}${test.suppressedBy.expiresAt ? ` (expires ${test.suppressedBy.expiresAt})` : ''}`) : null,
           test.passedOnRetry ? h('p', null, h('strong', null, 'Also passed only on a retry: '), `${test.passedOnRetry} run(s)`) : null,
           h('p', null, h('strong', null, `Distinct errors (${test.errors.length}):`)),

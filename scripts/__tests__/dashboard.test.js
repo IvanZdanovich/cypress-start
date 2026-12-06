@@ -446,6 +446,53 @@ describe('dashboard screenshots of the CI run that built it', () => {
   });
 });
 
+describe('dashboard environments', () => {
+  /** Runs 0-5 on dev, 6-9 on qa: "Broken" fails only on qa, "Flaky" on both. */
+  const twoEnvRuns = () => fixtureRuns().map((run, index) => ({ ...run, env: index >= 6 ? 'qa' : 'dev' }));
+
+  test('summarises each environment and marks the cleanest', () => {
+    const { environments } = model({ runs: twoEnvRuns() }).ci;
+    assert.deepEqual(
+      environments.map((row) => [row.env, row.runs, row.cleanest]),
+      [
+        ['dev', 6, true],
+        ['qa', 4, false],
+      ],
+    );
+    assert.ok(environments[0].passRateAll > environments[1].passRateAll);
+  });
+
+  test('flags a test that fails in only one environment', () => {
+    const tests = model({ runs: twoEnvRuns() }).ci.scopes.all.tests;
+    const byTitle = (title) => tests.find((test) => test.it.endsWith(title));
+    assert.equal(byTitle('Broken').envOnly, 'qa');
+    assert.deepEqual(byTitle('Broken').byEnv, [
+      { env: 'dev', count: 0, runs: 6 },
+      { env: 'qa', count: 4, runs: 4 },
+    ]);
+    assert.equal(byTitle('Flaky').envOnly, null);
+  });
+
+  test('with one environment nothing is marked cleanest or environment-specific', () => {
+    const result = model();
+    assert.deepEqual(
+      result.ci.environments.map((row) => [row.env, row.cleanest]),
+      [['dev', false]],
+    );
+    assert.ok(result.ci.scopes.all.tests.every((test) => test.envOnly === null));
+  });
+});
+
+describe('flaky report retries', () => {
+  test('lists tests that passed only on a retry, escaping table cells', () => {
+    const { buildRetriedSection } = require('../analyze-flaky-tests');
+    const retried = (state) => [{ file: SPEC, context: CONTEXT, it: 'Then a | b', attempts: 2, state }];
+    const lines = buildRetriedSection([{ timestamp: '2026-12-01T00:00:00Z', retried: retried('passed') }, { timestamp: '2026-12-02T00:00:00Z', retried: retried('failed') }, { timestamp: 'x' }]);
+    assert.ok(lines.includes('| Then a \\| b | ' + SPEC + ' | 1/2 | 2026-12-01 |'));
+    assert.deepEqual(buildRetriedSection([{ timestamp: 'x' }]), []);
+  });
+});
+
 describe('dashboard job summary', () => {
   test('summarises the run of this workflow with its new failures, escaped', () => {
     const runs = fixtureRuns();

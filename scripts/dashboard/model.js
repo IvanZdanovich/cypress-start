@@ -191,6 +191,53 @@ function analyzeScope(allRuns, suppressionsFile, links, today) {
   };
 }
 
+// An environment needs this many analysed runs before it is compared, marked cleanest, or used to call a failure
+// specific to another environment.
+const MIN_ENV_RUNS = 3;
+
+/** One row per environment: its run count, pass rates, flakiness, and what is failing there now. */
+function environmentSummaries(envs, scopes, runs) {
+  const rows = envs.map((env) => {
+    const scope = envs.length > 1 ? scopes[env] : scopes.all;
+    const last = runs.findLast((run) => String(run.env || '').toLowerCase() === env);
+    return {
+      env,
+      runs: scope.totalRuns,
+      mainRuns: scope.mainRuns,
+      passRateMain: scope.stats.main ? Number(scope.stats.main.averagePassRate) : null,
+      passRateAll: Number(scope.stats.all.averagePassRate),
+      flakyResultRate: Number(scope.stats.all.flakyResultRate),
+      failingTests: scope.tests.filter((test) => !test.suppressedBy).length,
+      actionable: scope.tests.filter((test) => test.actionable).length,
+      passedOnRetry: scope.retried.filter((test) => test.passedOnRetry > 0).length,
+      lastRun: last ? { timestamp: last.timestamp, branch: last.branch, failed: (last.failures || []).length } : null,
+      cleanest: false,
+    };
+  });
+  const comparable = rows.filter((row) => row.runs >= MIN_ENV_RUNS);
+  if (comparable.length > 1) {
+    const best = comparable.toSorted((a, b) => b.passRateAll - a.passRateAll || a.flakyResultRate - b.flakyResultRate || a.failingTests - b.failingTests)[0];
+    best.cleanest = true;
+  }
+  return rows;
+}
+
+/**
+ * Per test of the `all` scope: its failures in each environment, and the one environment it fails in when it fails
+ * in exactly one and every other environment has enough runs to have shown it.
+ */
+function addEnvironmentBreakdown(tests, envs, scopes) {
+  for (const test of tests) {
+    test.byEnv = envs.map((env) => {
+      const scope = envs.length > 1 ? scopes[env] : scopes.all;
+      return { env, count: scope.tests.find((entry) => entry.key === test.key)?.count || 0, runs: scope.totalRuns };
+    });
+    const failing = test.byEnv.filter((entry) => entry.count > 0);
+    const others = test.byEnv.filter((entry) => entry.count === 0);
+    test.envOnly = envs.length > 1 && failing.length === 1 && others.every((entry) => entry.runs >= MIN_ENV_RUNS) ? failing[0].env : null;
+  }
+}
+
 function buildCi(runs, suppressionsFile, links, today) {
   const envs = [...new Set(runs.map((run) => String(run.env || '').toLowerCase()).filter(Boolean))].toSorted();
   const scopes = { all: analyzeScope(runs, suppressionsFile, links, today) };
@@ -206,8 +253,10 @@ function buildCi(runs, suppressionsFile, links, today) {
   const runRules = new Map(suppressionsFile.runSuppressions.map((rule) => [rule.commit, rule]));
   const suppressedKeys = new Set(scopes.all.tests.filter((test) => test.suppressedBy).map((test) => test.key));
   const novelty = insights.newFailuresByRun(runs);
+  addEnvironmentBreakdown(scopes.all.tests, envs, scopes);
   return {
     envs,
+    environments: environmentSummaries(envs, scopes, runs),
     branches: [...new Set(runs.map((run) => run.branch).filter(Boolean))].toSorted(),
     mainBranch: flaky.MAIN_BRANCH,
     runs: runs.map((run) => describeRun(run, links, runRules.get(run.commit), suppressedKeys, novelty.get(run.runId))).toReversed(),

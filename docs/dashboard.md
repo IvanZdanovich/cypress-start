@@ -64,6 +64,17 @@ of the same name.
 A missing source leaves its tab empty with a note; the other tabs still work. Without git credentials for `origin`,
 the CI tabs say so; run `gh auth login` or use an SSH remote, then press **Refresh from origin**.
 
+## Environments
+
+The overview compares every environment with CI runs: runs, pass rates on the main branch and on all branches, flaky
+result rate, failing tests, tests that need action or passed on a retry, and the latest run. The environment with the
+highest pass rate over at least 3 runs is marked **Cleanest**. Click a row, or use the **Environment** filter, to see
+the whole dashboard for one environment.
+
+On the Flaky tests tab, a test that fails in one environment only, while every other environment has at least 3
+runs, is marked **Only in &lt;env&gt;**, and its detail lists its failures per environment. Such a failure usually
+comes from that environment's data, configuration, or stability, not from the test.
+
 ## Flaky tests tab
 
 Lists every test that failed in the analysed CI runs, with its class (flaky 10–79% of runs, consistent ≥ 80%, rare
@@ -74,8 +85,8 @@ most of the last 5 runs. Click a row for its distinct errors.
 Two more sections:
 
 - **Passed only on a retry:** tests that failed and then passed within one run, from the ledger's `retried` field. This
-  is the clearest flaky signal, and such a test never appears among the failures. It needs `retries` set above 0 in
-  the test runner config.
+  is the clearest flaky signal, and such a test never appears among the failures. CI retries each test once
+  (`retries` in `config/cypress.base.config.js`, when `CI=true`); local runs do not retry.
 - **Error groups:** every failure grouped by its error, with numbers, ids and URLs masked. One error across many tests
   usually has one cause: an outage, test data, or a shared component.
 

@@ -96,6 +96,10 @@ function renderSummary(model, { buildId } = {}) {
   lines.push('### Across the CI history', '');
   lines.push(`- Pass rate: ${main ? `${main.averagePassRate}% on ${code(model.ci.mainBranch)} (${scope.mainRuns} runs), ` : ''}${scope.stats.all.averagePassRate}% on all branches (${scope.totalRuns} runs)`);
   lines.push(`- Flaky result rate: ${scope.stats.all.flakyResultRate}%`);
+  if (model.ci.environments.length > 1) {
+    const envs = model.ci.environments.map((row) => `${md(row.env)} ${row.passRateAll}% (${row.runs} runs)${row.cleanest ? ', cleanest' : ''}`);
+    lines.push(`- Pass rate by environment: ${envs.join('; ')}`);
+  }
   lines.push(`- Need action: ${actionable.length}${actionable.length ? '' : ' (nothing failing now)'}`);
   lines.push(...list(actionable, (test) => `${testLabel(test)}: ${test.streak} failing run(s) in a row`).map((line) => `  ${line}`));
   lines.push(`- Suppressions to review: ${review.length}`);
