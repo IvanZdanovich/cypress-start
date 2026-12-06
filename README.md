@@ -1,6 +1,7 @@
 # Cypress Testing Framework
 
 [![Weekly Cypress Tests](https://github.com/IvanZdanovich/cypress-start/actions/workflows/weekly-cypress-tests.yml/badge.svg?branch=main)](https://github.com/IvanZdanovich/cypress-start/actions/workflows/weekly-cypress-tests.yml)
+[![Static Checks](https://github.com/IvanZdanovich/cypress-start/actions/workflows/static-checks.yml/badge.svg?branch=main)](https://github.com/IvanZdanovich/cypress-start/actions/workflows/static-checks.yml)
 <p style="text-align: center;">  
     <picture>
       <source media="(prefers-color-scheme: dark)"  srcset="./assets/cypress-logo-dark.png">
@@ -278,6 +279,10 @@ Build arguments set the defaults for `LANGUAGE`, `TARGET_ENV`, `COLOUR_THEME`, `
 `COLOUR_THEME`: their files are generated during the build, so change them with `--build-arg`.
 
 ### GitHub Actions Workflow
+
+`.github/workflows/static-checks.yml` runs on every pull request and push to `main`: formatting, lint, the lint-rule
+and script tests, locale and theme validation, and `npm run validate`. It needs no browser and finishes in under a
+minute.
 
 `.github/workflows/weekly-cypress-tests.yml` runs every Sunday at 02:00 UTC and can be started manually. It runs the
 tests in the Docker image above.
