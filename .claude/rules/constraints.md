@@ -41,7 +41,7 @@ EXPORT_SCALAR_FOR_SINGLE_VALUE — Export a primitive for a single standalone bo
 Wrapping one value in an object adds a lookup with no grouping benefit.
 
 FREEZE_GROUPED_EXPORTS — Wrap every object or array constraint export in `Object.freeze`, and let consumers copy it with a spread before changing anything.
-A spec that writes to a shared object corrupts the value for every later spec in the run. Freeze locks only the top level, so keep constraint objects flat. This matches the define-constraints skill and the code.
+A spec that writes to a shared object corrupts the value for every later spec in the run. Freeze locks only the top level, so keep constraint objects flat.
 
 USE_ZERO_AS_BELOW_MIN — Use `ZERO` as the below-minimum value when `ZERO < MIN`, and add no separate `BELOW_MIN` key.
 Two keys for one value split the consumers between them.

@@ -48,9 +48,7 @@ const OPTIONAL_MODULES = {
   claudeSkills: {
     name: 'Claude Skills',
     description: 'Claude Code skill files for AI-assisted test writing, constraints, examples, and documentation workflows',
-    // validate-guidance.js keeps the guidance honest: every cited path, npm script, and command must exist.
-    files: ['.claude/', 'scripts/validate-guidance.js'],
-    scripts: { validate: 'node scripts/validate-guidance.js' },
+    files: ['.claude/'],
   },
   parallelRunner: {
     name: 'Parallel Test Execution',
@@ -101,6 +99,23 @@ const OPTIONAL_MODULES = {
     description: 'Dockerfile for containerized test execution',
     files: ['Dockerfile', '.dockerignore'],
   },
+};
+
+// Scripts that need the whole template, so only a full setup or an update (which syncs every template file) adds them.
+// validate-guidance.js checks that guidance cites only existing paths, scripts, and commands; with a few modules
+// copied into another project, most of what the guidance cites is absent and the check would fail.
+const FULL_SETUP_SCRIPTS = {
+  validate: 'node scripts/validate-guidance.js',
+};
+
+// Scripts that earlier template versions added under another name. Merging removes one only while it still holds the
+// template's command, so a script the user changed is kept.
+const RETIRED_SCRIPTS = {
+  'report:suppress': 'node scripts/manage-flaky-suppressions.js --add',
+  'report:unsuppress': 'node scripts/manage-flaky-suppressions.js --remove',
+  'report:suppress-run': 'node scripts/manage-flaky-suppressions.js --add-runs',
+  'report:unsuppress-run': 'node scripts/manage-flaky-suppressions.js --remove-runs',
+  'report:review': 'node scripts/manage-flaky-suppressions.js --review',
 };
 
 let rl;
@@ -381,7 +396,7 @@ async function cloneTemplate(projectName) {
   }
 }
 
-async function copyOrUpdatePackageJson(projectPath, selectedModules, tempPath) {
+async function copyOrUpdatePackageJson(projectPath, selectedModules, tempPath, { fullSetup = false } = {}) {
   logStep('2/2', 'Configuring package.json...');
 
   const packageJsonPath = path.join(projectPath, 'package.json');
@@ -415,6 +430,9 @@ async function copyOrUpdatePackageJson(projectPath, selectedModules, tempPath) {
       }
     }
   }
+  if (fullSetup) {
+    Object.assign(scriptsToAdd, FULL_SETUP_SCRIPTS);
+  }
 
   let packageJson;
 
@@ -427,6 +445,11 @@ async function copyOrUpdatePackageJson(projectPath, selectedModules, tempPath) {
     // Merge scripts
     if (!packageJson.scripts) {
       packageJson.scripts = {};
+    }
+    for (const [name, command] of Object.entries(RETIRED_SCRIPTS)) {
+      if (packageJson.scripts[name] === command) {
+        delete packageJson.scripts[name];
+      }
     }
     Object.assign(packageJson.scripts, scriptsToAdd);
 
@@ -645,7 +668,7 @@ async function updateProject(target) {
     for (const key of Object.keys(OPTIONAL_MODULES)) {
       allModules[key] = true;
     }
-    await copyOrUpdatePackageJson(projectPath, allModules, tempPath);
+    await copyOrUpdatePackageJson(projectPath, allModules, tempPath, { fullSetup: true });
 
     const createdCredentialFiles = createSensitiveDataFilesFromExample(projectPath);
     if (createdCredentialFiles.length > 0) {
@@ -780,7 +803,7 @@ async function installFullIntoExistingDirectory(projectPath) {
     for (const key of Object.keys(OPTIONAL_MODULES)) {
       allModules[key] = true;
     }
-    await copyOrUpdatePackageJson(projectPath, allModules, tempPath);
+    await copyOrUpdatePackageJson(projectPath, allModules, tempPath, { fullSetup: true });
 
     // Set up credentials from example if they don't exist yet.
     await setupSensitiveData(projectPath, 'full');
@@ -1080,6 +1103,8 @@ if (require.main === module) {
 
 module.exports = {
   OPTIONAL_MODULES,
+  FULL_SETUP_SCRIPTS,
+  RETIRED_SCRIPTS,
   pruneCliTooling,
   MANIFEST_FILE,
   validateProjectName,

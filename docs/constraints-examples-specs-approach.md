@@ -12,7 +12,7 @@ In short, this project splits each test across three kinds of file:
 ## Terms used on this page
 
 | Term           | Meaning                                                                                      |
-|----------------|----------------------------------------------------------------------------------------------|
+| -------------- | -------------------------------------------------------------------------------------------- |
 | Requirement    | A statement of what the system must do.                                                      |
 | Spec           | A Cypress test file, ending in `.spec.js`.                                                   |
 | Assertion      | A line that checks a result and fails the test if it is wrong, such as `expect(a).to.eq(b)`. |
@@ -28,8 +28,8 @@ Imagine that the minimum booking price is written directly into a test:
 
 ```javascript
 // Avoid: nothing explains what 1 means or where it comes from
-cy.restfulBooker__createBooking__POST({body: {firstname: 'Ann', lastname: 'Lee', totalPrice: 1}}).then((response) => {
-    expect(response.body.booking.totalprice).to.eq(1);
+cy.restfulBooker__createBooking__POST({ body: { firstname: 'Ann', lastname: 'Lee', totalPrice: 1 } }).then((response) => {
+  expect(response.body.booking.totalprice).to.eq(1);
 });
 ```
 
@@ -47,7 +47,7 @@ This project has no separate requirements document. If you want to know what the
 Together, they form a Given/When/Then sentence:
 
 | Block      | Means                  | Title from this project                                              |
-|------------|------------------------|----------------------------------------------------------------------|
+| ---------- | ---------------------- | -------------------------------------------------------------------- |
 | `describe` | Given: the start state | `RestfulBooker.Booking: Given no preconditions`                      |
 | `context`  | When: the action       | `…Create.POST: When booking with minimal price is provided`          |
 | `it`       | Then: the result       | `…Create.POST: Then return 200 status code and booking is created …` |
@@ -60,7 +60,7 @@ to keep up to date.
 Each kind of information has one owner. Examples import from constraints, and specs import from both.
 
 | Layer       | Owns                                                      | Location                                                             | Rules                                                                                                                            |
-|-------------|-----------------------------------------------------------|----------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------|
+| ----------- | --------------------------------------------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | Constraints | Boundary values, formats, enums, and required-field lists | `cypress/constants/{api,ui}/`                                        | [constraints](../.claude/rules/constraints.md)                                                                                   |
 | Examples    | Named test data built from constraints                    | `cypress/integration-examples/{api,ui}/`, `cypress/e2e-examples/ui/` | [examples](../.claude/rules/examples.md)                                                                                         |
 | Specs       | Requirement titles and assertions                         | `cypress/integration/{api,ui}/`, `cypress/e2e/ui/`                   | [api-specs](../.claude/rules/api-specs.md), [ui-specs](../.claude/rules/ui-specs.md), [e2e-specs](../.claude/rules/e2e-specs.md) |
@@ -71,7 +71,7 @@ literal with no owning layer breaks that chain, because nothing shows which rule
 ### Which layer does this belong in?
 
 | What you are adding                                         | Where it goes                                                   |
-|-------------------------------------------------------------|-----------------------------------------------------------------|
+| ----------------------------------------------------------- | --------------------------------------------------------------- |
 | A rule of the system: "the price must be at least 1"        | Constraint                                                      |
 | Named test data: "a booking with the minimum price"         | Example                                                         |
 | An expected result: "creating it returns status 200"        | Spec title and assertions                                       |
@@ -87,9 +87,9 @@ real files, with other cases and the spec's cleanup left out.
 ```javascript
 // cypress/constants/api/rb.booking.api.constraints.js
 export const PRICE = Object.freeze({
-    MIN: 1,
-    MAX: 100_000,
-    ZERO: 0,
+  MIN: 1,
+  MAX: 100_000,
+  ZERO: 0,
 });
 ```
 
@@ -100,34 +100,34 @@ values by accident during a run.
 
 ```javascript
 // cypress/integration-examples/api/restful-booker.booking.api.examples.js
-import {PRICE} from '../../constants/api/rb.booking.api.constraints';
+import { PRICE } from '../../constants/api/rb.booking.api.constraints';
 
 const namePrefix = `RbBk_${utils.generateRandomString(6)}_`;
 
 const validBookings = {
-    minimalPrice: {
-        bookingId: undefined,
-        firstname: `${namePrefix}${utils.generateRandomString(4)}`,
-        lastname: `${namePrefix}${utils.generateRandomString(6)}`,
-        totalPrice: PRICE.MIN,
-        depositPaid: true,
-        bookingDates: {checkin: utils.getFutureDate(3), checkout: utils.getFutureDate(5)},
-        additionalNeeds: 'None',
-    },
+  minimalPrice: {
+    bookingId: undefined,
+    firstname: `${namePrefix}${utils.generateRandomString(4)}`,
+    lastname: `${namePrefix}${utils.generateRandomString(6)}`,
+    totalPrice: PRICE.MIN,
+    depositPaid: true,
+    bookingDates: { checkin: utils.getFutureDate(3), checkout: utils.getFutureDate(5) },
+    additionalNeeds: 'None',
+  },
 };
 
 export const booking__examples = {
-    validBookings,
-    createRequests: {
-        minimalPrice: {body: validBookings.minimalPrice},
-    },
+  validBookings,
+  createRequests: {
+    minimalPrice: { body: validBookings.minimalPrice },
+  },
 };
 ```
 
 The key `minimalPrice` tells you which case is tested, and its value holds the data. This is what each part does:
 
 | Part                              | Purpose                                                                          |
-|-----------------------------------|----------------------------------------------------------------------------------|
+| --------------------------------- | -------------------------------------------------------------------------------- |
 | `utils`                           | A helper object available in every test, set in `cypress/support/e2e.js`.        |
 | `namePrefix` and the random names | Keep this run's bookings apart from others, so cleanup can find them.            |
 | `bookingId: undefined`            | A placeholder. The API creates the ID, and the spec stores it after the request. |
@@ -139,32 +139,32 @@ The key `minimalPrice` tells you which case is tested, and its value holds the d
 
 ```javascript
 // cypress/integration/api/restful-booker.booking.api.spec.js
-import {booking__examples as examples} from '../../integration-examples/api/restful-booker.booking.api.examples';
-import {HTTP_STATUS} from '../../constants/api/common.api.constraints';
-import {PRICE} from '../../constants/api/rb.booking.api.constraints';
+import { booking__examples as examples } from '../../integration-examples/api/restful-booker.booking.api.examples';
+import { HTTP_STATUS } from '../../constants/api/common.api.constraints';
+import { PRICE } from '../../constants/api/rb.booking.api.constraints';
 
-describe('RestfulBooker.Booking: Given no preconditions', {testIsolation: false}, () => {
-    context('RestfulBooker.Booking.Create.POST: When booking with minimal price is provided', () => {
-        it('RestfulBooker.Booking.Create.POST: Then return 200 status code and booking is created with minimal price', () => {
-            cy.restfulBooker__createBooking__POST(examples.createRequests.minimalPrice).then((response) => {
-                expect(response.status).to.eq(HTTP_STATUS.OK);
-                expect(response.body.booking.totalprice).to.eq(PRICE.MIN);
-            });
-        });
+describe('RestfulBooker.Booking: Given no preconditions', { testIsolation: false }, () => {
+  context('RestfulBooker.Booking.Create.POST: When booking with minimal price is provided', () => {
+    it('RestfulBooker.Booking.Create.POST: Then return 200 status code and booking is created with minimal price', () => {
+      cy.restfulBooker__createBooking__POST(examples.createRequests.minimalPrice).then((response) => {
+        expect(response.status).to.eq(HTTP_STATUS.OK);
+        expect(response.body.booking.totalprice).to.eq(PRICE.MIN);
+      });
     });
+  });
 });
 ```
 
 The spec adds no test data of its own. It sends the named request and compares the response with the constraint. This
 is what each part does:
 
-| Part                                     | Purpose                                                                                                       |
-|------------------------------------------|---------------------------------------------------------------------------------------------------------------|
-| `RestfulBooker.Booking.Create.POST`      | The title prefix: the application, area, action, and HTTP method. Lint checks its format.                     |
-| "minimal price" in the titles            | States what the value means. The number stays in the constraint.                                              |
-| `{testIsolation: false}`                 | Keeps the login token and created data available across the `context` blocks in this file.                    |
-| `cy.restfulBooker__createBooking__POST`  | A project command from `cypress/commands/api/restful-booker.api.commands.js` that sends the request.          |
-| `totalprice` in the assertion            | The name in the API response. The command converts `totalPrice` from the example to `totalprice` for the API. |
+| Part                                    | Purpose                                                                                                       |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `RestfulBooker.Booking.Create.POST`     | The title prefix: the application, area, action, and HTTP method. Lint checks its format.                     |
+| "minimal price" in the titles           | States what the value means. The number stays in the constraint.                                              |
+| `{testIsolation: false}`                | Keeps the login token and created data available across the `context` blocks in this file.                    |
+| `cy.restfulBooker__createBooking__POST` | A project command from `cypress/commands/api/restful-booker.api.commands.js` that sends the request.          |
+| `totalprice` in the assertion           | The name in the API response. The command converts `totalPrice` from the example to `totalprice` for the API. |
 
 ### The complete chain
 
@@ -207,7 +207,7 @@ order, because each layer uses the one before it:
 ## Common mistakes
 
 | Mistake                                                      | Why it is a problem                                                    | Do this instead                                                    |
-|--------------------------------------------------------------|------------------------------------------------------------------------|--------------------------------------------------------------------|
+| ------------------------------------------------------------ | ---------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | `expect(price).to.eq(1)`                                     | The test no longer follows the rule when it changes.                   | `expect(price).to.eq(PRICE.MIN)`                                   |
 | Building the request data inside the spec                    | Setup data and expected data drift apart.                              | Add a named instance to the examples file.                         |
 | Passing `examples.validBookings.minimalPrice` to the command | The command reads `body` from its argument, so the call fails.         | Pass `examples.createRequests.minimalPrice`.                       |
@@ -221,8 +221,8 @@ To record more about a requirement, such as a linked bug, add an optional `req` 
 `context`, or `describe`:
 
 ```javascript
-it('RestfulBooker.Auth.POST: Then return 200 status code and reason Bad credentials', {req: {bugs: ['BUG-AUTH-001']}}, () => {
-    // test body
+it('RestfulBooker.Auth.POST: Then return 200 status code and reason Bad credentials', { req: { bugs: ['BUG-AUTH-001'] } }, () => {
+  // test body
 });
 ```
 

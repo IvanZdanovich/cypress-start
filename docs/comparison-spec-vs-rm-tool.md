@@ -15,31 +15,31 @@ Because this project uses CES, read this page as the case for CES. Its limits ar
 
 ## Terms used on this page
 
-| Term               | Meaning                                                                                        |
-|--------------------|------------------------------------------------------------------------------------------------|
-| Requirement        | A statement of what the system must do.                                                        |
-| Test script        | A written description of how to check a requirement, with steps and an expected result.        |
-| Defect             | Another word for a bug. RM tools usually use this word.                                        |
-| Record             | One item stored in a tool, like one Jira ticket.                                               |
-| Traceability       | Being able to follow a requirement to its tests and bugs, and back again.                      |
-| Traceability matrix | A table that links requirement, test-script, and defect records.                              |
-| Drift              | When a copy of a fact no longer matches the original.                                          |
-| Sync plugin        | An add-on that sends automated test results to the RM tool.                                    |
-| System of record   | The one official place that an organization treats as the true version of its information.     |
-| Sign-off           | A person's formal confirmation that a release has been checked.                                |
+| Term                | Meaning                                                                                    |
+| ------------------- | ------------------------------------------------------------------------------------------ |
+| Requirement         | A statement of what the system must do.                                                    |
+| Test script         | A written description of how to check a requirement, with steps and an expected result.    |
+| Defect              | Another word for a bug. RM tools usually use this word.                                    |
+| Record              | One item stored in a tool, like one Jira ticket.                                           |
+| Traceability        | Being able to follow a requirement to its tests and bugs, and back again.                  |
+| Traceability matrix | A table that links requirement, test-script, and defect records.                           |
+| Drift               | When a copy of a fact no longer matches the original.                                      |
+| Sync plugin         | An add-on that sends automated test results to the RM tool.                                |
+| System of record    | The one official place that an organization treats as the true version of its information. |
+| Sign-off            | A person's formal confirmation that a release has been checked.                            |
 
 ## Where to find things in this project
 
 If you have used an RM tool before, this table shows where each item lives here.
 
-| You are looking for   | In an RM tool           | In this project                                                                                         |
-|-----------------------|-------------------------|---------------------------------------------------------------------------------------------------------|
-| A requirement         | Requirement record      | Spec titles in `cypress/integration/` and `cypress/e2e/`                                                |
-| A limit or valid value | Requirement text       | Constraint files in `cypress/constants/`                                                                |
-| Test data             | Test-script steps       | Example files in `cypress/integration-examples/` and `cypress/e2e-examples/`                            |
-| A known bug           | Defect record           | [`bug-log/bug-log.json` or the issue tracker](../.claude/skills/bug-tracking/SKILL.md), linked from `req.bugs` in the spec |
-| Coverage              | Traceability dashboard  | `npm run report:coverage`                                                                               |
-| Release checklist     | Test cycle report       | `npm run report:signoff`                                                                                |
+| You are looking for    | In an RM tool          | In this project                                                                                                            |
+| ---------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| A requirement          | Requirement record     | Spec titles in `cypress/integration/` and `cypress/e2e/`                                                                   |
+| A limit or valid value | Requirement text       | Constraint files in `cypress/constants/`                                                                                   |
+| Test data              | Test-script steps      | Example files in `cypress/integration-examples/` and `cypress/e2e-examples/`                                               |
+| A known bug            | Defect record          | [`bug-log/bug-log.json` or the issue tracker](../.claude/skills/bug-tracking/SKILL.md), linked from `req.bugs` in the spec |
+| Coverage               | Traceability dashboard | `npm run report:coverage`                                                                                                  |
+| Release checklist      | Test cycle report      | `npm run report:signoff`                                                                                                   |
 
 ## Which approach to choose
 
@@ -115,7 +115,7 @@ A place is one file or record that a person must create, edit, or delete. Genera
 is the number of tests that use a shared value.
 
 | Change                | CES places                                           | RM tool places                                                                                   |
-|-----------------------|------------------------------------------------------|--------------------------------------------------------------------------------------------------|
+| --------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | Add a requirement     | 2-3: spec, example, and the constraint if it is new  | 6: requirement, test script, their link, automated test, code-to-test-script link, plan or cycle |
 | Change a requirement  | 1: the spec or the constraint it reads               | 4: requirement, test-script steps, automated test, re-sync of the mapping and last result        |
 | Remove a requirement  | 2-3: spec, example, and the constraint if now unused | 5: requirement, test script, link, automated test, execution history                             |
@@ -137,10 +137,10 @@ These counts are an illustrative model, not measurements:
 ## Other differences
 
 | Topic                   | CES                                                                          | RM tool                                                              |
-|-------------------------|------------------------------------------------------------------------------|----------------------------------------------------------------------|
+| ----------------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------- |
 | Licence cost            | Low or free                                                                  | Usually paid per user                                                |
 | Who writes requirements | Engineers, in code                                                           | Anyone with platform access                                          |
-| Executable requirement  | Yes: the spec runs                                                           | No: the text can differ from the system without any test failing    |
+| Executable requirement  | Yes: the spec runs                                                           | No: the text can differ from the system without any test failing     |
 | Sync failures           | None: run results are local files                                            | API outage, expired token, plugin version, stale link, schema change |
 | Vendor lock-in          | None: plain files in git                                                     | Tied to the platform and its export format                           |
 | Requirements report     | [Sign-off report](signoff-report.md) generated from specs and the latest run | Platform dashboards built from linked records                        |
@@ -155,14 +155,14 @@ quality, but someone still has to investigate it.
 
 CES removes copied values, but it doesn't make mistakes impossible. Watch for these gaps when you write or review a spec:
 
-| Gap                                  | What can go wrong                                                                                              | What to do                                                       |
-|--------------------------------------|----------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------|
-| Titles are plain text                | Nothing checks a title against its assertions, so a title can claim something the test doesn't verify.         | When you change an assertion, reread the title.                  |
-| Coverage checks paths, not requirements | `npm run lint` adds new title paths to the structure. A requirement nobody wrote as a spec appears nowhere.  | Compare specs with the requirement when you review.              |
-| A passing test can include a known bug | For a known bug, the spec [asserts the current behaviour](../.claude/skills/bug-tracking/SKILL.md) and passes. `BUG-BOOKING-002` expects a status 500, for example. | Check `req.bugs` before you read a pass as correct behaviour. |
-| Lint misses renamed constants        | ESLint doesn't report a removed or renamed constant. A renamed key such as `PRICE.MIN` reads as `undefined` with no import error. | Run the affected specs after you rename a constant.            |
-| Lint misses most typed values        | `no-magic-numbers` only warns, and only for numbers in spec files. Other literals pass lint.                   | Look for typed values in code review.                            |
-| Reports can be out of date           | The sign-off report reads the latest results, and CI builds it only when `generate_signoff_report` is enabled. | Check the run date in the report before you rely on it.          |
+| Gap                                     | What can go wrong                                                                                                                                                   | What to do                                                    |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| Titles are plain text                   | Nothing checks a title against its assertions, so a title can claim something the test doesn't verify.                                                              | When you change an assertion, reread the title.               |
+| Coverage checks paths, not requirements | `npm run lint` adds new title paths to the structure. A requirement nobody wrote as a spec appears nowhere.                                                         | Compare specs with the requirement when you review.           |
+| A passing test can include a known bug  | For a known bug, the spec [asserts the current behaviour](../.claude/skills/bug-tracking/SKILL.md) and passes. `BUG-BOOKING-002` expects a status 500, for example. | Check `req.bugs` before you read a pass as correct behaviour. |
+| Lint misses renamed constants           | ESLint doesn't report a removed or renamed constant. A renamed key such as `PRICE.MIN` reads as `undefined` with no import error.                                   | Run the affected specs after you rename a constant.           |
+| Lint misses most typed values           | `no-magic-numbers` only warns, and only for numbers in spec files. Other literals pass lint.                                                                        | Look for typed values in code review.                         |
+| Reports can be out of date              | The sign-off report reads the latest results, and CI builds it only when `generate_signoff_report` is enabled.                                                      | Check the run date in the report before you rely on it.       |
 
 ## Hybrid setup
 
