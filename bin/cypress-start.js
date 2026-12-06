@@ -53,9 +53,10 @@ const OPTIONAL_MODULES = {
   parallelRunner: {
     name: 'Parallel Test Execution',
     description: 'Script for running tests in parallel with custom configuration',
-    files: ['scripts/parallel-cypress-runner.js'],
-    scripts: { 'test:parallel': 'node scripts/parallel-cypress-runner.js' },
-    devDependencies: ['glob'],
+    files: ['scripts/parallel-cypress-runner.js', 'scripts/__tests__/parallel-runner.test.js'],
+    scripts: { 'test:parallel': 'node scripts/parallel-cypress-runner.js', 'test:scripts': 'node --test scripts/__tests__' },
+    // espree counts the `it` blocks in each spec file to balance chunks by estimated duration.
+    devDependencies: ['glob', 'espree'],
   },
   githubWorkflow: {
     name: 'GitHub Actions Workflow',
