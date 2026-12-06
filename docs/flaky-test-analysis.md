@@ -217,6 +217,12 @@ npm run report:flaky:review
 
 Select tests or runs that share a common reason and ticket in one session. Run again for a different group.
 
+### Dashboard
+
+`npm run dashboard` does the same in a browser: select failing tests or CI runs, enter the ticket and reason, and
+remove or extend suppressions, each shown with its live status (active, expired, lapsed, or no longer failing). It
+writes the same entries to the same file. See [Test dashboard](dashboard.md).
+
 ### Manual editing
 
 Add entries directly to the existing `scripts/flaky-suppressions.json` arrays:
@@ -323,4 +329,5 @@ the signal flaky-test detection depends on.
 - [Parallel execution](parallel-execution.md) — test runner that produces mochawesome reports
 - [Coverage gap analysis](coverage-gap-analysis.md) — structural coverage analysis
 - [Sign-off report](signoff-report.md) — branded manual-testing checklist built from the same reports
+- [Test dashboard](dashboard.md) — browse and manage flaky tests, CI runs, local failures, and coverage in one page
 - [Pre-commit check](pre-commit-check.md) — quality gates

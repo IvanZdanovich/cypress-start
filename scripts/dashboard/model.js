@@ -1,0 +1,399 @@
+/**
+ * Dashboard model: one JSON object that joins every source the dashboard shows.
+ *
+ * - CI history: the test-run ledger on the `test-results` branch (ledger-lib.js).
+ * - Flaky analysis: the same functions as `npm run report:flaky` (analyze-flaky-tests.js), per environment.
+ * - Suppressions: scripts/flaky-suppressions.json, with each entry's live status.
+ * - Latest local run: the mochawesome reports and screenshots read by the sign-off report.
+ * - Coverage: the app-structure comparison of `npm run report:coverage`.
+ * - Plan: work derived from the above: missing paths, skipped checks, open bugs, suppressions to review.
+ *
+ * `buildDashboardModel()` reads the sources; `assembleModel()` is pure and takes them as arguments, so tests build a
+ * model from fixtures without git or the file system.
+ */
+
+const fs = require('fs');
+const path = require('path');
+const flaky = require('../analyze-flaky-tests');
+const { readLedger, RESULTS_BRANCH } = require('../ledger-lib');
+const { loadSuppressionsFile, SUPPRESSIONS_PATH, todayIso } = require('../flaky-suppressions-lib');
+const { gitExecFileSync } = require('../git-exec-lib');
+
+const WORKSPACE = path.resolve(__dirname, '../..');
+const BUG_LOG_PATH = path.join(WORKSPACE, 'bug-log/bug-log.json');
+const PRIORITY_RANK = { P1: 1, P2: 2, P3: 3 };
+const DEFAULT_PRIORITY = 'P2';
+const OPEN_BUG = /^(open|in progress|reopened|new)$/i;
+// Within one priority: test-suite health first (it hides real failures), then planned test work, then product bugs.
+const PLAN_KIND_ORDER = ['failing', 'suppression', 'skipped', 'missing', 'bug'];
+
+// ---------------------------------------------------------------------------
+// Repository links
+// ---------------------------------------------------------------------------
+
+function gitValue(args) {
+  try {
+    return gitExecFileSync(args, { cwd: WORKSPACE, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return '';
+  }
+}
+
+/** `owner/name` and host of a GitHub remote URL, or null for any other host. */
+function parseGitHubRemote(remote) {
+  const match = /github\.com[/:]([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(remote || '');
+  return match ? `${match[1]}/${match[2]}` : null;
+}
+
+/** Links to CI builds and commits; only GitHub URLs can be derived from the ledger's ids. */
+function linkBuilder(repository) {
+  if (!repository) return { build: () => null, commit: () => null };
+  const base = `https://github.com/${repository}`;
+  return {
+    // collect-test-results.js records a GitHub build as `<run id>-<attempt>`.
+    build: (buildId) => {
+      const match = /^(\d+)-(\d+)$/.exec(buildId || '');
+      return match ? `${base}/actions/runs/${match[1]}/attempts/${match[2]}` : null;
+    },
+    commit: (commit) => (commit && commit !== 'unknown' ? `${base}/commit/${commit}` : null),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// CI runs and flaky analysis
+// ---------------------------------------------------------------------------
+
+const contextOf = (failure) => (Array.isArray(failure.context) ? failure.context : []);
+
+/** Live status of a test suppression against the failures it matches in the ledger. */
+function suppressionStatus(rule, failMap, today) {
+  const matches = [...failMap.values()].filter((data) => flaky.matchesSuppression(data, rule));
+  const lastFailed = matches.reduce((latest, data) => ((data.lastFailed || '') > latest ? data.lastFailed : latest), '');
+  const lastFailedDate = lastFailed.slice(0, 10);
+  if (rule.expiresAt && lastFailedDate > rule.expiresAt) return { status: 'lapsed', lastFailed };
+  if (rule.expiresAt && rule.expiresAt < today) return { status: 'expired', lastFailed };
+  if (matches.length === 0) return { status: 'no-failures', lastFailed };
+  return { status: 'active', lastFailed };
+}
+
+function describeRun(run, links, runRule, suppressedKeys) {
+  return {
+    runId: run.runId || '',
+    timestamp: run.timestamp || '',
+    branch: run.branch || '',
+    isMain: flaky.isMainBranch(run),
+    commit: run.commit || '',
+    commitUrl: links.commit(run.commit),
+    buildId: run.buildId || '',
+    buildUrl: links.build(run.buildId),
+    env: run.env || '',
+    specFiles: run.specFiles || 0,
+    stats: run.stats || {},
+    suppression: runRule || null,
+    failures: (run.failures || []).map((failure) => ({
+      key: flaky.failureKey(failure),
+      file: failure.file || '',
+      context: contextOf(failure),
+      it: failure.it || failure.title || '',
+      duration: failure.duration || 0,
+      error: failure.error || '',
+      suppressed: suppressedKeys.has(flaky.failureKey(failure)),
+    })),
+  };
+}
+
+/**
+ * Flaky analysis of one run set (one environment, or all), mirroring analyze-flaky-tests.js: suppressed runs are
+ * dropped first, then failures are aggregated, partitioned by suppressions, classified and checked for recency.
+ */
+function analyzeScope(allRuns, suppressionsFile, links, today) {
+  const runCommits = new Set(suppressionsFile.runSuppressions.map((rule) => rule.commit));
+  const runs = allRuns.filter((run) => !runCommits.has(run.commit));
+  const totalRuns = runs.length;
+  const fullMap = flaky.aggregateFailures(runs);
+  const { activeMap, suppressedMap } = flaky.partitionBySuppressions(fullMap, suppressionsFile.suppressions);
+  const suppressedKeys = new Set(suppressedMap.keys());
+  const recency = flaky.analyzeRecency(runs, fullMap);
+  const classOf = (data) => (totalRuns > 0 ? flaky.classify(data.count, totalRuns) : 'rare');
+  const flakyKeys = new Set([...activeMap].filter(([, data]) => classOf(data) === 'flaky').map(([key]) => key));
+  const flakyKeysAll = new Set([...fullMap].filter(([, data]) => classOf(data) === 'flaky').map(([key]) => key));
+  const mainRuns = runs.filter(flaky.isMainBranch);
+  const perRunKeys = runs.map((run) => new Set((run.failures || []).map(flaky.failureKey)));
+
+  const tests = [...fullMap].map(([key, data]) => {
+    const suppressed = suppressedMap.get(key);
+    const rec = recency.get(key);
+    return {
+      key,
+      file: data.file,
+      context: data.context,
+      it: data.it,
+      count: data.count,
+      rate: totalRuns > 0 ? data.count / totalRuns : 0,
+      classification: classOf(data),
+      // One character per analysed run, oldest first: 1 = failed, 0 = no failure recorded.
+      timeline: perRunKeys.map((keys) => (keys.has(key) ? '1' : '0')).join(''),
+      streak: rec.streak,
+      recentFails: rec.recentFails,
+      recentTotal: rec.recentTotal,
+      failingNow: rec.failingNow,
+      isNew: rec.isNew,
+      actionable: !suppressed && flaky.needsAction(rec),
+      lastFailed: data.lastFailed,
+      lastBranch: data.lastBranch,
+      lastCommit: data.lastCommit,
+      lastCommitUrl: links.commit(data.lastCommit),
+      lastBuild: data.lastBuild,
+      lastBuildUrl: links.build(data.lastBuild),
+      lastEnv: data.lastEnv,
+      errors: data.errors,
+      suppressedBy: suppressed ? { ticket: suppressed.rule.ticket, reason: suppressed.rule.reason, expiresAt: suppressed.rule.expiresAt || null } : null,
+    };
+  });
+
+  return {
+    totalRuns,
+    excludedRuns: allRuns.length - totalRuns,
+    mainRuns: mainRuns.length,
+    stats: {
+      main: mainRuns.length > 0 ? flaky.computeBranchStats(mainRuns, suppressedKeys, flakyKeys, flakyKeysAll) : null,
+      all: flaky.computeBranchStats(runs, suppressedKeys, flakyKeys, flakyKeysAll),
+    },
+    tests: tests.toSorted((a, b) => Number(b.actionable) - Number(a.actionable) || (b.lastFailed || '').localeCompare(a.lastFailed || '') || b.count - a.count),
+    suppressions: suppressionsFile.suppressions.map((rule, index) => ({ index, ...rule, ...suppressionStatus(rule, fullMap, today) })),
+  };
+}
+
+function buildCi(runs, suppressionsFile, links, today) {
+  const envs = [...new Set(runs.map((run) => String(run.env || '').toLowerCase()).filter(Boolean))].toSorted();
+  const scopes = { all: analyzeScope(runs, suppressionsFile, links, today) };
+  if (envs.length > 1) {
+    for (const env of envs)
+      scopes[env] = analyzeScope(
+        runs.filter((run) => String(run.env || '').toLowerCase() === env),
+        suppressionsFile,
+        links,
+        today,
+      );
+  }
+  const runRules = new Map(suppressionsFile.runSuppressions.map((rule) => [rule.commit, rule]));
+  const suppressedKeys = new Set(scopes.all.tests.filter((test) => test.suppressedBy).map((test) => test.key));
+  return {
+    envs,
+    branches: [...new Set(runs.map((run) => run.branch).filter(Boolean))].toSorted(),
+    mainBranch: flaky.MAIN_BRANCH,
+    runs: runs.map((run) => describeRun(run, links, runRules.get(run.commit), suppressedKeys)).toReversed(),
+    scopes,
+    runSuppressions: suppressionsFile.runSuppressions.map((rule, index) => ({ index, ...rule, buildUrl: links.build(rule.buildId) })),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Latest local run
+// ---------------------------------------------------------------------------
+
+/** Failures of the latest local run, each with its CI history, so a local failure can be told from a known flaky one. */
+function buildLocal(signoff, ciTests) {
+  if (!signoff) return { available: false, reportCount: 0, coverage: null, specs: [], failures: [] };
+  const byKey = new Map(ciTests.map((test) => [test.key, test]));
+  return {
+    available: signoff.reportCount > 0,
+    reportCount: signoff.reportCount,
+    meta: signoff.meta,
+    coverage: signoff.coverage,
+    specs: signoff.specs.map((spec) => ({ file: spec.file, status: spec.status, priority: spec.priority, counts: spec.counts })),
+    failures: signoff.failures.map((failure) => {
+      const key = flaky.failureKey({ file: failure.file, context: failure.path, it: failure.title });
+      const ci = byKey.get(key);
+      return {
+        ...failure,
+        key,
+        ci: ci ? { count: ci.count, rate: ci.rate, classification: ci.classification, lastFailed: ci.lastFailed, suppressedBy: ci.suppressedBy, timeline: ci.timeline } : null,
+      };
+    }),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Coverage and plan
+// ---------------------------------------------------------------------------
+
+function buildCoverage(results) {
+  return results.map((result) => ({
+    type: result.type,
+    name: result.name,
+    summary: result.summary,
+    components: Object.entries(result.coverageByComponent).map(([name, stats]) => ({ name, ...stats })),
+    missing: result.gaps.missing,
+    extra: result.gaps.extra,
+    skippedOnly: result.gaps.skippedOnly,
+    inconsistencies: result.inconsistencies,
+    parseErrors: result.parseErrors.map((error) => ({ file: path.relative(WORKSPACE, error.filePath), message: error.message })),
+  }));
+}
+
+const priorityOf = (req) => (PRIORITY_RANK[req?.p] ? req.p : DEFAULT_PRIORITY);
+
+/**
+ * Work items, most urgent first: failing tests that need action, suppressions to review, structure paths with no
+ * test, checks written but skipped, and open bugs.
+ */
+function buildPlan({ staticChecks, coverage, bugs, scope }) {
+  const items = [];
+  for (const test of scope.tests.filter((entry) => entry.actionable)) {
+    items.push({ kind: 'failing', priority: 'P1', title: test.it, file: test.file, detail: `${test.streak} failing run(s) in a row; ${test.count}/${scope.totalRuns} runs failed`, bugs: [] });
+  }
+  for (const rule of scope.suppressions.filter((entry) => entry.status === 'lapsed' || entry.status === 'expired')) {
+    items.push({
+      kind: 'suppression',
+      priority: rule.status === 'lapsed' ? 'P1' : 'P2',
+      title: rule.it,
+      file: rule.file,
+      detail: rule.status === 'lapsed' ? `failed again after its expiry ${rule.expiresAt} (${rule.ticket})` : `expired ${rule.expiresAt}; remove or extend (${rule.ticket})`,
+      bugs: [],
+    });
+  }
+  for (const result of coverage) {
+    for (const missingPath of result.missing) items.push({ kind: 'missing', priority: 'P2', title: missingPath, file: '', detail: `${result.name}: no active test covers this path`, bugs: [] });
+  }
+  for (const check of staticChecks.filter((entry) => entry.skipped)) {
+    items.push({ kind: 'skipped', priority: priorityOf(check.req), title: check.title, file: check.file, detail: check.req.note || 'Skipped, and no req() note says why', bugs: check.req.bugs || [], path: check.path });
+  }
+  const linked = new Map();
+  for (const check of staticChecks) for (const id of check.req.bugs || []) linked.set(id, [...(linked.get(id) || []), check]);
+  for (const bug of bugs.filter((entry) => OPEN_BUG.test(entry.status || ''))) {
+    const checks = linked.get(bug.id) || [];
+    items.push({
+      kind: 'bug',
+      priority: { critical: 'P1', high: 'P1', medium: 'P2', low: 'P3' }[String(bug.severity).toLowerCase()] || DEFAULT_PRIORITY,
+      title: `${bug.id}: ${bug.description || ''}`,
+      file: '',
+      detail: [[bug.module, bug.submodule].filter(Boolean).join(' / '), `${checks.length} check(s) reference it${checks.some((check) => check.skipped) ? ', some skipped' : ''}`].filter(Boolean).join('; '),
+      bugs: [bug.id],
+    });
+  }
+  return items.toSorted((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || PLAN_KIND_ORDER.indexOf(a.kind) - PLAN_KIND_ORDER.indexOf(b.kind));
+}
+
+/** Static checks of every spec, flattened, with their effective `req` merged over enclosing blocks. */
+function flattenStaticChecks(staticSpecs, effectiveReq) {
+  return [...staticSpecs].flatMap(([file, checks]) => checks.map((check) => ({ file, path: check.path, title: check.title, skipped: check.staticSkipped, req: effectiveReq(check) })));
+}
+
+function bugsSummary(bugs, staticChecks) {
+  const referenced = new Set(staticChecks.flatMap((check) => check.req.bugs || []));
+  return bugs.map((bug) => ({ id: bug.id, module: bug.module, submodule: bug.submodule, severity: bug.severity, status: bug.status, description: bug.description, referenced: referenced.has(bug.id) }));
+}
+
+// ---------------------------------------------------------------------------
+// Assembly
+// ---------------------------------------------------------------------------
+
+/**
+ * Pure assembly of the dashboard model from already-read sources.
+ * @param {object} sources
+ * @param {Array<object>} sources.runs Ledger runs, oldest first.
+ * @param {{ message: string, code: string }|null} sources.ledgerError Why the ledger could not be read, if it could not.
+ * @param {object} sources.suppressionsFile Parsed flaky-suppressions.json.
+ * @param {object|null} sources.signoff The sign-off report model, for the latest local run.
+ * @param {Array<object>} sources.coverageResults `analyzeTestType()` results.
+ * @param {Map<string, Array<object>>} sources.staticSpecs `parseStaticSpecs()` result.
+ * @param {Function} sources.effectiveReq The sign-off report's `effectiveReq()`.
+ * @param {Array<object>} sources.bugs Parsed bug log.
+ * @param {object} sources.project `{ name, repository, branch, commit }`.
+ * @param {string} sources.generatedAt ISO timestamp.
+ * @param {string} sources.today ISO date used for suppression expiry.
+ */
+function assembleModel(sources) {
+  const links = linkBuilder(sources.project.repository);
+  const ci = buildCi(sources.runs, sources.suppressionsFile, links, sources.today);
+  const staticChecks = flattenStaticChecks(sources.staticSpecs, sources.effectiveReq);
+  const coverage = buildCoverage(sources.coverageResults);
+  return {
+    generatedAt: sources.generatedAt,
+    project: { ...sources.project, resultsBranch: RESULTS_BRANCH },
+    ledger: { runs: sources.runs.length, error: sources.ledgerError },
+    ci,
+    local: buildLocal(sources.signoff, ci.scopes.all.tests),
+    coverage,
+    bugs: bugsSummary(sources.bugs, staticChecks),
+    plan: buildPlan({ staticChecks, coverage, bugs: sources.bugs, scope: ci.scopes.all }),
+  };
+}
+
+function readJson(filePath, fallback) {
+  try {
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch {
+    return fallback;
+  }
+}
+
+/** Run `read`, returning its result, or `fallback` with the error logged, so one broken source does not blank the page. */
+function attempt(label, read, fallback) {
+  try {
+    return read();
+  } catch (error) {
+    console.warn(`  WARNING: ${label}: ${error.message}`);
+    return fallback;
+  }
+}
+
+/** Log lines from the reused report modules (warnings about missing reports) are kept off the dashboard's output. */
+function quietly(read) {
+  const { log, warn } = console;
+  console.log = () => {};
+  console.warn = () => {};
+  try {
+    return read();
+  } finally {
+    console.log = log;
+    console.warn = warn;
+  }
+}
+
+/**
+ * Read every source and assemble the model.
+ * @param {{ runs?: Array<object>, ledgerError?: object|null, suppressionsPath?: string }} [options] Pass `runs` to reuse an
+ *   already-read ledger (the server caches it between requests).
+ */
+function buildDashboardModel({ runs, ledgerError = null, suppressionsPath = SUPPRESSIONS_PATH } = {}) {
+  // Loaded lazily: these modules parse every spec when called and are not needed to build a model from fixtures.
+  const coverageGaps = require('../analyze-coverage-gaps');
+  const signoff = require('../generate-signoff-report');
+  const remote = gitValue(['config', '--get', 'remote.origin.url']);
+  const pkg = readJson(path.join(WORKSPACE, 'package.json'), {});
+  return assembleModel({
+    runs: runs || [],
+    ledgerError,
+    suppressionsFile: loadSuppressionsFile(suppressionsPath),
+    signoff: attempt('latest local run', () => quietly(() => signoff.buildModel()), null),
+    coverageResults: attempt(
+      'coverage',
+      () =>
+        quietly(() =>
+          Object.entries(coverageGaps.CONFIG)
+            .map(([type, config]) => coverageGaps.analyzeTestType(type, config))
+            .filter(Boolean),
+        ),
+      [],
+    ),
+    staticSpecs: attempt('spec parsing', () => quietly(() => signoff.parseStaticSpecs()), new Map()),
+    effectiveReq: signoff.effectiveReq,
+    bugs: readJson(BUG_LOG_PATH, []),
+    project: { name: pkg.name || path.basename(WORKSPACE), repository: parseGitHubRemote(remote), branch: gitValue(['rev-parse', '--abbrev-ref', 'HEAD']), commit: gitValue(['rev-parse', '--short', 'HEAD']) },
+    generatedAt: new Date().toISOString(),
+    today: todayIso(),
+  });
+}
+
+/** Read the ledger, returning the error instead of throwing, so the dashboard still opens without CI history. */
+function loadRuns({ fetch = true } = {}) {
+  try {
+    return { runs: readLedger({ cwd: WORKSPACE, fetch, allowEmpty: true }), ledgerError: null };
+  } catch (error) {
+    return { runs: [], ledgerError: { code: error.code || 'error', message: error.message } };
+  }
+}
+
+module.exports = { assembleModel, buildDashboardModel, loadRuns, parseGitHubRemote, linkBuilder, suppressionStatus, WORKSPACE };

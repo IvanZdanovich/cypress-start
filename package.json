@@ -57,7 +57,10 @@
     "report:flaky:suppress-run": "node scripts/manage-flaky-suppressions.js --add-runs",
     "report:flaky:unsuppress-run": "node scripts/manage-flaky-suppressions.js --remove-runs",
     "report:flaky:review": "node scripts/manage-flaky-suppressions.js --review",
-    "report:signoff": "node scripts/generate-signoff-report.js"
+    "report:signoff": "node scripts/generate-signoff-report.js",
+    "dashboard": "node scripts/dashboard/server.js",
+    "dashboard:build": "node scripts/dashboard/build.js",
+    "test:scripts": "node --test scripts/__tests__"
   },
   "private": false,
   "keywords": [

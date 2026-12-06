@@ -576,7 +576,11 @@ async function main() {
   console.log(`  Report written:  ${path.relative(WORKSPACE, htmlPath)}\n`);
 }
 
-main().catch((error) => {
-  console.error(`  Sign-off report failed: ${error.message}`);
-  process.exit(1);
-});
+module.exports = { buildModel, parseStaticSpecs, effectiveReq, highestPriority, PRIORITY_RANK };
+
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(`  Sign-off report failed: ${error.message}`);
+    process.exit(1);
+  });
+}

@@ -32,11 +32,9 @@
 
 const fs = require('fs');
 const path = require('path');
-const { gitExecFileSync } = require('./git-exec-lib');
+const { readLedger: readLedgerRuns, RESULTS_BRANCH, LEDGER_FILENAME } = require('./ledger-lib');
 
 const WORKSPACE = process.cwd();
-const RESULTS_BRANCH = 'test-results';
-const LEDGER_FILENAME = 'test-run-history.jsonl';
 
 const args = process.argv.slice(2);
 
@@ -66,57 +64,16 @@ const SUPPRESSIONS_PATH = path.resolve(__dirname, 'flaky-suppressions.json');
 const NO_SUPPRESS = args.includes('--no-suppress');
 
 /**
- * Read and parse the JSONL ledger from the orphan branch.
+ * Read the ledger from the orphan branch, exiting with the reader's explanation when it is unavailable.
  * @returns {Array<object>}
  */
 function readLedger() {
   try {
-    gitExecFileSync(['fetch', 'origin', RESULTS_BRANCH], { cwd: WORKSPACE, stdio: 'pipe' });
-  } catch (err) {
-    // Distinguish an authentication/transport failure from a genuinely missing
-    // branch: the catch-all previously reported every fetch failure as "branch
-    // not found", which masks the common case of unconfigured git credentials.
-    const stderr = `${err.stderr || ''}${err.stdout || ''}`;
-    const isAuthFailure = /could not read Username|Authentication failed|Device not configured|terminal prompts disabled|Permission denied|fatal: could not read Password/i.test(stderr);
-
-    if (isAuthFailure) {
-      console.error(`Could not authenticate to the remote to fetch '${RESULTS_BRANCH}'.`);
-      console.error('Configure git credentials for origin (SSH remote, a PAT, or `gh auth login`) and retry.');
-    } else {
-      console.error(`Branch '${RESULTS_BRANCH}' not found on remote.`);
-      console.error('The ledger is populated by CI runs. No data collected yet.');
-    }
+    return readLedgerRuns({ cwd: WORKSPACE });
+  } catch (error) {
+    console.error(error.message);
     process.exit(1);
   }
-
-  let content;
-  try {
-    content = gitExecFileSync(['show', `origin/${RESULTS_BRANCH}:${LEDGER_FILENAME}`], {
-      cwd: WORKSPACE,
-      encoding: 'utf8',
-    });
-  } catch {
-    console.error(`Ledger file not found on '${RESULTS_BRANCH}' branch.`);
-    process.exit(1);
-  }
-
-  const lines = content.split('\n').filter(Boolean);
-  const entries = [];
-
-  for (const line of lines) {
-    try {
-      entries.push(JSON.parse(line));
-    } catch {
-      // skip malformed lines
-    }
-  }
-
-  if (entries.length === 0) {
-    console.error('Ledger is empty. Wait for CI runs to populate it.');
-    process.exit(1);
-  }
-
-  return entries;
 }
 
 /**

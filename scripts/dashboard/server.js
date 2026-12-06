@@ -1,0 +1,128 @@
+#!/usr/bin/env node
+/**
+ * Test dashboard, live: `npm run dashboard`.
+ *
+ * Serves the dashboard on http://127.0.0.1:4173 (PORT or --port to change it) and answers the actions that change
+ * scripts/flaky-suppressions.json. Review and commit that file as with the interactive manager.
+ *
+ * The server listens on the loopback interface only. It also refuses requests whose Host header is not that address,
+ * which blocks DNS-rebinding pages, and accepts only JSON bodies on POST, which a cross-site form cannot send without
+ * a CORS preflight this server never approves.
+ *
+ * Usage:
+ *   npm run dashboard
+ *   npm run dashboard -- --port 5000 --no-fetch
+ *
+ * Flags:
+ *   --port <n>   Port to listen on (default 4173, or PORT).
+ *   --no-fetch   Read the last fetched ledger without contacting the remote (offline use).
+ */
+
+const http = require('http');
+const { buildDashboardModel, loadRuns } = require('./model');
+const { renderPage } = require('./page');
+const { actions, ROUTES, ActionError } = require('./actions');
+const { loadSuppressionsFile, saveSuppressionsFile, todayIso, SUPPRESSIONS_PATH } = require('../flaky-suppressions-lib');
+
+const HOST = '127.0.0.1';
+const MAX_BODY_BYTES = 64 * 1024;
+
+function argValue(argv, flag, fallback) {
+  const index = argv.indexOf(flag);
+  return index !== -1 && argv[index + 1] ? argv[index + 1] : fallback;
+}
+
+function send(res, status, body, type = 'application/json; charset=utf-8') {
+  res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  res.end(typeof body === 'string' ? body : JSON.stringify(body));
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        reject(new ActionError(413, 'Request body is too large.'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'));
+      } catch {
+        reject(new ActionError(400, 'Request body is not valid JSON.'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+/**
+ * Create the request handler. The ledger is read once and cached, since fetching it is the slow part; `POST
+ * /api/refresh` fetches it again. Everything else is re-read on every request, so edits made outside the dashboard
+ * show up on reload.
+ * @param {{ port: number, fetch?: boolean, suppressionsPath?: string, loadLedger?: Function, buildModel?: Function }} options
+ */
+function createHandler({ port, fetch = true, suppressionsPath = SUPPRESSIONS_PATH, loadLedger = loadRuns, buildModel = buildDashboardModel }) {
+  const allowedHosts = new Set([`${HOST}:${port}`, `localhost:${port}`]);
+  let ledger = null;
+  const currentLedger = (refetch = false) => {
+    if (!ledger || refetch) ledger = loadLedger({ fetch });
+    return ledger;
+  };
+  const model = () => buildModel({ ...currentLedger(), suppressionsPath });
+
+  return async function handle(req, res) {
+    try {
+      if (!allowedHosts.has(req.headers.host)) return send(res, 403, { error: 'Unexpected Host header.' });
+      const { pathname } = new URL(req.url, `http://${HOST}:${port}`);
+
+      if (req.method === 'GET' && pathname === '/') return send(res, 200, renderPage({ mode: 'live' }), 'text/html; charset=utf-8');
+      if (req.method === 'GET' && pathname === '/api/model') return send(res, 200, model());
+      if (req.method !== 'POST') return send(res, 404, { error: 'Not found.' });
+
+      if (!String(req.headers['content-type'] || '').startsWith('application/json')) return send(res, 415, { error: 'Send JSON.' });
+      const body = await readBody(req);
+
+      if (pathname === '/api/refresh') {
+        currentLedger(true);
+        return send(res, 200, model());
+      }
+
+      const action = actions[ROUTES[pathname]];
+      if (!action) return send(res, 404, { error: 'Not found.' });
+      const result = action(loadSuppressionsFile(suppressionsPath), body, { runs: currentLedger().runs, today: todayIso() });
+      saveSuppressionsFile(result.fileData, suppressionsPath);
+      return send(res, 200, { message: `${result.message} Review and commit scripts/flaky-suppressions.json.`, model: model() });
+    } catch (error) {
+      if (error instanceof ActionError) return send(res, error.status, { error: error.message });
+      console.error(error);
+      return send(res, 500, { error: error.message });
+    }
+  };
+}
+
+function main() {
+  const argv = process.argv.slice(2);
+  const port = Number(argValue(argv, '--port', process.env.PORT || '4173'));
+  const fetch = !argv.includes('--no-fetch');
+  const server = http.createServer(createHandler({ port, fetch }));
+  server.on('error', (error) => {
+    console.error(error.code === 'EADDRINUSE' ? `Port ${port} is in use. Start with --port <another port>.` : error.message);
+    process.exit(1);
+  });
+  server.listen(port, HOST, () => {
+    console.log(`\nTest dashboard: http://${HOST}:${port}`);
+    console.log(`  Ledger: ${fetch ? 'fetched from origin on first load and on Refresh' : 'last fetched copy (--no-fetch)'}`);
+    console.log('  Suppression changes are written to scripts/flaky-suppressions.json; review and commit them.');
+    console.log('  Press Ctrl+C to stop.\n');
+  });
+}
+
+module.exports = { createHandler };
+
+if (require.main === module) main();

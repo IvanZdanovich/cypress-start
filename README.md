@@ -177,6 +177,9 @@ docs/                          # feature and convention docs
   flaky, consistent, or rare ([docs](docs/flaky-test-analysis.md)).
 - **Sign-off report:** Builds an interactive HTML checklist of every requirement from the specs and the latest run
   ([docs](docs/signoff-report.md)).
+- **Test dashboard:** One page to triage flaky tests and suppress them, investigate CI and local failures with their
+  screenshots and CI history, and plan work from coverage gaps, skipped checks, and open bugs; live or as a
+  read-only file ([docs](docs/dashboard.md)).
 - **Custom ESLint rules:** Enforce test structure and naming conventions ([docs](docs/eslint-custom-rules.md)).
 - **Pre-commit checks:** Sync, spec-path, and lint checks before every commit ([docs](docs/pre-commit-check.md)).
 - **CI/CD integration:** GitHub Actions workflow with test filtering, optional reports, and Docker support.
@@ -298,6 +301,7 @@ To start it manually:
 - `generate_flaky_report` — build the flaky test report (default: `false`)
 - `flaky_report_env` — scope of the flaky report: `dev`, `qa`, or `all` (default: `dev`)
 - `generate_signoff_report` — build the HTML sign-off report (default: `false`)
+- `generate_dashboard` — build the read-only test dashboard (default: `true`)
 
 **Test filtering:**
 
@@ -325,6 +329,8 @@ Test runs write mochawesome JSON reports and screenshots to `cypress/reports/`. 
 | `npm run report:coverage:check` | Fails when coverage is below 80%                                                        |
 | `npm run report:flaky`          | Flaky test report → `reports/flaky-tests.md` (`:dev`, `:qa`, and `:all` variants exist) |
 | `npm run report:signoff`        | HTML sign-off checklist from the latest run → `reports/*_signoff-report_*.html`         |
+| `npm run dashboard`             | Live test dashboard on `http://127.0.0.1:4173`; can suppress flaky tests                |
+| `npm run dashboard:build`       | Read-only test dashboard → `reports/dashboard.html`                                     |
 
 Per-type coverage commands and flaky-test suppression commands are described in
 [Coverage gap analysis](docs/coverage-gap-analysis.md) and [Flaky test analysis](docs/flaky-test-analysis.md).
@@ -363,6 +369,7 @@ Per-type coverage commands and flaky-test suppression commands are described in
 - [Coverage gap analysis](docs/coverage-gap-analysis.md)
 - [Flaky test analysis](docs/flaky-test-analysis.md)
 - [Sign-off report](docs/signoff-report.md)
+- [Test dashboard](docs/dashboard.md)
 
 **Quality and standards:**
 

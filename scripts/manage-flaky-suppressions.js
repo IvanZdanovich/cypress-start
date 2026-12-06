@@ -20,12 +20,12 @@
  * No external dependencies — uses Node.js built-in readline and TTY APIs.
  */
 
-const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
 
-const SUPPRESSIONS_PATH = path.resolve(__dirname, 'flaky-suppressions.json');
-const { aggregateFailures, loadSuppressions, partitionBySuppressions, matchesSuppression, classify } = require('./analyze-flaky-tests');
+const { aggregateFailures, loadSuppressions, partitionBySuppressions, classify } = require('./analyze-flaky-tests');
+const { readLedger } = require('./ledger-lib');
+const { loadSuppressionsFile, saveSuppressionsFile, todayIso, expiryFromDays, withoutIndices, addTestSuppressions, addRunSuppressions: appendRunSuppressions, withLiveFailure } = require('./flaky-suppressions-lib');
 
 // --- ANSI helpers ---
 const ESC = '\x1b[';
@@ -48,52 +48,13 @@ const CLEAR_SCREEN = `${ESC}2J${ESC}3J${ESC}H`;
 // --- Data loading ---
 
 function loadLedger({ optional = false } = {}) {
-  const { gitExecFileSync } = require('./git-exec-lib');
-  const WORKSPACE = process.cwd();
-  const RESULTS_BRANCH = 'test-results';
-  const LEDGER_FILENAME = 'test-run-history.jsonl';
-
   try {
-    gitExecFileSync(['fetch', 'origin', RESULTS_BRANCH], { cwd: WORKSPACE, stdio: 'pipe' });
-  } catch {
+    return readLedger({ allowEmpty: true });
+  } catch (error) {
     if (optional) return [];
-    console.error('Cannot fetch test-results branch. Ensure git credentials are configured.');
+    console.error(error.message);
     process.exit(1);
   }
-
-  let content;
-  try {
-    content = gitExecFileSync(['show', `origin/${RESULTS_BRANCH}:${LEDGER_FILENAME}`], { cwd: WORKSPACE, encoding: 'utf8' });
-  } catch {
-    if (optional) return [];
-    console.error('Ledger file not found on test-results branch.');
-    process.exit(1);
-  }
-
-  return content
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => {
-      try {
-        return JSON.parse(line);
-      } catch {
-        return null;
-      }
-    })
-    .filter(Boolean);
-}
-
-function loadSuppressionsFile() {
-  if (!fs.existsSync(SUPPRESSIONS_PATH)) {
-    return { $schema: './flaky-suppressions.schema.json', suppressions: [], runSuppressions: [] };
-  }
-  const data = JSON.parse(fs.readFileSync(SUPPRESSIONS_PATH, 'utf8'));
-  if (!data.runSuppressions) data.runSuppressions = [];
-  return data;
-}
-
-function saveSuppressionsFile(data) {
-  fs.writeFileSync(SUPPRESSIONS_PATH, JSON.stringify(data, null, 2) + '\n', 'utf8');
 }
 
 // --- Helpers ---
@@ -128,30 +89,6 @@ function formatFailure(data, totalRuns) {
   const commit = data.lastCommit || 'N/A';
   const build = data.lastBuild ? `, build ${data.lastBuild}` : '';
   return `${file}  ${DIM}${truncate(data.it, 60)}${RESET}  ${YELLOW}${rate}%${RESET} (${data.count}/${totalRuns})  ${DIM}last ${lastFailed} (${branch}, ${env}, ${commit}${build})${RESET}`;
-}
-
-/**
- * Overlay the latest failure seen in the ledger onto a suppression entry.
- * The stored lastFailedAt/lastBranch/lastCommit/lastBuild are a snapshot taken
- * when the suppression was added and go stale as CI keeps failing, so the
- * live aggregate (matched with the analyzer's own matcher) takes precedence.
- * Returns the entry unchanged when the ledger has no matching failure.
- */
-function withLiveFailure(entry, failMap) {
-  let latest = null;
-  for (const data of failMap.values()) {
-    if (!matchesSuppression(data, entry)) continue;
-    if (!latest || (data.lastFailed || '') > (latest.lastFailed || '')) latest = data;
-  }
-  if (!latest?.lastFailed) return entry;
-  return {
-    ...entry,
-    lastFailedAt: latest.lastFailed.slice(0, 10),
-    lastBranch: latest.lastBranch || entry.lastBranch,
-    env: latest.lastEnv || entry.env,
-    lastCommit: latest.lastCommit || entry.lastCommit,
-    lastBuild: latest.lastBuild || entry.lastBuild,
-  };
 }
 
 function formatSuppression(entry) {
@@ -369,28 +306,6 @@ function interactiveSelect(items, renderItem, { title, hint = 'select items that
 /**
  * Today's date as `YYYY-MM-DD` (UTC). The only clock read in this module.
  */
-function todayIso() {
-  return new Date().toISOString().slice(0, 10);
-}
-
-/**
- * Add whole days to an ISO `YYYY-MM-DD` date and return the new ISO date.
- * Pure: the base date is passed in.
- */
-function addDaysIso(isoDate, days) {
-  const d = new Date(`${isoDate}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
-
-/**
- * Return a copy of `items` without the entries at the given indices.
- */
-function withoutIndices(items, indices) {
-  const drop = new Set(indices);
-  return items.filter((_, i) => !drop.has(i));
-}
-
 /**
  * Prompt for the ticket, reason and expiry shared by every selected suppression.
  * @param {string} today ISO date used as the expiry base.
@@ -400,45 +315,7 @@ async function promptSuppressionDetails(today) {
   const ticket = await prompt('Ticket/Bug ID (e.g. BUG-UI-3, A65-1234)');
   const reason = await prompt('Reason', 'Known issue under investigation');
   const expiresIn = await prompt('Expires in days (empty = no expiry)', '');
-  const days = parseInt(expiresIn, 10);
-  const expiresAt = expiresIn && !isNaN(days) ? addDaysIso(today, days) : null;
-  return { ticket, reason, expiresAt };
-}
-
-/**
- * Build a flaky-suppressions.json test entry from an aggregated failure.
- * Optional fields are written only when the failure carries them.
- */
-function buildSuppressionEntry(data, { ticket, reason, expiresAt, today }) {
-  const entry = {
-    file: data.file,
-    it: data.it,
-    reason,
-    ticket,
-    suppressedAt: today,
-  };
-  if (data.lastFailed) {
-    entry.lastFailedAt = data.lastFailed.slice(0, 10);
-  }
-  if (data.lastBranch) {
-    entry.lastBranch = data.lastBranch;
-  }
-  if (data.lastEnv) {
-    entry.env = data.lastEnv;
-  }
-  if (data.lastCommit) {
-    entry.lastCommit = data.lastCommit;
-  }
-  if (data.lastBuild) {
-    entry.lastBuild = data.lastBuild;
-  }
-  if (data.context.length > 0) {
-    entry.context = data.context.join(' > ');
-  }
-  if (expiresAt) {
-    entry.expiresAt = expiresAt;
-  }
-  return entry;
+  return { ticket, reason, expiresAt: expiryFromDays(today, expiresIn) };
 }
 
 async function addSuppressions(runs) {
@@ -468,9 +345,11 @@ async function addSuppressions(runs) {
   const today = todayIso();
   const details = await promptSuppressionDetails(today);
 
-  const fileData = loadSuppressionsFile();
-
-  fileData.suppressions.push(...indices.map((idx) => buildSuppressionEntry(failures[idx].data, { ...details, today })));
+  const fileData = addTestSuppressions(
+    loadSuppressionsFile(),
+    indices.map((idx) => failures[idx].data),
+    { ...details, today },
+  );
 
   saveSuppressionsFile(fileData);
   console.log(`\n  ${GREEN}✓${RESET} Added ${indices.length} suppression(s) to flaky-suppressions.json\n`);
@@ -527,37 +406,15 @@ async function addRunSuppressions(runs) {
   const reason = await prompt('Reason', 'CI environment outage — run not representative');
   const today = todayIso();
 
-  const fileData = loadSuppressionsFile();
-
-  const alreadySuppressed = new Set((fileData.runSuppressions || []).map((r) => r.commit));
-  let added = 0;
-
-  for (const idx of indices) {
-    const run = displayed[idx];
-    if (!run.commit || run.commit === 'unknown') {
-      console.log(`  ${YELLOW}⚠${RESET}  Skipped run with unknown commit SHA`);
-      continue;
-    }
-    if (alreadySuppressed.has(run.commit)) {
-      console.log(`  ${DIM}Already suppressed: ${run.commit}${RESET}`);
-      continue;
-    }
-    fileData.runSuppressions.push({
-      commit: run.commit,
-      runDate: run.timestamp ? run.timestamp.slice(0, 10) : undefined,
-      branch: run.branch || undefined,
-      env: run.env || undefined,
-      buildId: run.buildId || undefined,
-      reason,
-      ticket,
-      suppressedAt: today,
-    });
-    alreadySuppressed.add(run.commit);
-    added++;
-  }
+  const { fileData, added, skipped } = appendRunSuppressions(
+    loadSuppressionsFile(),
+    indices.map((idx) => displayed[idx]),
+    { ticket, reason, today },
+  );
+  for (const { reason: why } of skipped) console.log(`  ${YELLOW}⚠${RESET}  Skipped run: ${why}`);
 
   saveSuppressionsFile(fileData);
-  console.log(`\n  ${GREEN}✓${RESET} Added ${added} run suppression(s) to flaky-suppressions.json\n`);
+  console.log(`\n  ${GREEN}✓${RESET} Added ${added.length} run suppression(s) to flaky-suppressions.json\n`);
 }
 
 async function removeRunSuppressions() {
