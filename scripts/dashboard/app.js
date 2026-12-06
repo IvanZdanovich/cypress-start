@@ -632,15 +632,7 @@
   function renderLocal() {
     const local = state.model.local;
     if (!local.available) {
-      return [
-        section(
-          'No local run found',
-          null,
-          h('p', null, 'Run the tests, then reload this page:'),
-          h('pre', null, 'npm test\nnpm run test:parallel'),
-          h('p', { class: 'muted' }, 'The dashboard reads the mochawesome reports in cypress/reports/separate-reports and the screenshots in cypress/reports/screenshots, like the sign-off report.'),
-        ),
-      ];
+      return [section('No local run found', null, h('p', null, 'Run the tests, then reload this page:'), h('pre', null, local.howTo.commands.join('\n')), h('p', { class: 'muted' }, `The dashboard reads ${local.howTo.source}.`))];
     }
     const totalRuns = state.model.ci.scopes.all.totalRuns;
     const coverage = local.coverage;
@@ -658,7 +650,7 @@
         kpi('Passed', coverage.passed, `${coverage.automationPct}%`, 'good'),
         kpi('Failed', coverage.failed, null, coverage.failed ? 'bad' : 'good'),
         kpi('Skipped', coverage.skipped),
-        kpi('Not executed', notExecuted, notExecuted ? 'a hook failed or no result' : null, notExecuted ? 'warn' : null),
+        kpi('Not executed', notExecuted, notExecuted ? 'a hook or an earlier test failed' : null, notExecuted ? 'warn' : null),
       ),
       section(
         `Failures (${local.failures.length})`,

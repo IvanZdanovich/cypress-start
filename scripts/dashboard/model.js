@@ -24,6 +24,11 @@ const BUG_LOG_PATH = path.join(WORKSPACE, 'bug-log/bug-log.json');
 const PRIORITY_RANK = { P1: 1, P2: 2, P3: 3 };
 const DEFAULT_PRIORITY = 'P2';
 const OPEN_BUG = /^(open|in progress|reopened|new)$/i;
+// How to produce the local run the dashboard reads; the only framework-specific text the page shows.
+const LOCAL_RUN = {
+  commands: ['npm test', 'npm run test:parallel'],
+  source: 'the mochawesome reports in cypress/reports/separate-reports and the screenshots in cypress/reports/screenshots, like the sign-off report',
+};
 // Within one priority: test-suite health first (it hides real failures), then planned test work, then product bugs.
 const PLAN_KIND_ORDER = ['failing', 'suppression', 'skipped', 'missing', 'bug'];
 
@@ -194,10 +199,11 @@ function buildCi(runs, suppressionsFile, links, today) {
 
 /** Failures of the latest local run, each with its CI history, so a local failure can be told from a known flaky one. */
 function buildLocal(signoff, ciTests) {
-  if (!signoff) return { available: false, reportCount: 0, coverage: null, specs: [], failures: [] };
+  if (!signoff) return { available: false, howTo: LOCAL_RUN, reportCount: 0, coverage: null, specs: [], failures: [] };
   const byKey = new Map(ciTests.map((test) => [test.key, test]));
   return {
     available: signoff.reportCount > 0,
+    howTo: LOCAL_RUN,
     reportCount: signoff.reportCount,
     meta: signoff.meta,
     coverage: signoff.coverage,

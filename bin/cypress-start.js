@@ -73,7 +73,7 @@ const OPTIONAL_MODULES = {
       'scripts/manage-flaky-suppressions.js',
       'scripts/flaky-suppressions-lib.js',
       'scripts/dashboard/',
-      'scripts/__tests__/',
+      'scripts/__tests__/dashboard.test.js',
       'scripts/flaky-suppressions.json',
       'scripts/flaky-suppressions.schema.json',
       'scripts/generate-signoff-report.js',
