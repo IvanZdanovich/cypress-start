@@ -25,6 +25,8 @@ const {
   getTemplateVersion,
   syncTemplateFiles,
   deleteObsoleteFiles,
+  finishFlakyMigration,
+  registerMcpServer,
   createSensitiveDataFilesFromExample,
   runNpmInstall,
   updateProject,
@@ -318,9 +320,10 @@ test('MANIFEST_FILE constant equals the expected filename', () => {
   assert.equal(MANIFEST_FILE, '.cypress-start-manifest.json');
 });
 
-test('isSeedOnlyFile identifies the three project-owned data files and nothing else', () => {
+test('isSeedOnlyFile identifies the project-owned data files and nothing else', () => {
+  assert.equal(isSeedOnlyFile('.mcp.json'), true);
   assert.equal(isSeedOnlyFile('bug-log/bug-log.json'), true);
-  assert.equal(isSeedOnlyFile('scripts/flaky-suppressions.json'), true);
+  assert.equal(isSeedOnlyFile('scripts/excluded-runs.json'), true);
   assert.equal(isSeedOnlyFile('scripts/thresholds.json'), true);
   // normalises back-slashes on Windows-style paths
   assert.equal(isSeedOnlyFile('scripts' + path.sep + 'thresholds.json'), true);
@@ -528,6 +531,63 @@ test('deleteObsoleteFiles never removes user-owned sensitive files', async () =>
 
     assert.equal(deleted, 0);
     assert.equal(fs.existsSync(path.join(project, 'cypress', 'sensitive-data', 'dev-users.json')), true);
+  });
+});
+
+test('deleteObsoleteFiles keeps an unmigrated flaky-suppressions.json and removes its old schema', async () => {
+  await withTmpCwd((tmp) => {
+    const project = path.join(tmp, 'project');
+    fs.mkdirSync(path.join(project, 'scripts'), { recursive: true });
+    fs.writeFileSync(path.join(project, 'scripts', 'flaky-suppressions.json'), '{"suppressions":[]}');
+    fs.writeFileSync(path.join(project, 'scripts', 'flaky-suppressions.schema.json'), '{}');
+
+    const deleted = deleteObsoleteFiles(project, ['scripts/flaky-suppressions.json', 'scripts/flaky-suppressions.schema.json'], []);
+
+    assert.equal(deleted, 1);
+    assert.equal(fs.existsSync(path.join(project, 'scripts', 'flaky-suppressions.json')), true);
+    assert.equal(fs.existsSync(path.join(project, 'scripts', 'flaky-suppressions.schema.json')), false);
+  });
+});
+
+test('finishFlakyMigration removes the migration when there is nothing to migrate, and waits for npm install when there is', async () => {
+  await withTmpCwd((tmp) => {
+    const project = path.join(tmp, 'project');
+    const repo = path.resolve(__dirname, '..', '..');
+    const own = ['scripts/migrate-flaky-suppressions.js', 'scripts/__tests__/migrate-flaky-suppressions.test.js'];
+    for (const file of [...own, 'scripts/bug-references-lib.js']) {
+      fs.mkdirSync(path.dirname(path.join(project, file)), { recursive: true });
+      fs.copyFileSync(path.join(repo, file), path.join(project, file));
+    }
+    const writePackage = () => fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ scripts: { test: 'x', 'report:flaky:migrate': 'node scripts/migrate-flaky-suppressions.js' } }));
+    writePackage();
+    fs.writeFileSync(path.join(project, 'scripts', 'flaky-suppressions.json'), '{"suppressions":[]}');
+
+    assert.equal(finishFlakyMigration(project), 'needs-install');
+    assert.equal(fs.existsSync(path.join(project, own[0])), true);
+
+    fs.rmSync(path.join(project, 'scripts', 'flaky-suppressions.json'));
+    assert.equal(finishFlakyMigration(project), 'removed');
+    assert.deepEqual(
+      own.filter((file) => fs.existsSync(path.join(project, file))),
+      [],
+    );
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(project, 'package.json'), 'utf8')).scripts, { test: 'x' });
+    assert.equal(finishFlakyMigration(project), 'absent');
+  });
+});
+
+test('registerMcpServer adds the framework server to a project .mcp.json and keeps its other servers', async () => {
+  await withTmpCwd((tmp) => {
+    const project = path.join(tmp, 'project');
+    fs.mkdirSync(path.join(project, 'mcp'), { recursive: true });
+    fs.writeFileSync(path.join(project, 'mcp', 'server.js'), '');
+    fs.writeFileSync(path.join(project, '.mcp.json'), JSON.stringify({ mcpServers: { other: { command: 'x' } } }));
+
+    assert.equal(registerMcpServer(project), true);
+    const config = JSON.parse(fs.readFileSync(path.join(project, '.mcp.json'), 'utf8'));
+    assert.deepEqual(Object.keys(config.mcpServers), ['other', 'test-framework']);
+    assert.deepEqual(config.mcpServers['test-framework'], { command: 'node', args: ['mcp/server.js'] });
+    assert.equal(registerMcpServer(project), false);
   });
 });
 

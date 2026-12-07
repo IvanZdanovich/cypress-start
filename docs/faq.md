@@ -537,23 +537,26 @@ context('CartPage.STANDARD: When user visits the page', () => {
 - Cypress reports skipped tests as pending, so every run shows the full scope.
 - The coverage report counts a test as not implemented when it is skipped, sits in a skipped parent, or has an empty
   body, and lists paths that have only skipped tests.
-- A `req.bugs` entry explains why a test is skipped. The ID, such as `BUG-FOOTER-002`, refers to an entry in
-  `bug-log/bug-log.json` or task tracking tool.
+- A `req.bugs` entry explains why a test is skipped. It is the bug's ticket URL in the task tracking tool, the
+  usual case, or an id such as `BUG-FOOTER-002` from `bug-log/bug-log.json` for a bug with no ticket yet.
+  `npm run check:references` fails when a logged bug is referenced by no spec, or a spec references a bug that is
+  missing or no longer open.
 
 ## 17. Why put priority, links, and bugs in `req` instead of comments?
 
 Tools can read a `req` object; they cannot read comments. A `// P1` or `// JIRA-123` comment is invisible to the reports
 and drifts from the block it describes.
 
-The optional config is `{ req: { p, preconditions, refs, bugs, note } }`:
+The optional config is `{ req: { p, preconditions, refs, bugs, note, suppressed } }`:
 
-| Field           | Value                                                   |
-| --------------- | ------------------------------------------------------- |
-| `p`             | `'P1'` or `'P3'`; omit for `'P2'`, the default          |
-| `preconditions` | Non-empty array of strings describing required state    |
-| `refs`          | Non-empty array of HTTP or HTTPS links, such as tickets |
-| `bugs`          | Non-empty array of `BUG-<CONTEXT>-NNN` IDs or bug URLs  |
-| `note`          | Short text that adds meaning the title does not carry   |
+| Field           | Value                                                             |
+| --------------- | ----------------------------------------------------------------- |
+| `p`             | `'P1'` or `'P3'`; omit for `'P2'`, the default                    |
+| `preconditions` | Non-empty array of strings describing required state              |
+| `refs`          | Non-empty array of HTTP or HTTPS links, such as tickets           |
+| `bugs`          | Non-empty array of tracker ticket URLs or `BUG-<CONTEXT>-NNN` IDs |
+| `note`          | Short text that adds meaning the title does not carry             |
+| `suppressed`    | `{ since, until?, reason? }`: a known failure, with `bugs`        |
 
 Put `req` on the smallest block it is true for: `it` for one outcome, `context` for one action, `describe` for the whole
 file. Omit empty fields. The `verify-req-config` lint rule rejects unknown fields and empty values, and the sign-off

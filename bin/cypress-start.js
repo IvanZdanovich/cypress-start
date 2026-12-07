@@ -53,7 +53,8 @@ const OPTIONAL_MODULES = {
   parallelRunner: {
     name: 'Parallel Test Execution',
     description: 'Script for running tests in parallel with custom configuration',
-    files: ['scripts/parallel-cypress-runner.js', 'scripts/__tests__/parallel-runner.test.js'],
+    // The runner saves each whole run for the dashboard's Local runs tab through local-runs-lib.js.
+    files: ['scripts/parallel-cypress-runner.js', 'scripts/local-runs-lib.js', 'scripts/git-exec-lib.js', 'scripts/__tests__/parallel-runner.test.js'],
     scripts: { 'test:parallel': 'node scripts/parallel-cypress-runner.js', 'test:scripts': 'node --test scripts/__tests__' },
     // espree counts the `it` blocks in each spec file to balance chunks by estimated duration.
     devDependencies: ['glob', 'espree'],
@@ -73,10 +74,24 @@ const OPTIONAL_MODULES = {
       'scripts/ledger-lib.js',
       'scripts/manage-flaky-suppressions.js',
       'scripts/flaky-suppressions-lib.js',
+      'scripts/spec-suppressions-lib.js',
+      'scripts/bug-references-lib.js',
+      'scripts/check-references.js',
+      'scripts/local-runs-lib.js',
+      'scripts/local-runs.js',
       'scripts/dashboard/',
       'scripts/__tests__/dashboard.test.js',
-      'scripts/flaky-suppressions.json',
-      'scripts/flaky-suppressions.schema.json',
+      'scripts/__tests__/suppressions.test.js',
+      'scripts/__tests__/local-runs.test.js',
+      'scripts/excluded-runs.json',
+      'scripts/excluded-runs.schema.json',
+      // Temporary: moves an earlier version's scripts/flaky-suppressions.json into the specs and excluded-runs.json.
+      'scripts/migrate-flaky-suppressions.js',
+      'scripts/__tests__/migrate-flaky-suppressions.test.js',
+      // The MCP server reads and edits through the dashboard's code, so it ships with it.
+      'mcp/',
+      '.mcp.json',
+      'scripts/__tests__/mcp.test.js',
       'scripts/generate-signoff-report.js',
       'scripts/report-template/',
       'scripts/git-exec-lib.js',
@@ -92,16 +107,20 @@ const OPTIONAL_MODULES = {
       'report:flaky:dev': 'node scripts/analyze-flaky-tests.js --env dev --output reports/flaky-tests-dev.md',
       'report:flaky:suppress': 'node scripts/manage-flaky-suppressions.js --add',
       'report:flaky:unsuppress': 'node scripts/manage-flaky-suppressions.js --remove',
-      'report:flaky:suppress-run': 'node scripts/manage-flaky-suppressions.js --add-runs',
-      'report:flaky:unsuppress-run': 'node scripts/manage-flaky-suppressions.js --remove-runs',
+      'report:flaky:exclude-run': 'node scripts/manage-flaky-suppressions.js --exclude-runs',
+      'report:flaky:restore-run': 'node scripts/manage-flaky-suppressions.js --restore-runs',
+      'report:flaky:migrate': 'node scripts/migrate-flaky-suppressions.js',
       'report:flaky:review': 'node scripts/manage-flaky-suppressions.js --review',
       'report:signoff': 'node scripts/generate-signoff-report.js',
       dashboard: 'node scripts/dashboard/server.js',
       'dashboard:build': 'node scripts/dashboard/build.js',
       'dashboard:summary': 'node scripts/dashboard/summary.js',
+      'check:references': 'node scripts/check-references.js',
+      'local-runs': 'node scripts/local-runs.js',
       'test:scripts': 'node --test scripts/__tests__',
+      mcp: 'node mcp/server.js',
     },
-    devDependencies: ['espree'],
+    devDependencies: ['espree', '@modelcontextprotocol/sdk', 'zod'],
   },
   docker: {
     name: 'Docker Support',
@@ -125,6 +144,8 @@ const RETIRED_SCRIPTS = {
   'report:suppress-run': 'node scripts/manage-flaky-suppressions.js --add-runs',
   'report:unsuppress-run': 'node scripts/manage-flaky-suppressions.js --remove-runs',
   'report:review': 'node scripts/manage-flaky-suppressions.js --review',
+  'report:flaky:suppress-run': 'node scripts/manage-flaky-suppressions.js --add-runs',
+  'report:flaky:unsuppress-run': 'node scripts/manage-flaky-suppressions.js --remove-runs',
 };
 
 let rl;
@@ -204,6 +225,10 @@ function copyDirectory(source, destination) {
 
 // Files that must never be overwritten or deleted by an update because they are
 // owned by the user (credentials, dependency manifests, VCS metadata).
+// Data files an earlier version shipped that an update must keep, although the template dropped them, until the project
+// migrates them: scripts/flaky-suppressions.json holds suppressions only `npm run report:flaky:migrate` can move.
+const RETIRED_DATA_FILES = new Set(['scripts/flaky-suppressions.json']);
+
 function isExcludedFromUpdate(relPath) {
   const normalized = relPath.split(path.sep).join('/');
 
@@ -211,6 +236,7 @@ function isExcludedFromUpdate(relPath) {
   if (normalized === 'package-lock.json') return true;
   if (normalized === 'yarn.lock') return true;
   if (normalized === MANIFEST_FILE) return true;
+  if (RETIRED_DATA_FILES.has(normalized)) return true;
   if (normalized.startsWith('.git/')) return true;
   if (normalized.startsWith('node_modules/')) return true;
 
@@ -226,7 +252,29 @@ function isExcludedFromUpdate(relPath) {
 // Data files the project edits over time (logged bugs, flaky suppressions,
 // auto-tightened lint thresholds). An update creates them when missing but never
 // overwrites an existing copy.
-const SEED_ONLY_FILES = new Set(['bug-log/bug-log.json', 'scripts/flaky-suppressions.json', 'scripts/thresholds.json']);
+const SEED_ONLY_FILES = new Set(['bug-log/bug-log.json', 'scripts/excluded-runs.json', 'scripts/thresholds.json', '.mcp.json']);
+
+// The framework's MCP server, as .mcp.json registers it. A project's own .mcp.json is kept (it is seed-only) and gets
+// this entry added when it lacks one.
+const MCP_SERVER_NAME = 'test-framework';
+const MCP_SERVER_ENTRY = { command: 'node', args: ['mcp/server.js'] };
+
+/** Adds the framework's server to the project's .mcp.json when the project has the server and the file lacks it. */
+function registerMcpServer(projectPath) {
+  const configPath = path.join(projectPath, '.mcp.json');
+  if (!fs.existsSync(path.join(projectPath, 'mcp', 'server.js')) || !fs.existsSync(configPath)) return false;
+  let config;
+  try {
+    config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  } catch {
+    log('  .mcp.json is not valid JSON, so the test-framework MCP server was not added to it.', 'yellow');
+    return false;
+  }
+  if (config.mcpServers?.[MCP_SERVER_NAME]) return false;
+  config.mcpServers = { ...config.mcpServers, [MCP_SERVER_NAME]: MCP_SERVER_ENTRY };
+  fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
+  return true;
+}
 
 function isSeedOnlyFile(relPath) {
   return SEED_ONLY_FILES.has(relPath.split(path.sep).join('/'));
@@ -485,6 +533,29 @@ async function copyOrUpdatePackageJson(projectPath, selectedModules, tempPath, {
   log('Package.json configured', 'green');
 }
 
+// Temporary, with scripts/migrate-flaky-suppressions.js: the CLI runs the migration after every setup and update, and
+// the script removes itself, its test, and its npm script once there is nothing left to migrate.
+const FLAKY_MIGRATION_SCRIPT = 'scripts/migrate-flaky-suppressions.js';
+
+/**
+ * Runs the flaky-suppressions migration in the project, if the project has it.
+ * @returns {'absent'|'removed'|'needs-install'|'kept'} removed: nothing is left of the migration; needs-install: an old
+ * file waits for `npm install`; kept: entries the script could not place stay in the old file.
+ */
+function finishFlakyMigration(projectPath) {
+  const script = path.join(projectPath, FLAKY_MIGRATION_SCRIPT);
+  if (!fs.existsSync(script)) return 'absent';
+  const hasLegacy = fs.existsSync(path.join(projectPath, 'scripts', 'flaky-suppressions.json'));
+  if (hasLegacy && !fs.existsSync(path.join(projectPath, 'node_modules'))) return 'needs-install';
+  const run = spawnSync(process.execPath, [script], { cwd: projectPath, stdio: hasLegacy ? 'inherit' : 'pipe' });
+  return run.status === 0 && !fs.existsSync(script) ? 'removed' : 'kept';
+}
+
+function reportFlakyMigration(outcome) {
+  if (outcome === 'needs-install') log('  scripts/flaky-suppressions.json is from an earlier version: run "npm install", then "npm run report:flaky:migrate".', 'yellow');
+  if (outcome === 'kept') log('  Some suppressions stay in scripts/flaky-suppressions.json (see above): fix them, then run "npm run report:flaky:migrate".', 'yellow');
+}
+
 async function copySpecificFiles(projectName, selectedModules) {
   logStep('1/2', 'Copying selected files...');
 
@@ -540,6 +611,8 @@ async function copySpecificFiles(projectName, selectedModules) {
     // Record installed files so a future update can manage them.
     const templateVersion = getTemplateVersion(tempPath);
     writeManifest(projectPath, installedFiles, templateVersion);
+    reportFlakyMigration(finishFlakyMigration(projectPath));
+    registerMcpServer(projectPath);
 
     // Clean up temp directory
     fs.rmSync(tempPath, { recursive: true, force: true });
@@ -693,6 +766,8 @@ async function updateProject(target) {
     log(`  ✓ ${deleted} obsolete file(s) removed`, 'green');
 
     writeManifest(projectPath, newFiles, templateVersion);
+    reportFlakyMigration(finishFlakyMigration(projectPath));
+    registerMcpServer(projectPath);
 
     logStep('5/5', 'Staging changes for review...');
     if (gitAvailable) {
@@ -822,6 +897,8 @@ async function installFullIntoExistingDirectory(projectPath) {
     logStep('4/4', 'Installing dependencies...');
     log('This may take a few minutes...', 'yellow');
     runNpmInstall(projectPath, 'Run "npm install" manually.');
+    reportFlakyMigration(finishFlakyMigration(projectPath));
+    registerMcpServer(projectPath);
   } finally {
     if (fs.existsSync(tempPath)) {
       fs.rmSync(tempPath, { recursive: true, force: true });
@@ -1061,6 +1138,7 @@ async function main() {
         // Execute full setup steps (5 steps) for a fresh directory
         await cloneTemplate(projectName);
         pruneCliTooling(path.resolve(projectName));
+        finishFlakyMigration(path.resolve(projectName));
         await cleanupGitHistory(projectName);
         await setupSensitiveData(projectName, setupMode, { overwriteExisting: true });
 
@@ -1129,6 +1207,8 @@ module.exports = {
   getTemplateVersion,
   syncTemplateFiles,
   deleteObsoleteFiles,
+  finishFlakyMigration,
+  registerMcpServer,
   createSensitiveDataFilesFromExample,
   runNpmInstall,
   updateProject,

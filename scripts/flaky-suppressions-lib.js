@@ -1,30 +1,40 @@
 /**
- * Flaky-suppressions file: reading, writing and building entries.
+ * Suppressions: the changes the interactive manager (manage-flaky-suppressions.js) and the dashboard server share, so
+ * an entry looks the same whichever tool wrote it.
  *
- * `scripts/flaky-suppressions.json` holds test suppressions (one known failure each) and run suppressions (one whole
- * CI run each, by commit). The interactive manager (manage-flaky-suppressions.js) and the dashboard server both change
- * the file through these functions, so an entry looks the same whichever tool wrote it. The functions that change data
- * return a new object and never write; only `saveSuppressionsFile` touches the disk.
+ * - Test suppressions live in the specs as `req({ suppressed })` (spec-suppressions-lib.js). `suppressTests()`,
+ *   `unsuppressTests()` and `extendTests()` edit the specs.
+ * - Excluded runs (one whole CI run each, by commit) live in `scripts/excluded-runs.json`. The functions that
+ *   change it return a new object and never write; only `saveExcludedRunsFile` touches the disk.
  */
 
 const fs = require('fs');
 const path = require('path');
 const { matchesSuppression } = require('./analyze-flaky-tests');
+const { setSuppression, removeSuppression, extendSuppression, editSpecs } = require('./spec-suppressions-lib');
 
-const SUPPRESSIONS_PATH = path.resolve(__dirname, 'flaky-suppressions.json');
+const EXCLUDED_RUNS_PATH = path.resolve(__dirname, 'excluded-runs.json');
+// Temporary, with migrate-flaky-suppressions.js: earlier versions kept test suppressions and excluded runs here.
+const LEGACY_SUPPRESSIONS_PATH = path.resolve(__dirname, 'flaky-suppressions.json');
 
-function emptySuppressionsFile() {
-  return { $schema: './flaky-suppressions.schema.json', suppressions: [], runSuppressions: [] };
+/** A message while the old suppressions file exists: nothing reads it any more, so what it holds is silently lost. */
+function legacySuppressionsProblem(filePath = LEGACY_SUPPRESSIONS_PATH) {
+  if (!fs.existsSync(filePath)) return null;
+  return 'scripts/flaky-suppressions.json is from an earlier version and is no longer read, so its suppressions and excluded runs are ignored. Run npm run report:flaky:migrate to move them into the specs and scripts/excluded-runs.json.';
+}
+
+function emptyExcludedRunsFile() {
+  return { $schema: './excluded-runs.schema.json', excludedRuns: [] };
 }
 
 /** Read the suppressions file, or an empty one when it does not exist. */
-function loadSuppressionsFile(filePath = SUPPRESSIONS_PATH) {
-  if (!fs.existsSync(filePath)) return emptySuppressionsFile();
+function loadExcludedRunsFile(filePath = EXCLUDED_RUNS_PATH) {
+  if (!fs.existsSync(filePath)) return emptyExcludedRunsFile();
   const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-  return { ...data, suppressions: data.suppressions || [], runSuppressions: data.runSuppressions || [] };
+  return { ...data, excludedRuns: data.excludedRuns || [] };
 }
 
-function saveSuppressionsFile(data, filePath = SUPPRESSIONS_PATH) {
+function saveExcludedRunsFile(data, filePath = EXCLUDED_RUNS_PATH) {
   fs.writeFileSync(filePath, JSON.stringify(data, null, 2) + '\n', 'utf8');
 }
 
@@ -50,26 +60,42 @@ function withoutIndices(items, indices) {
   return items.filter((_, index) => !drop.has(index));
 }
 
+// A bug reference req() accepts: a bug-log id or a tracker URL.
+const BUG_REFERENCE = /^(BUG-[A-Z0-9]+-\d{3}|https?:\/\/\S+)$/;
+
+/** Bug ids from free text: comma- or space-separated. Throws on anything req({ bugs }) would reject. */
+function parseBugIds(text) {
+  const ids = String(text || '')
+    .split(/[\s,]+/)
+    .map((id) => id.trim())
+    .filter(Boolean);
+  const invalid = ids.filter((id) => !BUG_REFERENCE.test(id));
+  if (invalid.length) throw new Error(`Not a bug id or URL: ${invalid.join(', ')}. Use BUG-CONTEXT-NNN from bug-log/bug-log.json or a tracker URL.`);
+  return ids;
+}
+
 /**
- * Build a test-suppression entry from an aggregated failure (see `aggregateFailures`).
- * Optional fields are written only when the failure carries them.
+ * Suppress the given failures (aggregates from `aggregateFailures`) in their specs.
+ * @param {Array<{ file: string, context: string[], it: string }>} failures
+ * @param {{ bugs: string[], reason?: string, expiresAt?: string|null, today: string }} details
+ * @returns {string[]} The spec files changed.
  */
-function buildSuppressionEntry(data, { ticket, reason, expiresAt, today }) {
-  const optional = {
-    lastFailedAt: data.lastFailed ? data.lastFailed.slice(0, 10) : undefined,
-    lastBranch: data.lastBranch || undefined,
-    env: data.lastEnv || undefined,
-    lastCommit: data.lastCommit || undefined,
-    lastBuild: data.lastBuild || undefined,
-    context: data.context?.length > 0 ? data.context.join(' > ') : undefined,
-    expiresAt: expiresAt || undefined,
-  };
-  const entry = { file: data.file, it: data.it, reason, ticket, suppressedAt: today };
-  return Object.fromEntries(Object.entries({ ...entry, ...optional }).filter(([, value]) => value !== undefined));
+function suppressTests(failures, { bugs, reason, expiresAt, today }, cwd) {
+  return editSpecs(failures, (source, target) => setSuppression(source, target, { since: today, until: expiresAt || undefined, reason: reason || undefined, bugs }), cwd);
+}
+
+/** Remove the given suppressions (rules from `suppressionsFromSpecs`) from their specs. */
+function unsuppressTests(rules, cwd) {
+  return editSpecs(rules, (source, target) => removeSuppression(source, target), cwd);
+}
+
+/** Move the expiry of the given suppressions to `expiresAt`. */
+function extendTests(rules, expiresAt, cwd) {
+  return editSpecs(rules, (source, target) => extendSuppression(source, target, expiresAt), cwd);
 }
 
 /** Build a run-suppression entry from a ledger run. */
-function buildRunSuppressionEntry(run, { ticket, reason, today }) {
+function buildExcludedRunEntry(run, { ticket, reason, today }) {
   const entry = {
     commit: run.commit,
     runDate: run.timestamp ? run.timestamp.slice(0, 10) : undefined,
@@ -78,23 +104,18 @@ function buildRunSuppressionEntry(run, { ticket, reason, today }) {
     buildId: run.buildId || undefined,
     reason,
     ticket,
-    suppressedAt: today,
+    excludedAt: today,
   };
   return Object.fromEntries(Object.entries(entry).filter(([, value]) => value !== undefined));
 }
 
-/** Append test suppressions for the given aggregated failures. */
-function addTestSuppressions(fileData, failures, details) {
-  return { ...fileData, suppressions: [...fileData.suppressions, ...failures.map((data) => buildSuppressionEntry(data, details))] };
-}
-
 /**
- * Append run suppressions. A run without a known commit cannot be matched later, and a commit already suppressed
+ * Append excluded runs. A run without a known commit cannot be matched later, and a commit already suppressed
  * needs no second entry, so both are skipped and reported back.
  * @returns {{ fileData: object, added: object[], skipped: Array<{ run: object, reason: string }> }}
  */
-function addRunSuppressions(fileData, runs, details) {
-  const suppressed = new Set(fileData.runSuppressions.map((entry) => entry.commit));
+function addExcludedRuns(fileData, runs, details) {
+  const suppressed = new Set(fileData.excludedRuns.map((entry) => entry.commit));
   const added = [];
   const skipped = [];
   for (const run of runs) {
@@ -103,11 +124,11 @@ function addRunSuppressions(fileData, runs, details) {
     } else if (suppressed.has(run.commit)) {
       skipped.push({ run, reason: `already suppressed: ${run.commit}` });
     } else {
-      added.push(buildRunSuppressionEntry(run, details));
+      added.push(buildExcludedRunEntry(run, details));
       suppressed.add(run.commit);
     }
   }
-  return { fileData: { ...fileData, runSuppressions: [...fileData.runSuppressions, ...added] }, added, skipped };
+  return { fileData: { ...fileData, excludedRuns: [...fileData.excludedRuns, ...added] }, added, skipped };
 }
 
 /**
@@ -134,17 +155,21 @@ function withLiveFailure(entry, failMap) {
 }
 
 module.exports = {
-  SUPPRESSIONS_PATH,
-  emptySuppressionsFile,
-  loadSuppressionsFile,
-  saveSuppressionsFile,
+  EXCLUDED_RUNS_PATH,
+  LEGACY_SUPPRESSIONS_PATH,
+  legacySuppressionsProblem,
+  emptyExcludedRunsFile,
+  loadExcludedRunsFile,
+  saveExcludedRunsFile,
   todayIso,
   addDaysIso,
   expiryFromDays,
   withoutIndices,
-  buildSuppressionEntry,
-  buildRunSuppressionEntry,
-  addTestSuppressions,
-  addRunSuppressions,
+  parseBugIds,
+  suppressTests,
+  unsuppressTests,
+  extendTests,
+  buildExcludedRunEntry,
+  addExcludedRuns,
   withLiveFailure,
 };

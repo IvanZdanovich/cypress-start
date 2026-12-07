@@ -1,7 +1,8 @@
 /**
  * Test dashboard, browser side. Inlined into the page by page.js.
  *
- * Live mode (`npm run dashboard`) loads the model from /api/model and can change suppressions through the server.
+ * Live mode (`npm run dashboard`) loads the model from /api/model, can change suppressions through the server, and
+ * shows and deletes saved local runs.
  * Static mode (`npm run dashboard:build`) reads the model embedded in the page and hides every action.
  * Every element is built through the DOM API from text, never from HTML strings, so test titles and error messages
  * cannot inject markup.
@@ -14,17 +15,31 @@
   // Live mode: how often to check for new local results, and the key that remembers the auto-refresh choice.
   const LOCAL_POLL_MS = 4000;
   const AUTO_REFRESH_KEY = 'dashboard.autoRefresh';
+  // The theme choice (system, light or dark) and the plan grouping are remembered in the browser.
+  const THEME_KEY = 'dashboard.theme';
+  const PLAN_GROUP_KEY = 'dashboard.planGroupBy';
   const TABS = [
     ['overview', 'Overview'],
-    ['flaky', 'Flaky tests'],
+    ['local', 'Local runs'],
     ['runs', 'CI runs'],
-    ['local', 'Latest local run'],
-    ['plan', 'Coverage & plan'],
+    ['flaky', 'Flaky tests'],
+    ['plan', 'Planning'],
+    ['coverage', 'Coverage'],
+    ['bugs', 'Bug log'],
   ];
   const CLASS_LABELS = { flaky: 'Flaky', consistent: 'Consistent', rare: 'Rare' };
   const STATUS_LABELS = { passed: 'Passed', failed: 'Failed', skipped: 'Skipped', notExecuted: 'Not executed' };
   const SUPPRESSION_LABELS = { active: 'Active', expired: 'Expired', lapsed: 'Lapsed: failing again', 'no-failures': 'No failures in history' };
   const PLAN_LABELS = { failing: 'Failing now', suppression: 'Suppression review', missing: 'No test yet', skipped: 'Skipped check', bug: 'Open bug' };
+  // "2 skipped checks", "1 open bug": the plan's per-file counts.
+  const PLAN_COUNTS = {
+    failing: ['failing test', 'failing tests'],
+    suppression: ['suppression to review', 'suppressions to review'],
+    missing: ['path with no test', 'paths with no test'],
+    skipped: ['skipped check', 'skipped checks'],
+    bug: ['open bug', 'open bugs'],
+  };
+  const planCount = (kind, count) => `${count} ${(PLAN_COUNTS[kind] || [kind, kind])[count === 1 ? 0 : 1]}`;
 
   const state = {
     model: null,
@@ -35,6 +50,10 @@
     flaky: { text: '', cls: 'all', status: 'open' },
     runs: { env: 'all', branch: 'all', failedOnly: false },
     planKind: 'all',
+    planGroupBy: localStorage.getItem(PLAN_GROUP_KEY),
+    // The saved local run on show; null shows the newest.
+    localRunId: null,
+    selectedLocalRuns: new Set(),
     selectedTests: new Set(),
     selectedSuppressions: new Set(),
     selectedRuns: new Set(),
@@ -69,13 +88,24 @@
 
   /** A link only to an https URL built by the model; anything else renders as plain text. */
   function link(url, text) {
-    return url && /^https:\/\//.test(url) ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, text) : h('span', null, text);
+    // http too: internal trackers often run without TLS. Any other scheme (javascript:, data:) stays text.
+    return url && /^https?:\/\//.test(url) ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, text) : h('span', null, text);
   }
 
   const badge = (text, kind) => h('span', { class: `badge badge-${kind}` }, text);
+  // Text for screen readers only, e.g. the header of a column of checkboxes.
+  const hiddenLabel = (text) => h('span', { class: 'visually-hidden' }, text);
 
-  /** A ticket or bug id, linked through the configured `ticketUrl` template when there is one. */
+  /**
+   * A bug or ticket: a tracker URL links to itself under its short name (PROJ-123); an id links through the configured
+   * `ticketUrl` template when there is one.
+   */
   function ticket(id) {
+    if (/^https?:\/\//.test(id || '')) {
+      const known = (state.model?.trackerBugs || []).find((entry) => entry.url === id);
+      const label = known ? known.label : String(id).split(/[/?#]/).filter(Boolean).pop();
+      return h('a', { href: id, target: '_blank', rel: 'noopener noreferrer', title: id }, label);
+    }
     const template = state.model?.config?.ticketUrl;
     return template && id ? link(template.replaceAll('{id}', encodeURIComponent(id)), id) : h('span', null, id || '—');
   }
@@ -116,27 +146,43 @@
     );
   }
 
-  function select(value, options, onChange, label) {
+  function select(value, options, onChange, label, layout) {
     return h(
       'label',
-      { class: 'field' },
+      { class: layout === 'inline' ? 'field inline' : 'field' },
       h('span', null, label),
       h(
         'select',
-        { onchange: (event) => onChange(event.target.value) },
+        { 'data-key': `select:${label}`, onchange: (event) => onChange(event.target.value) },
         options.map(([optionValue, text]) => h('option', { value: optionValue, selected: optionValue === value ? 'selected' : null }, text)),
       ),
     );
   }
 
-  function checkbox(checked, onChange, label) {
-    return h('input', { type: 'checkbox', checked, 'aria-label': label, onchange: (event) => onChange(event.target.checked), onclick: (event) => event.stopPropagation() });
+  function checkbox(checked, onChange, label, key) {
+    return h('input', { type: 'checkbox', checked, 'aria-label': label, 'data-key': key || `check:${label}`, onchange: (event) => onChange(event.target.checked), onclick: (event) => event.stopPropagation() });
   }
 
   function toggle(set, value, on) {
     if (on) set.add(value);
     else set.delete(value);
     render();
+  }
+
+  /** A row that opens its detail: the button in its title cell works by keyboard, the whole row by mouse. */
+  function expandable(id, props = {}) {
+    const open = state.expanded.has(id);
+    return {
+      open,
+      rowProps: {
+        ...props,
+        class: `clickable ${open ? 'open' : ''} ${props.class || ''}`,
+        onclick: (event) => {
+          if (!event.target.closest('button, a, input, label, select')) toggle(state.expanded, id, !open);
+        },
+      },
+      button: (...content) => h('button', { type: 'button', class: 'disclosure', 'aria-expanded': open ? 'true' : 'false', 'data-key': id, onclick: () => toggle(state.expanded, id, !open) }, ...content),
+    };
   }
 
   /** Strip of pass/fail cells, oldest on the left. */
@@ -151,7 +197,27 @@
 
   function screenshot(shot) {
     if (!/^data:image\/png;base64,/.test(shot.dataUri)) return null;
-    return h('figure', { class: 'shot' }, h('img', { src: shot.dataUri, alt: shot.name, loading: 'lazy', onclick: (event) => event.currentTarget.classList.toggle('zoomed') }), h('figcaption', null, shot.name));
+    const zoom = (event) => {
+      const zoomed = event.currentTarget.classList.toggle('zoomed');
+      event.currentTarget.setAttribute('aria-pressed', zoomed ? 'true' : 'false');
+    };
+    return h(
+      'figure',
+      { class: 'shot' },
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'shot-button',
+          'aria-pressed': 'false',
+          'aria-label': `Enlarge screenshot ${shot.name}`,
+          onclick: zoom,
+          onkeydown: (event) => event.key === 'Escape' && event.currentTarget.classList.contains('zoomed') && zoom(event),
+        },
+        h('img', { src: shot.dataUri, alt: shot.name, loading: 'lazy' }),
+      ),
+      h('figcaption', null, shot.name),
+    );
   }
 
   /** Re-render while typing in a search box without losing the caret. */
@@ -194,6 +260,34 @@
     );
   }
 
+  /** The plan grouping: the browser's last choice, else config.json `planGroupBy` (by file unless set to item). */
+  const planGroupBy = () => state.planGroupBy || state.model.config.planGroupBy || 'file';
+
+  /** One row per spec file; a row opens the file's items. */
+  function planFileTable(groups) {
+    return table(
+      ['Priority', 'Spec file', 'Work', 'Oldest reference'],
+      groups.flatMap((group) => {
+        const { open, rowProps, button } = expandable(`plan:${group.key}`);
+        const row = h(
+          'tr',
+          rowProps,
+          h('td', null, badge(group.priority, group.priority.toLowerCase())),
+          h('td', null, button(h('span', { class: 'title' }, group.file ? fileName(group.file) : group.label)), group.file ? h('div', { class: 'muted' }, group.file) : null),
+          h(
+            'td',
+            null,
+            Object.entries(group.counts).map(([kind, count]) => badge(planCount(kind, count), kind === 'failing' ? 'bad' : kind === 'bug' || kind === 'suppression' ? 'warn' : 'muted')),
+          ),
+          addedCell(group),
+        );
+        if (!open) return [row];
+        return [row, h('tr', { class: 'detail' }, h('td', { colspan: '4' }, planTable(group.items)))];
+      }),
+      'Nothing to plan: no failing tests, gaps, skipped checks, or open bugs.',
+    );
+  }
+
   // -------------------------------------------------------------------------
   // Data access and actions
   // -------------------------------------------------------------------------
@@ -203,7 +297,9 @@
   const primaryScope = () => state.model.ci.scopes[state.model.ci.primaryScope] || state.model.ci.scopes.all;
   const envLabel = (env) => (env === state.model.ci.defaultEnv ? `${env} (default)` : env);
   // Built in the CI job that ran the tests: the "local" results are that CI run's.
-  const localLabel = () => (state.model.local.ciRun ? 'This CI run' : 'Latest local run');
+  const localLabel = () => (state.model.local.ciRun ? 'This CI run' : 'Local runs');
+  const runStats = (run) => (run.stats ? `${run.stats.passed ?? '?'} passed, ${run.stats.failed ?? '?'} failed` : 'no counts');
+  const runLabel = (run) => `${fmtDate(run.startedAt)} · ${run.branch || '?'}@${run.commit || '?'}${run.env ? ` · ${run.env}` : ''} · ${runStats(run)}`;
   const localScreenshots = (key) => state.model.local.failures.find((failure) => failure.key === key)?.screenshots || [];
 
   async function api(path, body) {
@@ -238,6 +334,23 @@
 
   const refresh = () => run('Fetching CI history from origin', async () => applyResult(await api('/api/refresh', {})) && { message: 'CI history refreshed.' });
   const post = (label, path, body) => run(label, async () => applyResult(await api(path, body)));
+  const modelPath = () => (state.localRunId ? `/api/model?localRun=${encodeURIComponent(state.localRunId)}` : '/api/model');
+
+  /** Show another saved local run; null shows the newest. */
+  function showLocalRun(id) {
+    state.localRunId = id;
+    return run('Loading the local run', async () => {
+      state.model = await api(modelPath());
+    });
+  }
+
+  function deleteLocalRuns(ids) {
+    if (ids.length === 0) return null;
+    if (!window.confirm(`Delete ${ids.length} saved local run(s) with their reports and screenshots?`)) return null;
+    if (ids.includes(state.localRunId)) state.localRunId = null;
+    state.selectedLocalRuns.clear();
+    return post('Deleting saved runs', '/api/local-runs/remove', { ids });
+  }
 
   // -------------------------------------------------------------------------
   // Shared parts
@@ -249,11 +362,14 @@
     return select(state.scope, [['all', 'All environments'], ...envs.map((env) => [env, envLabel(env)])], (value) => ((state.scope = value), render()), 'Environment');
   }
 
-  /** Inline form for a ticket, a reason and, optionally, an expiry in days. */
-  function ticketForm({ submitLabel, reasonPlaceholder, withDays, onSubmit }) {
-    const ticket = h('input', { type: 'text', required: true, maxlength: '100', placeholder: 'BUG-UI-3' });
+  /**
+   * Inline form for a ticket (or bug ids), a reason and, optionally, an expiry in days.
+   * @param {{ ticketLabel: string, ticketPlaceholder: string, ticketRequired: boolean, submitLabel: string, reasonPlaceholder: string, withDays: boolean, onSubmit: Function }} options
+   */
+  function ticketForm({ ticketLabel, ticketPlaceholder, ticketRequired, submitLabel, reasonPlaceholder, withDays, onSubmit }) {
+    const ticket = h('input', { type: 'text', required: ticketRequired, maxlength: '200', placeholder: ticketPlaceholder, 'data-key': `form:${submitLabel}:ticket` });
     const reason = h('input', { type: 'text', maxlength: '500', placeholder: reasonPlaceholder });
-    const days = withDays ? h('input', { type: 'number', min: '1', max: '365', value: '14' }) : null;
+    const days = withDays ? h('input', { type: 'number', min: '1', max: '365', value: '30' }) : null;
     return h(
       'form',
       {
@@ -263,8 +379,8 @@
           onSubmit({ ticket: ticket.value, reason: reason.value, days: days ? days.value : undefined });
         },
       },
-      h('label', { class: 'field' }, h('span', null, 'Ticket'), ticket),
-      h('label', { class: 'field grow' }, h('span', null, 'Reason'), reason),
+      h('label', { class: 'field' }, h('span', null, ticketLabel), ticket),
+      h('label', { class: 'field grow' }, h('span', null, 'Reason (optional)'), reason),
       days ? h('label', { class: 'field' }, h('span', null, 'Expires in days (empty: never)'), days) : null,
       h('button', { type: 'submit', class: 'primary', disabled: state.busy }, submitLabel),
     );
@@ -282,6 +398,23 @@
 
   function goTo(tab) {
     location.hash = tab;
+  }
+
+  /** Disagreements between the bug log and the specs; `npm run check:references` fails CI on the same list. */
+  function referenceProblemsSection() {
+    const problems = state.model.referenceProblems || [];
+    if (problems.length === 0) return null;
+    return h(
+      'section',
+      { class: 'panel panel-alert', 'aria-labelledby': 'reference-problems' },
+      h('h2', { id: 'reference-problems' }, `Bug reference problems (${problems.length})`),
+      h('p', { class: 'muted' }, 'The bug log and the specs disagree. npm run check:references fails on these in CI; they are shown here in case that check was skipped.'),
+      h(
+        'ul',
+        null,
+        problems.map((problem) => h('li', null, problem.message)),
+      ),
+    );
   }
 
   // -------------------------------------------------------------------------
@@ -330,10 +463,12 @@
     const review = current.suppressions.filter((rule) => rule.status === 'expired' || rule.status === 'lapsed').length;
     const lastRun = model.ci.runs.find((ciRun) => state.scope === 'all' || String(ciRun.env).toLowerCase() === state.scope);
     const lowestCoverage = model.coverage.length ? Math.min(...model.coverage.map((result) => result.summary.coveragePercent)) : null;
-    const openBugs = model.bugs.filter((bug) => /^(open|in progress|reopened|new)$/i.test(bug.status || '')).length;
+    const loggedOpen = model.bugs.filter((bug) => /^(open|in progress|reopened|new)$/i.test(bug.status || '')).length;
+    const trackerOpen = (model.trackerBugs || []).length;
     const local = model.local;
     const passedOnRetry = current.retried.filter((test) => test.passedOnRetry > 0).length;
     const slower = current.durations.filter((entry) => entry.slower).length;
+    const durationsCompared = current.durations.some((entry) => entry.median !== null);
 
     const cards = h(
       'div',
@@ -359,15 +494,24 @@
           goTo('runs');
         },
       ),
-      kpi('Passed only on a retry', current.retriesRecorded ? passedOnRetry : '—', current.retriesRecorded ? `tests, in ${current.retriesRecorded} runs that record retries` : 'no run records retries yet', passedOnRetry ? 'warn' : null, () =>
-        goTo('flaky'),
+      // Retries are off, so this card shows only when some run recorded one.
+      current.retried.length ? kpi('Passed only on a retry', passedOnRetry, `tests, in ${current.retriesRecorded} runs that record retries`, passedOnRetry ? 'warn' : null, () => goTo('flaky')) : null,
+      kpi(
+        'Slower specs',
+        durationsCompared ? slower : 'Not yet',
+        durationsCompared ? 'latest run vs the median before it' : current.durations.length ? 'needs a second CI run with spec durations' : 'CI runs record spec durations from this release on',
+        slower ? 'warn' : null,
+        () => goTo('runs'),
       ),
-      kpi('Slower specs', current.durations.length ? slower : '—', current.durations.length ? 'latest run vs the median before it' : 'no run records spec durations yet', slower ? 'warn' : null, () => goTo('runs')),
-      kpi(localLabel(), local.available ? `${local.coverage.failed} failed` : '—', local.available ? `${local.coverage.passed}/${local.coverage.checks} passed` : 'no local reports', local.available && local.coverage.failed ? 'bad' : null, () =>
-        goTo('local'),
+      kpi(
+        local.ciRun ? 'This CI run' : state.localRunId ? 'Local run shown' : 'Latest local run',
+        local.available ? `${local.coverage.failed} failed` : '—',
+        local.available ? `${local.coverage.passed}/${local.coverage.checks} passed` : 'no local reports',
+        local.available && local.coverage.failed ? 'bad' : null,
+        () => goTo('local'),
       ),
-      kpi('Path coverage', lowestCoverage === null ? '—' : `${lowestCoverage}%`, 'lowest of the test types', lowestCoverage !== null && lowestCoverage < 80 ? 'warn' : 'good', () => goTo('plan')),
-      kpi('Open bugs', openBugs, 'in bug-log/bug-log.json', null, () => goTo('plan')),
+      kpi('Path coverage', lowestCoverage === null ? '—' : `${lowestCoverage}%`, 'lowest of the test types', lowestCoverage !== null && lowestCoverage < 80 ? 'warn' : 'good', () => goTo('coverage')),
+      kpi('Open bugs', trackerOpen + loggedOpen, `${trackerOpen} tracker tickets, ${loggedOpen} in the bug log`, null, () => goTo('bugs')),
     );
 
     const runsShown = model.ci.runs
@@ -380,10 +524,12 @@
       runsShown.map((ciRun) => {
         const failed = ciRun.failures.length;
         const kind = ciRun.suppression ? 'excluded' : failed ? 'fail' : 'pass';
+        const text = `${fmtDate(ciRun.timestamp)} · ${ciRun.branch} · ${ciRun.commit}: ${ciRun.stats.passed ?? '?'} passed, ${ciRun.stats.failed ?? '?'} failed${ciRun.suppression ? ', excluded from statistics' : ''}`;
         return h('button', {
           type: 'button',
           class: `run-cell run-${kind}`,
-          title: `${fmtDate(ciRun.timestamp)} · ${ciRun.branch} · ${ciRun.commit}\n${ciRun.stats.passed ?? '?'} passed, ${ciRun.stats.failed ?? '?'} failed${ciRun.suppression ? '\nexcluded from statistics' : ''}`,
+          title: text,
+          'aria-label': `CI run ${text}`,
           onclick: () => {
             state.expanded.add(`run:${ciRun.runId}`);
             goTo('runs');
@@ -392,8 +538,11 @@
       }),
     );
 
-    const top = model.plan.slice(0, 6);
+    const byFile = planGroupBy() === 'file';
+    const top = byFile ? model.planByFile.slice(0, 5) : model.plan.slice(0, 6);
+    const total = byFile ? model.planByFile.length : model.plan.length;
     return [
+      referenceProblemsSection(),
       h('div', { class: 'toolbar' }, scopeSelect()),
       cards,
       environmentsSection(),
@@ -402,7 +551,12 @@
         `Each square is a CI run, oldest on the left: green passed, red had failures, grey is excluded from statistics. ${runsShown.length} of ${model.ci.runs.length} runs.`,
         runsShown.length ? strip : h('p', { class: 'empty' }, model.ledger.error ? model.ledger.error.message : 'No CI runs recorded yet.'),
       ),
-      section('Next up', 'The most urgent items from the work plan.', planTable(top), model.plan.length > top.length ? h('button', { type: 'button', class: 'link-button', onclick: () => goTo('plan') }, `All ${model.plan.length} items →`) : null),
+      section(
+        'Next up',
+        byFile ? 'The spec files that need the most urgent work.' : 'The most urgent items from the work plan.',
+        byFile ? planFileTable(top) : planTable(top),
+        total > top.length ? h('button', { type: 'button', class: 'link-button', onclick: () => goTo('plan') }, `See all ${total} ${byFile ? 'files' : 'items'} in Planning`) : null,
+      ),
     ];
   }
 
@@ -421,8 +575,7 @@
   }
 
   function testRow(test, total) {
-    const id = `test:${test.key}`;
-    const open = state.expanded.has(id);
+    const { open, rowProps, button } = expandable(`test:${test.key}`);
     const statusBadges = [
       test.actionable ? badge('Needs action', 'bad') : null,
       test.isNew ? badge('New', 'warn') : null,
@@ -433,9 +586,9 @@
     ];
     const row = h(
       'tr',
-      { class: `clickable ${open ? 'open' : ''}`, onclick: () => toggle(state.expanded, id, !open) },
-      LIVE ? h('td', { class: 'select' }, test.suppressedBy ? null : checkbox(state.selectedTests.has(test.key), (on) => toggle(state.selectedTests, test.key, on), `Select ${test.it}`)) : null,
-      h('td', null, h('div', { class: 'title' }, test.it), h('div', { class: 'muted' }, `${fileName(test.file)} › ${test.context.join(' › ')}`)),
+      rowProps,
+      LIVE ? h('td', { class: 'select' }, test.suppressedBy ? null : checkbox(state.selectedTests.has(test.key), (on) => toggle(state.selectedTests, test.key, on), `Select ${test.it}`, `select:${test.key}`)) : null,
+      h('td', null, button(h('span', { class: 'title' }, test.it)), h('div', { class: 'muted' }, `${fileName(test.file)} › ${test.context.join(' › ')}`)),
       h('td', null, badge(CLASS_LABELS[test.classification], test.classification)),
       h('td', { class: 'num' }, pct(test.rate), h('div', { class: 'muted' }, `${test.count}/${total}`)),
       h('td', null, timeline(test.timeline)),
@@ -454,7 +607,15 @@
           h('p', null, h('strong', null, 'File: '), test.file),
           h('p', null, h('strong', null, 'Context: '), test.context.join(' › ')),
           test.byEnv && test.byEnv.length > 1 ? h('p', null, h('strong', null, 'By environment: '), test.byEnv.map((entry) => `${entry.env} ${entry.count}/${entry.runs}`).join(' · ')) : null,
-          test.suppressedBy ? h('p', null, h('strong', null, 'Suppressed: '), ticket(test.suppressedBy.ticket), ` — ${test.suppressedBy.reason}${test.suppressedBy.expiresAt ? ` (expires ${test.suppressedBy.expiresAt})` : ''}`) : null,
+          test.suppressedBy
+            ? h(
+                'p',
+                null,
+                h('strong', null, 'Suppressed: '),
+                tickets(test.suppressedBy.ticket.split(', ')),
+                `${test.suppressedBy.reason ? ` — ${test.suppressedBy.reason}` : ''}${test.suppressedBy.expiresAt ? ` (expires ${test.suppressedBy.expiresAt})` : ''}`,
+              )
+            : null,
           test.passedOnRetry ? h('p', null, h('strong', null, 'Also passed only on a retry: '), `${test.passedOnRetry} run(s)`) : null,
           h('p', null, h('strong', null, `Distinct errors (${test.errors.length}):`)),
           test.errors.map((error) => h('pre', { class: 'error' }, error)),
@@ -463,9 +624,11 @@
     ];
   }
 
+  const suppressionKey = (rule) => `${rule.file}::${rule.context}::${rule.it}`;
+
   function suppressionRows(current) {
     return current.suppressions.map((rule) => {
-      const id = rule.index;
+      const id = suppressionKey(rule);
       return h(
         'tr',
         null,
@@ -473,11 +636,11 @@
           ? h(
               'td',
               { class: 'select' },
-              checkbox(state.selectedSuppressions.has(id), (on) => toggle(state.selectedSuppressions, id, on), `Select suppression ${rule.it}`),
+              checkbox(state.selectedSuppressions.has(id), (on) => toggle(state.selectedSuppressions, id, on), `Select suppression ${rule.it}`, `select:suppression:${id}`),
             )
           : null,
-        h('td', null, h('div', { class: 'title' }, rule.it), h('div', { class: 'muted' }, fileName(rule.file))),
-        h('td', null, ticket(rule.ticket), h('div', { class: 'muted' }, rule.reason)),
+        h('td', null, h('div', { class: 'title' }, rule.it), h('div', { class: 'muted' }, rule.file)),
+        h('td', null, tickets(rule.bugs || [rule.ticket]), rule.reason ? h('div', { class: 'muted' }, rule.reason) : null),
         h('td', { class: 'nowrap' }, rule.suppressedAt || '—'),
         h('td', { class: 'nowrap' }, rule.expiresAt || 'never'),
         h('td', { class: 'nowrap' }, fmtDay(rule.lastFailed)),
@@ -488,8 +651,8 @@
 
   function suppressionActions(current) {
     if (!LIVE || state.selectedSuppressions.size === 0) return null;
-    const entries = current.suppressions.filter((rule) => state.selectedSuppressions.has(rule.index)).map((rule) => ({ index: rule.index, file: rule.file, it: rule.it }));
-    const days = h('input', { type: 'number', min: '1', max: '365', value: '14', 'aria-label': 'Days' });
+    const entries = current.suppressions.filter((rule) => state.selectedSuppressions.has(suppressionKey(rule))).map((rule) => ({ file: rule.file, context: rule.context, it: rule.it }));
+    const days = h('input', { type: 'number', min: '1', max: '365', value: '30', 'aria-label': 'Days from today' });
     return h(
       'div',
       { class: 'action-bar' },
@@ -502,8 +665,8 @@
     );
   }
 
-  function runSuppressionRows() {
-    return state.model.ci.runSuppressions.map((rule) =>
+  function excludedRunRows() {
+    return state.model.ci.excludedRuns.map((rule) =>
       h(
         'tr',
         null,
@@ -511,8 +674,8 @@
         h('td', null, rule.runDate || '—', h('div', { class: 'muted' }, [rule.branch, rule.env].filter(Boolean).join(' · '))),
         h('td', null, link(rule.buildUrl, rule.buildId || '—')),
         h('td', null, ticket(rule.ticket), h('div', { class: 'muted' }, rule.reason)),
-        h('td', null, rule.suppressedAt || '—'),
-        LIVE ? h('td', null, h('button', { type: 'button', disabled: state.busy, onclick: () => post('Restoring run', '/api/run-suppressions/remove', { commits: [rule.commit] }) }, 'Restore')) : null,
+        h('td', null, rule.excludedAt || '—'),
+        LIVE ? h('td', null, h('button', { type: 'button', disabled: state.busy, onclick: () => post('Restoring run', '/api/excluded-runs/remove', { commits: [rule.commit] }) }, 'Restore')) : null,
       ),
     );
   }
@@ -535,12 +698,11 @@
 
   function errorGroupRows(current) {
     return current.errorGroups.map((group) => {
-      const id = `group:${group.signature}`;
-      const open = state.expanded.has(id);
+      const { open, rowProps, button } = expandable(`group:${group.signature}`);
       const row = h(
         'tr',
-        { class: `clickable ${open ? 'open' : ''}`, onclick: () => toggle(state.expanded, id, !open) },
-        h('td', null, h('code', { class: 'signature' }, group.signature)),
+        rowProps,
+        h('td', null, button(h('code', { class: 'signature' }, group.signature))),
         h('td', { class: 'num' }, group.failures),
         h('td', { class: 'num' }, group.tests),
         h('td', { class: 'num' }, group.specs),
@@ -612,11 +774,19 @@
         ? h(
             'div',
             { class: 'action-bar' },
-            h('span', null, `${selected.length} selected — suppress them under one ticket:`),
-            ticketForm({ submitLabel: 'Suppress', reasonPlaceholder: 'Known issue under investigation', withDays: true, onSubmit: (form) => post('Suppressing', '/api/suppressions', { keys: selected, ...form }) }),
+            h('span', null, `${selected.length} selected — suppress them in their specs, under the bug that makes them fail:`),
+            ticketForm({
+              ticketLabel: 'Bugs',
+              ticketPlaceholder: "Ticket URL or BUG-CART-001 (empty: the test's own req bugs)",
+              ticketRequired: false,
+              submitLabel: 'Suppress',
+              reasonPlaceholder: 'Empty: the bug description says it',
+              withDays: true,
+              onSubmit: (form) => post('Suppressing', '/api/suppressions', { keys: selected, bugs: form.ticket, reason: form.reason, days: form.days }),
+            }),
           )
         : null;
-    const headers = [LIVE ? '' : null, 'Test', 'Class', 'Fail rate', `Last ${TIMELINE_RUNS} runs`, 'Last failed', 'Status'].filter((header) => header !== null);
+    const headers = [LIVE ? hiddenLabel('Select') : null, 'Test', 'Class', 'Fail rate', `Last ${TIMELINE_RUNS} runs`, 'Last failed', 'Status'].filter((header) => header !== null);
     return [
       toolbar,
       section(
@@ -629,13 +799,14 @@
           'No failing tests match the filters.',
         ),
       ),
-      section(
-        `Passed only on a retry (${current.retried.length})`,
-        current.retriesRecorded
-          ? `Tests that needed more than one attempt in the ${current.retriesRecorded} analysed runs that record retries. A pass on a retry is the clearest flaky signal; it never shows as a failure above.`
-          : 'No analysed run records retries yet. The CI collector records them from this version on, when the test runner is configured to retry.',
-        table(['Test', 'Passed on retry', 'Failed every attempt', 'Most attempts', `Last ${TIMELINE_RUNS} runs`, 'Last seen', ''], retriedRows(current), 'No test needed a retry.'),
-      ),
+      // Retries are off; the section appears only if some run recorded a retry, for example after they are switched on.
+      current.retried.length
+        ? section(
+            `Passed only on a retry (${current.retried.length})`,
+            `Tests that needed more than one attempt in the ${current.retriesRecorded} analysed runs that record retries. A pass on a retry is the clearest flaky signal; it never shows as a failure above.`,
+            table(['Test', 'Passed on retry', 'Failed every attempt', 'Most attempts', `Last ${TIMELINE_RUNS} runs`, 'Last seen', 'Status'], retriedRows(current), 'No test needed a retry.'),
+          )
+        : null,
       section(
         `Error groups (${current.errorGroups.length})`,
         'Every recorded failure grouped by its error, with numbers, ids and URLs masked. One error across many tests or spec files usually means a shared cause: an environment outage, test data, or a common component. Click a group for its tests.',
@@ -643,20 +814,20 @@
       ),
       section(
         `Test suppressions (${current.suppressions.length})`,
-        'A suppression hides a known failure from the actionable lists until it fails again after its expiry. Expired ones need a decision: remove or extend.',
+        `A suppression hides a known failure from the actionable lists until it fails again after its expiry. It is written in the test's spec as req({ suppressed }), next to the bug it points at, so review and commit the spec after a change. Expired ones need a decision: remove or extend.`,
         suppressionActions(current),
         table(
-          [LIVE ? '' : null, 'Test', 'Ticket and reason', 'Added', 'Expires', 'Last failed', 'Status'].filter((header) => header !== null),
+          [LIVE ? hiddenLabel('Select') : null, 'Test', 'Bugs and reason', 'Added', 'Expires', 'Last failed', 'Status'].filter((header) => header !== null),
           suppressionRows(current),
           'No test suppressions.',
         ),
       ),
       section(
-        `Excluded runs (${state.model.ci.runSuppressions.length})`,
+        `Excluded runs (${state.model.ci.excludedRuns.length})`,
         `Whole CI runs left out of every statistic, for example during an environment outage.${LIVE ? ' Exclude runs from the CI runs tab.' : ''}`,
         table(
-          ['Commit', 'Run', 'Build', 'Ticket and reason', 'Added', LIVE ? '' : null].filter((header) => header !== null),
-          runSuppressionRows(),
+          ['Commit', 'Run', 'Build', 'Ticket and reason', 'Added', LIVE ? hiddenLabel('Actions') : null].filter((header) => header !== null),
+          excludedRunRows(),
           'No runs are excluded.',
         ),
       ),
@@ -686,14 +857,13 @@
   }
 
   function runRows(ciRun) {
-    const id = `run:${ciRun.runId}`;
-    const open = state.expanded.has(id);
+    const { open, rowProps, button } = expandable(`run:${ciRun.runId}`, { class: ciRun.suppression ? 'excluded' : '' });
     const stats = ciRun.stats;
     const row = h(
       'tr',
-      { class: `clickable ${open ? 'open' : ''} ${ciRun.suppression ? 'excluded' : ''}`, onclick: () => toggle(state.expanded, id, !open) },
-      LIVE ? h('td', { class: 'select' }, ciRun.suppression ? null : checkbox(state.selectedRuns.has(ciRun.commit), (on) => toggle(state.selectedRuns, ciRun.commit, on), `Select run ${ciRun.runId}`)) : null,
-      h('td', null, fmtDate(ciRun.timestamp), ciRun.current ? h('div', null, badge('This build', 'muted')) : null),
+      rowProps,
+      LIVE ? h('td', { class: 'select' }, ciRun.suppression ? null : checkbox(state.selectedRuns.has(ciRun.commit), (on) => toggle(state.selectedRuns, ciRun.commit, on), `Select run ${ciRun.runId}`, `select:run:${ciRun.runId}`)) : null,
+      h('td', null, button(fmtDate(ciRun.timestamp)), ciRun.current ? h('div', null, badge('This build', 'muted')) : null),
       h('td', null, ciRun.branch || state.model.ci.mainBranch),
       h('td', null, link(ciRun.commitUrl, ciRun.commit || '—')),
       h('td', null, ciRun.env || '—'),
@@ -801,10 +971,13 @@
             { class: 'action-bar' },
             h('span', null, `${selected.length} commit(s) selected — exclude their runs from every statistic:`),
             ticketForm({
+              ticketLabel: 'Ticket',
+              ticketPlaceholder: 'OPS-42',
+              ticketRequired: true,
               submitLabel: 'Exclude',
               reasonPlaceholder: 'CI environment outage — run not representative',
               withDays: false,
-              onSubmit: (form) => post('Excluding runs', '/api/run-suppressions', { commits: selected, ticket: form.ticket, reason: form.reason }),
+              onSubmit: (form) => post('Excluding runs', '/api/excluded-runs', { commits: selected, ticket: form.ticket, reason: form.reason }),
             }),
           )
         : null;
@@ -816,7 +989,7 @@
         model.ledger.error ? h('p', { class: 'notice notice-warn' }, model.ledger.error.message) : null,
         actions,
         table(
-          [LIVE ? '' : null, 'Started', 'Branch', 'Commit', 'Env', 'Build', 'Tests ✓ / ✗ / –', 'Duration', 'Result'].filter((header) => header !== null),
+          [LIVE ? hiddenLabel('Select') : null, 'Started', 'Branch', 'Commit', 'Env', 'Build', 'Tests ✓ / ✗ / –', 'Duration', 'Result'].filter((header) => header !== null),
           runs.flatMap(runRows),
           'No runs match the filters.',
         ),
@@ -824,7 +997,7 @@
       section(
         'Spec durations',
         `Each spec file's duration in the latest run that recorded it, against the median of the runs before it. Slower means at least half as slow again and 5 s more.${state.scope === 'all' && model.ci.envs.length > 1 ? ' Pick an environment on the Overview tab to compare like with like.' : ''}`,
-        table(['Spec', 'Latest', 'Median before', 'Change', 'Recent runs', ''], durationRows(scope().durations), 'No run records spec durations yet: the CI collector records them from this version on.'),
+        table(['Spec', 'Latest', 'Median before', 'Change', 'Recent runs', 'Trend'], durationRows(scope().durations), 'No CI run has recorded spec durations yet. CI runs record them from this release on; a comparison needs two of them.'),
       ),
     ];
   }
@@ -843,10 +1016,88 @@
     return [badge(`${CLASS_LABELS[ci.classification]} in CI`, ci.classification === 'consistent' ? 'bad' : 'warn'), h('span', { class: 'muted' }, text), timeline(ci.timeline)];
   }
 
+  /** Which run the tab shows, and the saved runs to pick from or delete (live mode). */
+  function localRunPicker(local) {
+    if (!LIVE || local.ciRun || local.runs.length === 0) return null;
+    const shown = local.run?.id || '';
+    return h(
+      'div',
+      { class: 'toolbar' },
+      select(
+        state.localRunId || '',
+        local.runs.map((entry, index) => [index === 0 ? '' : entry.id, `${index === 0 ? 'Newest: ' : ''}${runLabel(entry)}`]),
+        (value) => showLocalRun(value || null),
+        `Saved run (${local.runs.length})`,
+      ),
+      shown ? h('button', { type: 'button', class: 'danger', disabled: state.busy, onclick: () => deleteLocalRuns([shown]) }, 'Delete this run') : null,
+    );
+  }
+
+  /** Every saved run, with checkboxes to delete several at once. */
+  function savedRunsSection(local) {
+    if (!LIVE || local.ciRun || local.runs.length === 0) return null;
+    const selected = [...state.selectedLocalRuns].filter((id) => local.runs.some((entry) => entry.id === id));
+    const older = local.runs.slice(1).map((entry) => entry.id);
+    return section(
+      `Saved local runs (${local.runs.length})`,
+      `Each local test run is saved when it ends; the oldest beyond the localRunsKept setting are deleted automatically. Saved runs are not committed. From a terminal: npm run local-runs.`,
+      h(
+        'div',
+        { class: 'action-bar' },
+        h('span', null, selected.length ? `${selected.length} selected` : 'Select runs to delete them, or:'),
+        selected.length ? h('button', { type: 'button', class: 'danger', disabled: state.busy, onclick: () => deleteLocalRuns(selected) }, 'Delete selected') : null,
+        older.length ? h('button', { type: 'button', disabled: state.busy, onclick: () => deleteLocalRuns(older) }, `Keep only the newest (delete ${older.length})`) : null,
+      ),
+      table(
+        [hiddenLabel('Select'), 'Started', 'Branch and commit', 'Environment', 'Result', hiddenLabel('Show')],
+        local.runs.map((entry) =>
+          h(
+            'tr',
+            { class: entry.id === local.run?.id ? 'open' : null },
+            h(
+              'td',
+              { class: 'select' },
+              checkbox(state.selectedLocalRuns.has(entry.id), (on) => toggle(state.selectedLocalRuns, entry.id, on), `Select run ${entry.id}`, `select:local:${entry.id}`),
+            ),
+            h('td', { class: 'nowrap' }, fmtDate(entry.startedAt)),
+            h('td', null, `${entry.branch || '?'}@${entry.commit || '?'}`),
+            h('td', null, entry.env || '—'),
+            h('td', null, entry.stats ? badge(runStats(entry), entry.stats.failed ? 'bad' : 'good') : badge('no counts', 'muted')),
+            h('td', null, entry.id === local.run?.id ? badge('Shown', 'muted') : h('button', { type: 'button', disabled: state.busy, onclick: () => showLocalRun(entry.id === local.runs[0].id ? null : entry.id) }, 'Show')),
+          ),
+        ),
+        'No saved runs.',
+      ),
+    );
+  }
+
+  /** The details of the run shown: from its run.json when saved, else from the sign-off report. */
+  function localMeta(local) {
+    if (!local.run) return local.meta;
+    return [
+      { label: 'Started', value: fmtDate(local.run.startedAt) },
+      { label: 'Finished', value: fmtDate(local.run.finishedAt) },
+      { label: 'Branch', value: local.run.branch || '—' },
+      { label: 'Commit', value: local.run.commit || '—' },
+      { label: 'Environment', value: local.run.env || '—' },
+      { label: 'Saved as', value: local.run.id },
+    ];
+  }
+
   function renderLocal() {
     const local = state.model.local;
     if (!local.available) {
-      return [section('No local run found', null, h('p', null, 'Run the tests, then reload this page:'), h('pre', null, local.howTo.commands.join('\n')), h('p', { class: 'muted' }, `The dashboard reads ${local.howTo.source}.`))];
+      return [
+        localRunPicker(local),
+        section(
+          'No local run found',
+          null,
+          h('p', null, 'Run the tests, then reload this page:'),
+          h('pre', null, local.howTo.commands.join('\n')),
+          h('p', { class: 'muted' }, `The dashboard reads ${local.howTo.source}. Each run is saved when it ends.`),
+        ),
+        savedRunsSection(local),
+      ];
     }
     const totalRuns = primaryScope().totalRuns;
     const coverage = local.coverage;
@@ -856,10 +1107,11 @@
     const notExecuted = local.specs.reduce((sum, spec) => sum + spec.counts.notExecuted, 0);
     return [
       ciRunNote,
+      localRunPicker(local),
       h(
         'dl',
         { class: 'meta' },
-        local.meta.map((item) => [h('dt', null, item.label), h('dd', null, item.value)]),
+        localMeta(local).map((item) => [h('dt', null, item.label), h('dd', null, item.value)]),
       ),
       h(
         'div',
@@ -874,7 +1126,7 @@
         `Failures (${local.failures.length})`,
         'Each failure with its error, screenshots, and what the CI history says about the same test. Click a screenshot to enlarge it.',
         local.failures.length === 0
-          ? h('p', { class: 'empty' }, 'No failures in the latest local run.')
+          ? h('p', { class: 'empty' }, 'No failures in this run.')
           : local.failures.map((failure) =>
               h(
                 'article',
@@ -907,6 +1159,7 @@
           'No spec files.',
         ),
       ),
+      savedRunsSection(local),
     ];
   }
 
@@ -999,17 +1252,25 @@
     );
   }
 
+  function setPlanGroupBy(value) {
+    state.planGroupBy = value;
+    localStorage.setItem(PLAN_GROUP_KEY, value);
+    render();
+  }
+
   function renderPlan() {
     const model = state.model;
+    const byFile = planGroupBy() === 'file';
     const kinds = [...new Set(model.plan.map((item) => item.kind))];
     const items = model.plan.filter((item) => state.planKind === 'all' || item.kind === state.planKind);
+    const groups = model.planByFile.map((group) => (state.planKind === 'all' ? group : { ...group, items: group.items.filter((item) => item.kind === state.planKind) })).filter((group) => group.items.length);
     const copy = h(
       'button',
       {
         type: 'button',
         onclick: async () => {
           try {
-            await navigator.clipboard.writeText(planMarkdown(items));
+            await navigator.clipboard.writeText(planMarkdown(byFile ? groups.flatMap((group) => group.items.map((item) => ({ ...item, file: group.file || group.label }))) : items));
             state.notice = { kind: 'success', text: `Copied ${items.length} plan item(s) as a Markdown table.` };
           } catch {
             state.notice = { kind: 'error', text: 'The browser refused clipboard access.' };
@@ -1021,21 +1282,66 @@
     );
     return [
       section(
-        `Work plan (${items.length})`,
-        'Derived from the CI history, suppressions, coverage gaps, skipped checks and the bug log. Ordered by priority, then kind, then the date the bug reference was first added to the code, oldest first. An open bug a spec references takes the highest req() priority of those blocks; otherwise its severity sets it.',
+        byFile ? `Work plan by spec file (${groups.length} files, ${items.length} items)` : `Work plan (${items.length})`,
+        byFile
+          ? 'Every item grouped under the spec file it touches, so work on one file is planned together and refactoring candidates stand out. A file takes the highest priority of its items; files of one priority are ordered by their oldest bug reference. Open a file for its items.'
+          : 'Derived from the CI history, suppressions, coverage gaps, skipped checks and the bug log. Ordered by priority, then kind, then the date the bug reference was first added to the code, oldest first. An open bug a spec references takes the highest req() priority of those blocks; otherwise its severity sets it.',
         state.model.references.error ? h('p', { class: 'notice notice-warn' }, state.model.references.error) : null,
         h(
           'div',
           { class: 'toolbar' },
+          select(
+            planGroupBy(),
+            [
+              ['file', 'By spec file'],
+              ['item', 'By item'],
+            ],
+            setPlanGroupBy,
+            'Group',
+          ),
           select(state.planKind, [['all', 'All kinds'], ...kinds.map((kind) => [kind, PLAN_LABELS[kind] || kind])], (value) => ((state.planKind = value), render()), 'Kind'),
           copy,
         ),
-        planTable(items),
+        byFile ? planFileTable(groups) : planTable(items),
       ),
-      model.coverage.map(coverageCard),
+    ];
+  }
+
+  function renderCoverage() {
+    return state.model.coverage.length ? state.model.coverage.map(coverageCard) : section('Coverage', 'No app structure was found in eslint-plugin-custom-rules/app-structure/, so there is nothing to compare the specs with.');
+  }
+
+  function renderBugs() {
+    const model = state.model;
+    const tracker = model.trackerBugs || [];
+    return [
+      referenceProblemsSection(),
+      section(
+        `Tracker tickets (${tracker.length})`,
+        'Bugs referenced by their tracker URL in req({ bugs }), the main way to link a bug. Their status is not read from the tracker, so a ticket counts as open while a spec references it: remove the URL from the spec when the ticket is closed, and the test asserts the correct behaviour again.',
+        table(
+          ['Ticket', 'Priority', 'Spec files', 'Checks', 'Reference added'],
+          tracker.map((entry) =>
+            h(
+              'tr',
+              null,
+              h('td', null, h('div', { class: 'title' }, ticket(entry.url)), h('div', { class: 'muted' }, entry.url)),
+              h('td', null, badge(entry.priority, entry.priority.toLowerCase())),
+              h(
+                'td',
+                null,
+                entry.files.map((file) => h('div', { title: file }, fileName(file))),
+              ),
+              h('td', { class: 'nowrap' }, String(entry.checks), entry.skipped ? badge(`${entry.skipped} skipped`, 'muted') : null, entry.suppressed ? badge(`${entry.suppressed} suppressed`, 'warn') : null),
+              h('td', { class: 'nowrap' }, entry.added ? fmtDay(entry.added.date) : '—'),
+            ),
+          ),
+          "No spec references a tracker ticket yet. Write bugs: ['https://your-tracker/browse/PROJ-123'] in the req of the test the bug affects.",
+        ),
+      ),
       section(
         `Bug log (${model.bugs.length})`,
-        'bug-log/bug-log.json. A bug no spec references through req({ bugs }) has no test to show when it is fixed.',
+        'bug-log/bug-log.json: bugs found while writing tests that have no tracker ticket yet, referenced by their BUG id. Once a ticket exists, put its URL in the spec instead and delete the entry; delete an entry too once the bug is fixed.',
         table(
           ['Bug', 'Severity', 'Status', 'Module', 'Referenced by a spec'],
           model.bugs.map((bug) =>
@@ -1046,7 +1352,7 @@
               h('td', null, bug.severity),
               h('td', null, bug.status),
               h('td', null, [bug.module, bug.submodule].filter(Boolean).join(' / ')),
-              h('td', null, bug.referenced ? badge('Yes', 'good') : /^closed$/i.test(bug.status || '') ? '—' : badge('No', 'warn')),
+              h('td', null, bug.referenced ? badge('Yes', 'good') : badge('No', 'bad')),
             ),
           ),
           'The bug log is empty.',
@@ -1087,7 +1393,7 @@
       }
       localVersion = version;
       pendingVersion = null;
-      state.model = await api('/api/model');
+      state.model = await api(modelPath());
       state.notice = { kind: 'success', text: `Local results changed: reloaded at ${new Date().toLocaleTimeString()}.` };
       render();
     } catch {
@@ -1099,14 +1405,37 @@
   // Frame
   // -------------------------------------------------------------------------
 
-  const VIEWS = { overview: renderOverview, flaky: renderFlaky, runs: renderRuns, local: renderLocal, plan: renderPlan };
+  const VIEWS = { overview: renderOverview, flaky: renderFlaky, runs: renderRuns, local: renderLocal, plan: renderPlan, coverage: renderCoverage, bugs: renderBugs };
 
   function tabCount(tab) {
     const model = state.model;
     if (tab === 'flaky') return primaryScope().tests.filter((test) => test.actionable).length;
     if (tab === 'local') return model.local.failures.length;
-    if (tab === 'plan') return model.plan.length;
+    if (tab === 'plan') return planGroupBy() === 'file' ? model.planByFile.length : model.plan.length;
+    if (tab === 'coverage') return model.coverage.reduce((total, result) => total + result.missing.length, 0);
+    if (tab === 'bugs') return (model.referenceProblems || []).length;
     return 0;
+  }
+
+  /** System, light or dark. The page head applies the stored choice before the first paint (page.js). */
+  function setTheme(choice) {
+    localStorage.setItem(THEME_KEY, choice);
+    window.dashboardTheme?.apply(choice);
+    render();
+  }
+
+  function themeSelect() {
+    return select(
+      localStorage.getItem(THEME_KEY) || 'system',
+      [
+        ['system', 'System'],
+        ['light', 'Light'],
+        ['dark', 'Dark'],
+      ],
+      setTheme,
+      'Theme',
+      'inline',
+    );
   }
 
   function renderFrame() {
@@ -1117,20 +1446,26 @@
       .replaceChildren(
         ...(LIVE
           ? [
+              themeSelect(),
               h(
                 'label',
-                { class: 'field inline', title: 'Reload the Latest local run tab when a local test run writes new results' },
-                checkbox(state.autoRefresh, setAutoRefresh, 'Auto-refresh local results'),
+                { class: 'field inline', title: 'Reload the Local runs tab when a local test run writes new results' },
+                checkbox(state.autoRefresh, setAutoRefresh, 'Auto-refresh local results', 'auto-refresh'),
                 h('span', null, 'Auto-refresh local results'),
               ),
               h('button', { type: 'button', class: 'primary', disabled: state.busy, onclick: refresh }, 'Refresh from origin'),
             ]
-          : [badge('Read-only snapshot', 'muted')]),
+          : [themeSelect(), badge('Read-only snapshot', 'muted')]),
       );
     document.getElementById('tabs').replaceChildren(
       ...TABS.map(([id, label]) => {
         const count = tabCount(id);
-        return h('a', { href: `#${id}`, class: state.tab === id ? 'active' : null, 'aria-current': state.tab === id ? 'page' : null }, id === 'local' ? localLabel() : label, count ? h('span', { class: 'count' }, count) : null);
+        return h(
+          'a',
+          { href: `#${id}`, class: state.tab === id ? 'active' : null, 'aria-current': state.tab === id ? 'page' : null, 'data-key': `tab:${id}` },
+          id === 'local' ? localLabel() : label,
+          count ? h('span', { class: 'count' }, count, hiddenLabel(' to look at')) : null,
+        );
       }),
     );
     const notices = [];
@@ -1141,8 +1476,11 @@
 
   render = () => {
     if (!state.model) return;
+    // Every render rebuilds the page; put the keyboard focus back on the control that had it.
+    const focusKey = document.activeElement?.dataset?.key;
     renderFrame();
     document.getElementById('view').replaceChildren(...[VIEWS[state.tab]()].flat(Infinity).filter(Boolean));
+    if (focusKey) [...document.querySelectorAll('[data-key]')].find((element) => element.dataset.key === focusKey)?.focus();
   };
 
   function readTab() {

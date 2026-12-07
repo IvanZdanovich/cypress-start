@@ -4,6 +4,15 @@ const fs = require('fs');
 const { defineConfig } = require('cypress');
 const { TIMEOUTS } = require('../cypress/constants/timeouts');
 
+// Optional: a project set up without the Test Reports module has no local-runs-lib, and then saves no local runs.
+const localRuns = (() => {
+  try {
+    return require('../scripts/local-runs-lib');
+  } catch {
+    return null;
+  }
+})();
+
 /**
  * Tracks screenshot order per spec file and prepends the order index to the
  * screenshot filename so that the first failure in a file is clearly
@@ -95,6 +104,23 @@ function setupRetryRecording(on) {
 }
 
 /**
+ * Saves each local run's reports and screenshots for the dashboard's Local runs tab (scripts/local-runs-lib.js).
+ * Nothing is saved in CI, or when the parallel runner, which saves its whole run at the end, switches it off.
+ */
+function setupLocalRunArchive(on, config) {
+  if (!localRuns?.archivingEnabled()) return;
+  let startedAt = Date.now();
+  on('before:run', () => {
+    startedAt = Date.now();
+  });
+  on('after:run', (results) => {
+    const stats = results?.totalTests === undefined ? null : { passed: results.totalPassed, failed: results.totalFailed, pending: results.totalPending + results.totalSkipped };
+    const id = localRuns.archiveLocalRun({ startedAt, env: config.expose?.envName || '', stats });
+    if (id) console.log(`Local run saved for the dashboard: ${id}`);
+  });
+}
+
+/**
  * Base Cypress Configuration
  * Shared settings across all environments
  */
@@ -165,4 +191,5 @@ module.exports = {
   getSpecPattern,
   setupScreenshotOrdering,
   setupRetryRecording,
+  setupLocalRunArchive,
 };

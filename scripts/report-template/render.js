@@ -8,6 +8,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { trackerLabel } = require('../bug-references-lib');
 
 const STATUS_LABELS = { passed: 'Passed', failed: 'Failed', skipped: 'Skipped', notExecuted: 'Not Executed' };
 // Toolbar filters: id → [label, selector matched by the checks to keep visible].
@@ -107,7 +108,7 @@ ${renderProgress(coverage.checks - coverage.passed, 'Manual checks completed (al
 function renderIdentifier(value, className) {
   const text = String(value);
   if (!/^https?:\/\//.test(text)) return `<span class="${className}">${escapeHtml(text)}</span>`;
-  const label = text.split('/').filter(Boolean).pop() || text;
+  const label = trackerLabel(text);
   return `<a class="${className}" href="${escapeHtml(text)}" title="${escapeHtml(text)}">${escapeHtml(label)}</a>`;
 }
 

@@ -21,6 +21,10 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const TOP_LEVEL = new Set(fs.readdirSync(ROOT).filter((name) => !name.startsWith('.') || name === '.claude' || name === '.github'));
 const PLACEHOLDER = /[<>*{}[\]]|\.\.\./;
+// Files and npm scripts that migration notes still name after they are gone: the old flaky-suppressions.json, and the
+// migration script that removes itself once it has run. Temporary, removed with the migration they describe.
+const RETIRED = ['scripts/flaky-suppressions.json', 'scripts/flaky-suppressions.schema.json', 'scripts/migrate-flaky-suppressions.js'];
+const RETIRED_SCRIPTS = ['report:flaky:migrate'];
 // Locations created on demand (by an authoring skill), by a run (reports), or by a generator (git-ignored key unions);
 // a fresh checkout does not have them yet.
 const CREATED_ON_DEMAND = ['.claude/agents/', 'reports/', 'cypress/reports/', 'cypress/sensitive-data/', 'cypress/localization/l10n.json', 'cypress/colours/colours.json', 'cypress/support/l10n.d.ts', 'cypress/support/colours.d.ts'];
@@ -70,6 +74,7 @@ const LINT_RULE_IDS = lintRuleIds();
 function looksLikeRepoPath(token) {
   if (PLACEHOLDER.test(token) || /\s/.test(token) || token.startsWith('http') || LINT_RULE_IDS.has(token)) return false;
   if (CREATED_ON_DEMAND.some((dir) => token.startsWith(dir))) return false;
+  if (RETIRED.includes(token)) return false;
   const first = token.replace(/^\.\//, '').split('/')[0];
   if (!token.includes('/')) return TOP_LEVEL.has(first) && /\.\w+$/.test(first);
   return TOP_LEVEL.has(first);
@@ -92,7 +97,7 @@ function main() {
     const report = (index, message) => problems.push(`${file}:${lineOf(text, index)}  ${message}`);
 
     for (const match of text.matchAll(/npm run ([\w:-]+)/g)) {
-      if (!scripts.has(match[1])) report(match.index, `npm script "${match[1]}" is not defined in package.json`);
+      if (!scripts.has(match[1]) && !RETIRED_SCRIPTS.includes(match[1])) report(match.index, `npm script "${match[1]}" is not defined in package.json`);
     }
     for (const match of prose.matchAll(/`([^`\n]+)`/g)) {
       const token = match[1].trim().replace(/:\d+(:\d+)?$/, '');

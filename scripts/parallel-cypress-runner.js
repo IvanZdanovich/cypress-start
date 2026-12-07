@@ -14,6 +14,15 @@ const { finished } = require('stream');
 const { glob } = require('glob');
 const espree = require('espree');
 
+// Saves the whole run for the dashboard's Local runs tab once it ends.
+const localRuns = (() => {
+  try {
+    return require('./local-runs-lib');
+  } catch {
+    return null;
+  }
+})();
+
 // Configuration
 const WORKSPACE_ROOT = process.env.WORKSPACE_ROOT || process.cwd();
 const PARALLEL_STREAMS = Math.max(1, parseInt(process.env.PARALLEL_STREAMS || '3', 10));
@@ -534,6 +543,10 @@ async function executePreSetupTests() {
  * Main execution function
  */
 async function runParallelTests() {
+  // Each Cypress process would save its own share of the run; save the whole run once at the end instead.
+  const runStartedAt = Date.now();
+  const saveRun = Boolean(localRuns?.archivingEnabled()) && !DRY_RUN;
+  process.env.LOCAL_RUN_ARCHIVE = 'off';
   console.log('='.repeat(80));
   console.log('Cypress Parallel Test Runner');
   console.log('='.repeat(80));
@@ -793,6 +806,11 @@ async function runParallelTests() {
   console.log(`Failed Spec Files: ${failedSpecFiles}`);
   console.log(`Success Rate (spec files): ${totalSpecFiles > 0 ? (((totalSpecFiles - failedSpecFiles) / totalSpecFiles) * 100).toFixed(1) : '0.0'}%`);
   console.log('='.repeat(80));
+
+  if (saveRun) {
+    const id = localRuns.archiveLocalRun({ startedAt: runStartedAt, env: process.env.TARGET_ENV || 'qa' });
+    if (id) console.log(`Local run saved for the dashboard: ${id}`);
+  }
 
   // Set exit code instead of exiting so stdout/stderr are fully flushed before Node exits
   process.exitCode = failedTasks > 0 ? 1 : 0;

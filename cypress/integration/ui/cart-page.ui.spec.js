@@ -35,7 +35,7 @@ describe('CartPage: Given STANDARD user on Cart page and no products are added t
     it('CartPage.STANDARD: Then Continue Shopping button is displayed', () => {
       cy.get(cartPage.continueShopping).should('have.text', l10n['cartPage.continueShopping']).and('be.visible').and('be.enabled');
     });
-    it('CartPage.STANDARD: Then Checkout button is displayed', () => {
+    it('CartPage.STANDARD: Then Checkout button is displayed', { req: { bugs: ['BUG-CART-001'], note: 'Asserts the current behaviour: the button is enabled on an empty cart, though it should be disabled.' } }, () => {
       cy.get(cartPage.checkout).should('have.text', l10n['cartPage.checkout']).and('be.visible').and('be.enabled');
     });
     it('CartPage.Footer.STANDARD: Then LinkedIn icon with link should be displayed', () => {

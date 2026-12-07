@@ -62,8 +62,9 @@ automatically; run `npm install` afterwards.
 
 **Mode 3 — Update Existing Project** refreshes a project you already created, in place. It pulls the latest template,
 adds or overwrites managed files, deletes files that are no longer part of the template, and merges `package.json`
-while keeping your custom scripts. Your credentials and project data files (`bug-log/bug-log.json`,
-`scripts/flaky-suppressions.json`, `scripts/thresholds.json`) are created if missing but never overwritten. Every change
+while keeping your custom scripts. It also moves an older `scripts/flaky-suppressions.json` into the specs and then
+removes the one-time migration script; see [Flaky test analysis](docs/flaky-test-analysis.md#migrating-from-flaky-suppressionsjson). Your credentials and project data files (`bug-log/bug-log.json`,
+`scripts/excluded-runs.json`, `scripts/thresholds.json`) are created if missing but never overwritten. Every change
 is staged with `git add -A`, so you can review and roll back individual edits before committing:
 
 ```bash
@@ -90,6 +91,7 @@ repository, and clone it.
 git clone https://github.com/IvanZdanovich/cypress-start.git my-project
 cd my-project
 npm install
+npm run report:flaky:migrate   # once: removes the one-time migration script, after moving any older flaky-suppressions.json
 ```
 
 `npm install` also installs the pre-commit hook (skipped on CI). To install it again, run `npm run hooks:setup`.
@@ -178,9 +180,12 @@ docs/                          # feature and convention docs
   flaky, consistent, or rare ([docs](docs/flaky-test-analysis.md)).
 - **Sign-off report:** Builds an interactive HTML checklist of every requirement from the specs and the latest run
   ([docs](docs/signoff-report.md)).
-- **Test dashboard:** One page to triage flaky tests and suppress them, investigate CI and local failures with their
-  screenshots and CI history, and plan work from coverage gaps, skipped checks, and open bugs; live or as a
-  read-only file ([docs](docs/dashboard.md)).
+- **Test dashboard:** One page to triage flaky tests and suppress them in the spec's `req`, investigate CI failures and
+  the last 20 saved local runs with their screenshots and CI history, and plan work per spec file from coverage gaps,
+  skipped checks, and open bugs; light and dark themes; live or as a read-only file ([docs](docs/dashboard.md)).
+- **MCP server for agents:** 27 tools let an agent such as Claude Code run tests, triage flaky tests, keep the bug
+  log, edit l10n and colours keys, run the checks, and write the reports; changes stay uncommitted
+  ([docs](docs/mcp.md)).
 - **Custom ESLint rules:** Enforce test structure and naming conventions ([docs](docs/eslint-custom-rules.md)).
 - **Pre-commit checks:** Sync, spec-path, and lint checks before every commit ([docs](docs/pre-commit-check.md)).
 - **CI/CD integration:** GitHub Actions workflow with test filtering, optional reports, and Docker support.
@@ -326,7 +331,8 @@ artifacts.
 
 ## Reports
 
-Test runs write mochawesome JSON reports and screenshots to `cypress/reports/`. The report scripts write to `reports/`.
+Test runs write mochawesome JSON reports and screenshots to `cypress/reports/`, and each local run is saved under
+`cypress/reports/local-runs/`. The report scripts write to `reports/`.
 
 | Command                         | Output                                                                                  |
 | ------------------------------- | --------------------------------------------------------------------------------------- |
@@ -337,6 +343,8 @@ Test runs write mochawesome JSON reports and screenshots to `cypress/reports/`. 
 | `npm run dashboard`             | Live test dashboard on `http://127.0.0.1:4173`; can suppress flaky tests                |
 | `npm run dashboard:build`       | Read-only test dashboard → `reports/dashboard.html`                                     |
 | `npm run dashboard:summary`     | Markdown summary of the latest CI run (the GitHub job summary in CI)                    |
+| `npm run local-runs`            | Lists the saved local runs; `-- --delete <id>...` or `-- --keep <n>` deletes them       |
+| `npm run check:references`      | Fails when `bug-log/bug-log.json` and the specs' `req({ bugs })` disagree               |
 
 Per-type coverage commands and flaky-test suppression commands are described in
 [Coverage gap analysis](docs/coverage-gap-analysis.md) and [Flaky test analysis](docs/flaky-test-analysis.md).
@@ -355,6 +363,7 @@ Per-type coverage commands and flaky-test suppression commands are described in
 | `npm run hooks:setup`                                                     | Install the pre-commit hook                                        |
 | `npm run test:rules`                                                      | Run the custom ESLint rule tests                                   |
 | `npm run validate`                                                        | Fail when docs or guidance cite a missing path, script, or command |
+| `npm run mcp`                                                             | Start the MCP server for agents ([docs](docs/mcp.md))              |
 
 ---
 
@@ -376,6 +385,7 @@ Per-type coverage commands and flaky-test suppression commands are described in
 - [Flaky test analysis](docs/flaky-test-analysis.md)
 - [Sign-off report](docs/signoff-report.md)
 - [Test dashboard](docs/dashboard.md)
+- [MCP server](docs/mcp.md)
 
 **Quality and standards:**
 

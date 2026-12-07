@@ -3,8 +3,10 @@
  *
  * - CI history: the test-run ledger on the `test-results` branch (ledger-lib.js).
  * - Flaky analysis: the same functions as `npm run report:flaky` (analyze-flaky-tests.js), per environment.
- * - Suppressions: scripts/flaky-suppressions.json, with each entry's live status.
- * - Latest local run: the mochawesome reports and screenshots read by the sign-off report.
+ * - Suppressions: `req({ suppressed })` in the specs and the excluded runs of scripts/excluded-runs.json, with each
+ *   entry's live status.
+ * - Local runs: every saved local run (local-runs-lib.js), and the reports and screenshots of the one shown, read by
+ *   the sign-off report. Without saved runs, the results the last run left in place.
  * - Coverage: the app-structure comparison of `npm run report:coverage`.
  * - Plan: work derived from the above: missing paths, skipped checks, open bugs, suppressions to review, each bug
  *   reference dated by the commit that added it (references.js).
@@ -18,10 +20,13 @@ const fs = require('fs');
 const path = require('path');
 const flaky = require('../analyze-flaky-tests');
 const { readLedger, RESULTS_BRANCH } = require('../ledger-lib');
-const { loadSuppressionsFile, SUPPRESSIONS_PATH, todayIso } = require('../flaky-suppressions-lib');
+const { loadExcludedRunsFile, legacySuppressionsProblem, EXCLUDED_RUNS_PATH, todayIso } = require('../flaky-suppressions-lib');
 const { gitExecFileSync } = require('../git-exec-lib');
 const insights = require('./insights');
 const { referenceDates } = require('./references');
+const { suppressionsFromSpecs } = require('../spec-suppressions-lib');
+const { referenceProblems, trackerTickets } = require('../bug-references-lib');
+const localRuns = require('../local-runs-lib');
 
 const WORKSPACE = path.resolve(__dirname, '../..');
 const BUG_LOG_PATH = path.join(WORKSPACE, 'bug-log/bug-log.json');
@@ -33,8 +38,8 @@ const OPEN_BUG = /^(open|in progress|reopened|new)$/i;
 const LOCAL_RUN = {
   commands: ['npm test', 'npm run test:parallel'],
   source: 'the mochawesome reports in cypress/reports/separate-reports and the screenshots in cypress/reports/screenshots, like the sign-off report',
-  // Paths the live dashboard watches to reload the "Latest local run" tab when a run writes new results.
-  watch: ['cypress/reports/separate-reports', 'cypress/reports/screenshots'],
+  // Paths the live dashboard watches to reload the Local runs tab when a run writes new results or is saved.
+  watch: ['cypress/reports/separate-reports', 'cypress/reports/screenshots', localRuns.LAYOUT.root],
 };
 // Within one priority: test-suite health first (it hides real failures), then planned test work, then product bugs.
 // Within one kind, the oldest reference first (see references.js); items with no date last.
@@ -126,12 +131,12 @@ function describeRun(run, links, runRule, suppressedKeys, novelty) {
  * Flaky analysis of one run set (one environment, or all), mirroring analyze-flaky-tests.js: suppressed runs are
  * dropped first, then failures are aggregated, partitioned by suppressions, classified and checked for recency.
  */
-function analyzeScope(allRuns, suppressionsFile, links, today) {
-  const runCommits = new Set(suppressionsFile.runSuppressions.map((rule) => rule.commit));
+function analyzeScope(allRuns, suppressionSources, links, today) {
+  const runCommits = new Set(suppressionSources.excludedRuns.map((rule) => rule.commit));
   const runs = allRuns.filter((run) => !runCommits.has(run.commit));
   const totalRuns = runs.length;
   const fullMap = flaky.aggregateFailures(runs);
-  const { activeMap, suppressedMap } = flaky.partitionBySuppressions(fullMap, suppressionsFile.suppressions);
+  const { activeMap, suppressedMap } = flaky.partitionBySuppressions(fullMap, suppressionSources.suppressions);
   const suppressedKeys = new Set(suppressedMap.keys());
   const recency = flaky.analyzeRecency(runs, fullMap);
   const classOf = (data) => (totalRuns > 0 ? flaky.classify(data.count, totalRuns) : 'rare');
@@ -183,7 +188,7 @@ function analyzeScope(allRuns, suppressionsFile, links, today) {
       all: flaky.computeBranchStats(runs, suppressedKeys, flakyKeys, flakyKeysAll),
     },
     tests: tests.toSorted((a, b) => Number(b.actionable) - Number(a.actionable) || (b.lastFailed || '').localeCompare(a.lastFailed || '') || b.count - a.count),
-    suppressions: suppressionsFile.suppressions.map((rule, index) => ({ index, ...rule, ...suppressionStatus(rule, fullMap, today) })),
+    suppressions: suppressionSources.suppressions.map((rule, index) => ({ index, ...rule, ...suppressionStatus(rule, fullMap, today) })),
     errorGroups: insights.errorGroups(runs, suppressedKeys),
     retried: retried.map((test) => ({ ...test, suppressed: suppressedKeys.has(test.key) })),
     retriesRecorded: runs.filter((run) => Array.isArray(run.retried)).length,
@@ -247,19 +252,19 @@ function primaryScopeOf(scopes, envs, defaultEnv) {
   return envs.length > 1 && scopes[defaultEnv] ? defaultEnv : 'all';
 }
 
-function buildCi(runs, suppressionsFile, links, today, defaultEnv = '') {
+function buildCi(runs, suppressionSources, links, today, defaultEnv = '') {
   const envs = [...new Set(runs.map((run) => String(run.env || '').toLowerCase()).filter(Boolean))].toSorted();
-  const scopes = { all: analyzeScope(runs, suppressionsFile, links, today) };
+  const scopes = { all: analyzeScope(runs, suppressionSources, links, today) };
   if (envs.length > 1) {
     for (const env of envs)
       scopes[env] = analyzeScope(
         runs.filter((run) => String(run.env || '').toLowerCase() === env),
-        suppressionsFile,
+        suppressionSources,
         links,
         today,
       );
   }
-  const runRules = new Map(suppressionsFile.runSuppressions.map((rule) => [rule.commit, rule]));
+  const runRules = new Map(suppressionSources.excludedRuns.map((rule) => [rule.commit, rule]));
   const suppressedKeys = new Set(scopes.all.tests.filter((test) => test.suppressedBy).map((test) => test.key));
   const novelty = insights.newFailuresByRun(runs);
   addEnvironmentBreakdown(scopes.all.tests, envs, scopes);
@@ -274,7 +279,7 @@ function buildCi(runs, suppressionsFile, links, today, defaultEnv = '') {
     mainBranch: flaky.MAIN_BRANCH,
     runs: runs.map((run) => describeRun(run, links, runRules.get(run.commit), suppressedKeys, novelty.get(run.runId))).toReversed(),
     scopes,
-    runSuppressions: suppressionsFile.runSuppressions.map((rule, index) => ({ index, ...rule, buildUrl: links.build(rule.buildId) })),
+    excludedRuns: suppressionSources.excludedRuns.map((rule, index) => ({ index, ...rule, buildUrl: links.build(rule.buildId) })),
   };
 }
 
@@ -344,6 +349,7 @@ function buildCoverage(results) {
 
 const priorityOf = (req) => (PRIORITY_RANK[req?.p] ? req.p : DEFAULT_PRIORITY);
 const highestPriority = (priorities) => priorities.toSorted((a, b) => PRIORITY_RANK[a] - PRIORITY_RANK[b])[0];
+const addedDate = (item) => item.added?.date || '9999';
 
 /** The earliest-added reference among the given bug ids, or null. */
 function earliestReference(ids, references) {
@@ -395,6 +401,7 @@ function buildPlan({ staticChecks, coverage, bugs, scope, references = {} }) {
       priority: blockPriority || severityPriority,
       title: `${bug.id}: ${bug.description || ''}`,
       file: '',
+      files: [...new Set(checks.map((check) => check.file))],
       detail: [
         [bug.module, bug.submodule].filter(Boolean).join(' / '),
         checks.length ? `${checks.length} check(s) reference it${checks.some((check) => check.skipped) ? ', some skipped' : ''}; block priority ${blockPriority}` : 'no check references it; priority from severity',
@@ -406,13 +413,78 @@ function buildPlan({ staticChecks, coverage, bugs, scope, references = {} }) {
       added: earliestReference([bug.id], references),
     });
   }
-  const addedDate = (item) => item.added?.date || '9999';
+  // Tracker tickets: open while a spec references them, since their status is not read from the tracker.
+  for (const ticket of trackerTickets(staticChecks)) {
+    const blockPriority = highestPriority(ticket.checks.map((check) => priorityOf(check.req)));
+    items.push({
+      kind: 'bug',
+      priority: blockPriority,
+      title: ticket.label,
+      file: '',
+      files: [...new Set(ticket.checks.map((check) => check.file))],
+      detail: `tracker ticket; ${ticket.checks.length} check(s) reference it${ticket.checks.some((check) => check.skipped) ? ', some skipped' : ''}; block priority ${blockPriority}`,
+      bugs: [ticket.url],
+      added: earliestReference([ticket.url], references),
+    });
+  }
   return items.toSorted((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || PLAN_KIND_ORDER.indexOf(a.kind) - PLAN_KIND_ORDER.indexOf(b.kind) || addedDate(a).localeCompare(addedDate(b)));
+}
+
+/**
+ * The plan grouped by spec file, the default view: one row per file with every item that touches it, so work on one
+ * file is planned together and the files that need the most attention, or a refactoring, stand out.
+ *
+ * A file takes the highest priority of its items; files of one priority are ordered by their oldest bug reference, then
+ * by the number of items. A bug referenced from several files is listed under each. Paths with no test yet are grouped
+ * under their structure component, since no spec file exists for them.
+ */
+function planByFile(items) {
+  const groups = new Map();
+  const add = (key, label, file, item) => {
+    const group = groups.get(key) || { key, label, file, items: [] };
+    group.items.push(item);
+    groups.set(key, group);
+  };
+  for (const item of items) {
+    const files = item.files?.length ? item.files : item.file ? [item.file] : [];
+    if (files.length) files.forEach((file) => add(file, file, file, item));
+    else if (item.kind === 'missing') add(`missing:${item.detail.split(':')[0]}`, `No spec yet: ${item.detail.split(':')[0]}`, '', item);
+    else add('unlinked', 'Not linked to a spec', '', item);
+  }
+  return [...groups.values()]
+    .map((group) => {
+      const counts = Object.fromEntries(PLAN_KIND_ORDER.map((kind) => [kind, group.items.filter((item) => item.kind === kind).length]).filter(([, count]) => count));
+      return {
+        ...group,
+        priority: highestPriority(group.items.map((item) => item.priority)),
+        added:
+          group.items
+            .map((item) => item.added)
+            .filter(Boolean)
+            .toSorted((a, b) => a.date.localeCompare(b.date))[0] || null,
+        counts,
+      };
+    })
+    .toSorted((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || addedDate(a).localeCompare(addedDate(b)) || b.items.length - a.items.length || a.label.localeCompare(b.label));
 }
 
 /** Static checks of every spec, flattened, with their effective `req` merged over enclosing blocks. */
 function flattenStaticChecks(staticSpecs, effectiveReq) {
   return [...staticSpecs].flatMap(([file, checks]) => checks.map((check) => ({ file, path: check.path, title: check.title, skipped: check.staticSkipped, req: effectiveReq(check) })));
+}
+
+/** Tracker tickets the specs reference, with where and how: the Bug log tab's main list. */
+function trackerSummary(staticChecks, references) {
+  return trackerTickets(staticChecks).map((ticket) => ({
+    url: ticket.url,
+    label: ticket.label,
+    priority: highestPriority(ticket.checks.map((check) => priorityOf(check.req))),
+    files: [...new Set(ticket.checks.map((check) => check.file))],
+    checks: ticket.checks.length,
+    skipped: ticket.checks.filter((check) => check.skipped).length,
+    suppressed: ticket.checks.filter((check) => check.req.suppressed).length,
+    added: references[ticket.url] || null,
+  }));
 }
 
 function bugsSummary(bugs, staticChecks) {
@@ -435,7 +507,8 @@ function ticketTemplate(value) {
  * @param {object} sources
  * @param {Array<object>} sources.runs Ledger runs, oldest first.
  * @param {{ message: string, code: string }|null} sources.ledgerError Why the ledger could not be read, if it could not.
- * @param {object} sources.suppressionsFile Parsed flaky-suppressions.json.
+ * @param {object} sources.suppressionSources `{ suppressions, excludedRuns }`: the specs' suppressions and the excluded
+ *   runs of excluded-runs.json.
  * @param {object|null} sources.signoff The sign-off report model, for the latest local run.
  * @param {Array<object>} sources.coverageResults `analyzeTestType()` results.
  * @param {Map<string, Array<object>>} sources.staticSpecs `parseStaticSpecs()` result.
@@ -445,32 +518,42 @@ function ticketTemplate(value) {
  * @param {string} sources.generatedAt ISO timestamp.
  * @param {string} sources.today ISO date used for suppression expiry.
  * @param {{ refs: object, error: string|null }} [sources.references] Bug id → where and when it was added (references.js).
- * @param {{ ticketUrl?: string, defaultEnv?: string }} [sources.config] scripts/dashboard/config.json.
+ * @param {{ ticketUrl?: string, defaultEnv?: string, planGroupBy?: 'file'|'item' }} [sources.config] scripts/dashboard/config.json.
  * @param {string|null} [sources.currentBuildId] The CI build whose results are the local results (see currentBuildId).
+ * @param {Array<object>} [sources.localRuns] Saved local runs, newest first (local-runs-lib.js `listLocalRuns`).
+ * @param {object|null} [sources.localRun] The saved run the local results come from; null for the results in place.
  */
-function assembleModel(sources) {
+function assembleModel(input) {
+  const sources = { ...input, suppressionSources: { suppressions: [], excludedRuns: [], ...input.suppressionSources } };
   const links = linkBuilder(sources.project.repository);
   const defaultEnv = String(sources.config?.defaultEnv || '')
     .trim()
     .toLowerCase();
-  const ci = buildCi(sources.runs, sources.suppressionsFile, links, sources.today, defaultEnv);
+  const ci = buildCi(sources.runs, sources.suppressionSources, links, sources.today, defaultEnv);
   const primary = ci.scopes[ci.primaryScope];
   const staticChecks = flattenStaticChecks(sources.staticSpecs, sources.effectiveReq);
   const coverage = buildCoverage(sources.coverageResults);
   const references = sources.references || { refs: {}, error: null };
   const local = buildLocal(sources.signoff, primary.tests);
+  const plan = buildPlan({ staticChecks, coverage, bugs: sources.bugs, scope: primary, references: references.refs });
   local.ciRun = linkCurrentRun(ci, local, sources.currentBuildId || null);
+  local.run = sources.localRun || null;
+  local.runs = sources.localRuns || [];
   return {
     generatedAt: sources.generatedAt,
     project: { ...sources.project, resultsBranch: RESULTS_BRANCH },
-    config: { ticketUrl: ticketTemplate(sources.config?.ticketUrl), defaultEnv: defaultEnv || null },
+    config: { ticketUrl: ticketTemplate(sources.config?.ticketUrl), defaultEnv: defaultEnv || null, planGroupBy: sources.config?.planGroupBy === 'item' ? 'item' : 'file' },
     references: { error: references.error },
     ledger: { runs: sources.runs.length, error: sources.ledgerError },
     ci,
     local,
     coverage,
     bugs: bugsSummary(sources.bugs, staticChecks),
-    plan: buildPlan({ staticChecks, coverage, bugs: sources.bugs, scope: primary, references: references.refs }),
+    trackerBugs: trackerSummary(staticChecks, references.refs),
+    // The checks of `npm run check:references`, shown here too in case CI skipped them.
+    referenceProblems: [...referenceProblems({ bugs: sources.bugs, checks: staticChecks, suppressions: sources.suppressionSources.suppressions || [] }), ...(sources.legacyProblem ? [{ kind: 'legacy', message: sources.legacyProblem }] : [])],
+    plan,
+    planByFile: planByFile(plan),
   };
 }
 
@@ -521,10 +604,20 @@ function quietly(read) {
 
 /**
  * Read every source and assemble the model.
- * @param {{ runs?: Array<object>, ledgerError?: object|null, suppressionsPath?: string }} [options] Pass `runs` to reuse an
+ * @param {{ runs?: Array<object>, ledgerError?: object|null, excludedRunsPath?: string }} [options] Pass `runs` to reuse an
  *   already-read ledger (the server caches it between requests).
  */
-function buildDashboardModel({ runs, ledgerError = null, suppressionsPath = SUPPRESSIONS_PATH } = {}) {
+/** The saved run to show: the requested one, else the newest; null when none is saved, to show the results in place. */
+function pickLocalRun(saved, localRunId) {
+  if (localRunId) {
+    const run = saved.find((entry) => entry.id === localRunId);
+    if (!run) throw Object.assign(new Error(`No saved local run ${localRunId}.`), { code: 'not-found' });
+    return run;
+  }
+  return saved[0] || null;
+}
+
+function buildDashboardModel({ runs, ledgerError = null, excludedRunsPath = EXCLUDED_RUNS_PATH, localRunId = null } = {}) {
   // Loaded lazily: these modules parse every spec when called and are not needed to build a model from fixtures.
   const coverageGaps = require('../analyze-coverage-gaps');
   const signoff = require('../generate-signoff-report');
@@ -532,11 +625,16 @@ function buildDashboardModel({ runs, ledgerError = null, suppressionsPath = SUPP
   const pkg = readJson(path.join(WORKSPACE, 'package.json'), {});
   const staticSpecs = attempt('spec parsing', () => quietly(() => signoff.parseStaticSpecs()), new Map());
   const today = todayIso();
+  const saved = attempt('saved local runs', () => localRuns.listLocalRuns(), []);
+  const localRun = pickLocalRun(saved, localRunId);
   return assembleModel({
     runs: runs || [],
     ledgerError,
-    suppressionsFile: loadSuppressionsFile(suppressionsPath),
-    signoff: attempt('latest local run', () => quietly(() => signoff.buildModel()), null),
+    suppressionSources: { ...loadExcludedRunsFile(excludedRunsPath), suppressions: suppressionsFromSpecs(staticSpecs, signoff.effectiveReq) },
+    legacyProblem: legacySuppressionsProblem(),
+    signoff: attempt('local run', () => quietly(() => signoff.buildModel(localRun ? localRuns.runSources(localRun.id) : {})), null),
+    localRuns: saved,
+    localRun,
     coverageResults: attempt(
       'coverage',
       () =>
@@ -568,4 +666,4 @@ function loadRuns({ fetch = true } = {}) {
   }
 }
 
-module.exports = { assembleModel, buildDashboardModel, loadRuns, parseGitHubRemote, linkBuilder, suppressionStatus, ticketTemplate, currentBuildId, LOCAL_RUN, WORKSPACE };
+module.exports = { assembleModel, buildDashboardModel, planByFile, loadRuns, parseGitHubRemote, linkBuilder, suppressionStatus, ticketTemplate, currentBuildId, LOCAL_RUN, WORKSPACE };

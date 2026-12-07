@@ -46,6 +46,9 @@ jobs:
       - name: Test custom lint rules
         run: npm run test:rules --if-present
 
+      - name: Check bug references
+        run: npm run check:references --if-present
+
       - name: Test report scripts and dashboard
         run: npm run test:scripts --if-present
 

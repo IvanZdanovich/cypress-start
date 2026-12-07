@@ -7,7 +7,7 @@ const path = require('path');
 
 const { parseLedger } = require('../ledger-lib');
 const lib = require('../flaky-suppressions-lib');
-const { assembleModel, parseGitHubRemote, linkBuilder, ticketTemplate, currentBuildId } = require('../dashboard/model');
+const { assembleModel, planByFile, parseGitHubRemote, linkBuilder, ticketTemplate, currentBuildId } = require('../dashboard/model');
 const insights = require('../dashboard/insights');
 const { firstAdded } = require('../dashboard/references');
 const { renderSummary, md } = require('../dashboard/summary');
@@ -41,16 +41,17 @@ function fixtureRuns() {
   });
 }
 
-const emptyFile = () => ({ ...lib.emptySuppressionsFile() });
+// The model takes the specs' suppressions and the excluded runs of excluded-runs.json as one object.
+const emptyFile = () => ({ suppressions: [], ...lib.emptyExcludedRunsFile() });
 
-function model({ runs = fixtureRuns(), suppressionsFile = emptyFile(), staticSpecs = new Map(), bugs = [], coverageResults = [], signoff = null, references, config, buildId = null } = {}) {
+function model({ runs = fixtureRuns(), suppressionSources = emptyFile(), staticSpecs = new Map(), bugs = [], coverageResults = [], signoff = null, references, config, buildId = null } = {}) {
   return assembleModel({
     currentBuildId: buildId,
     references,
     config,
     runs,
     ledgerError: null,
-    suppressionsFile,
+    suppressionSources,
     signoff,
     coverageResults,
     staticSpecs,
@@ -69,13 +70,10 @@ describe('ledger-lib', () => {
 });
 
 describe('flaky-suppressions-lib', () => {
-  test('buildSuppressionEntry writes the fields in the manager order and omits empty ones', () => {
-    const entry = lib.buildSuppressionEntry(
-      { file: SPEC, it: 'T', context: [], lastFailed: '2026-11-01T00:00:00Z', lastBranch: 'main', lastEnv: '', lastCommit: 'c1', lastBuild: '' },
-      { ticket: 'BUG-1', reason: 'R', expiresAt: null, today: '2026-11-20' },
-    );
-    assert.deepEqual(Object.keys(entry), ['file', 'it', 'reason', 'ticket', 'suppressedAt', 'lastFailedAt', 'lastBranch', 'lastCommit']);
-    assert.equal(entry.lastFailedAt, '2026-11-01');
+  test('parseBugIds accepts bug-log ids and URLs and rejects anything else', () => {
+    assert.deepEqual(lib.parseBugIds('BUG-CART-001, https://jira.example.com/browse/A-1'), ['BUG-CART-001', 'https://jira.example.com/browse/A-1']);
+    assert.deepEqual(lib.parseBugIds(''), []);
+    assert.throws(() => lib.parseBugIds('BUG-1'), /Not a bug id/);
   });
 
   test('expiryFromDays adds days and returns null for an empty value', () => {
@@ -83,15 +81,15 @@ describe('flaky-suppressions-lib', () => {
     assert.equal(lib.expiryFromDays('2026-12-25', ''), null);
   });
 
-  test('addRunSuppressions skips unknown and already suppressed commits', () => {
-    const file = { ...emptyFile(), runSuppressions: [{ commit: 'c1', reason: 'r', ticket: 't' }] };
-    const result = lib.addRunSuppressions(file, [{ commit: 'c1' }, { commit: 'unknown' }, { commit: 'c2', timestamp: '2026-11-11T00:00:00Z' }], { ticket: 'OPS-1', reason: 'outage', today: '2026-11-20' });
+  test('addExcludedRuns skips unknown and already suppressed commits', () => {
+    const file = { ...emptyFile(), excludedRuns: [{ commit: 'c1', reason: 'r', ticket: 't' }] };
+    const result = lib.addExcludedRuns(file, [{ commit: 'c1' }, { commit: 'unknown' }, { commit: 'c2', timestamp: '2026-11-11T00:00:00Z' }], { ticket: 'OPS-1', reason: 'outage', today: '2026-11-20' });
     assert.deepEqual(
       result.added.map((entry) => entry.commit),
       ['c2'],
     );
     assert.equal(result.skipped.length, 2);
-    assert.equal(file.runSuppressions.length, 1, 'the input file is not changed');
+    assert.equal(file.excludedRuns.length, 1, 'the input file is not changed');
   });
 });
 
@@ -116,7 +114,7 @@ describe('dashboard model', () => {
   });
 
   test('gives each test suppression its live status', () => {
-    const suppressionsFile = {
+    const suppressionSources = {
       ...emptyFile(),
       suppressions: [
         { file: SPEC, it: 'CartPage.STANDARD: Then Flaky', reason: 'r', ticket: 'ACTIVE' },
@@ -125,27 +123,27 @@ describe('dashboard model', () => {
         { file: SPEC, it: 'CartPage.STANDARD: Then Gone', reason: 'r', ticket: 'NONE' },
       ],
     };
-    const statuses = Object.fromEntries(model({ suppressionsFile }).ci.scopes.all.suppressions.map((rule) => [rule.ticket, rule.status]));
+    const statuses = Object.fromEntries(model({ suppressionSources }).ci.scopes.all.suppressions.map((rule) => [rule.ticket, rule.status]));
     assert.deepEqual(statuses, { ACTIVE: 'active', EXPIRED: 'expired', LAPSED: 'lapsed', NONE: 'no-failures' });
   });
 
   test('a lapsed suppression no longer hides the test, an active one does', () => {
-    const suppressionsFile = {
+    const suppressionSources = {
       ...emptyFile(),
       suppressions: [
         { file: SPEC, it: 'CartPage.STANDARD: Then Flaky', reason: 'r', ticket: 'ACTIVE' },
         { file: SPEC, it: 'CartPage.STANDARD: Then Broken', reason: 'r', ticket: 'LAPSED', expiresAt: '2026-11-16' },
       ],
     };
-    const tests = new Map(model({ suppressionsFile }).ci.scopes.all.tests.map((entry) => [entry.it, entry]));
+    const tests = new Map(model({ suppressionSources }).ci.scopes.all.tests.map((entry) => [entry.it, entry]));
     assert.equal(tests.get('CartPage.STANDARD: Then Flaky').suppressedBy.ticket, 'ACTIVE');
     assert.equal(tests.get('CartPage.STANDARD: Then Broken').suppressedBy, null);
     assert.equal(tests.get('CartPage.STANDARD: Then Broken').actionable, true);
   });
 
-  test('a run suppression drops the run from the analysis and marks it in the run list', () => {
-    const suppressionsFile = { ...emptyFile(), runSuppressions: [{ commit: 'c9', reason: 'outage', ticket: 'OPS-1' }] };
-    const result = model({ suppressionsFile });
+  test('a excluded run drops the run from the analysis and marks it in the run list', () => {
+    const suppressionSources = { ...emptyFile(), excludedRuns: [{ commit: 'c9', reason: 'outage', ticket: 'OPS-1' }] };
+    const result = model({ suppressionSources });
     assert.equal(result.ci.scopes.all.totalRuns, 9);
     assert.equal(result.ci.scopes.all.excludedRuns, 1);
     assert.equal(result.ci.runs[0].suppression.ticket, 'OPS-1');
@@ -199,53 +197,60 @@ describe('dashboard model', () => {
 describe('dashboard actions', () => {
   const context = { runs: fixtureRuns(), today: '2026-11-20' };
 
-  test('suppressTests builds the same entry as the interactive manager', () => {
-    const { fileData } = actions.suppressTests(emptyFile(), { keys: [KEY('CartPage.STANDARD: Then Broken')], ticket: 'BUG-7', reason: 'Known', days: 14 }, context);
-    assert.deepEqual(fileData.suppressions, [
-      {
-        file: SPEC,
-        it: 'CartPage.STANDARD: Then Broken',
-        reason: 'Known',
-        ticket: 'BUG-7',
-        suppressedAt: '2026-11-20',
-        lastFailedAt: '2026-11-19',
-        lastBranch: 'main',
-        env: 'dev',
-        lastCommit: 'c9',
-        lastBuild: '1009-1',
-        context: CONTEXT.join(' > '),
-        expiresAt: '2026-12-04',
-      },
+  /** Spec edits recorded instead of written, with one current suppression of test "A". */
+  function fakeSpecs() {
+    const calls = [];
+    const current = [{ file: SPEC, context: CONTEXT.join(' > '), it: 'A', bugs: ['BUG-CART-001'], ticket: 'BUG-CART-001', reason: 'r' }];
+    return {
+      calls,
+      current: () => current,
+      suppress: (failures, details) => (calls.push(['suppress', failures.map((entry) => entry.it), details]), [SPEC]),
+      unsuppress: (rules) => (calls.push(['unsuppress', rules.map((rule) => rule.it)]), [SPEC]),
+      extend: (rules, until) => (calls.push(['extend', rules.map((rule) => rule.it), until]), [SPEC]),
+    };
+  }
+
+  test('suppressTests edits the spec of each picked failure with the bug ids, reason and expiry', () => {
+    const specs = fakeSpecs();
+    const result = actions.suppressTests(emptyFile(), { keys: [KEY('CartPage.STANDARD: Then Broken')], bugs: 'BUG-CART-001', reason: 'Known', days: 14 }, { ...context, specs });
+    assert.deepEqual(result.changed, [SPEC]);
+    assert.deepEqual(specs.calls, [['suppress', ['CartPage.STANDARD: Then Broken'], { bugs: ['BUG-CART-001'], reason: 'Known', expiresAt: '2026-12-04', today: '2026-11-20' }]]);
+  });
+
+  test('suppressTests refuses an invalid bug id, an unknown failure and an invalid expiry', () => {
+    const specs = fakeSpecs();
+    assert.throws(() => actions.suppressTests(emptyFile(), { keys: [KEY('CartPage.STANDARD: Then Broken')], bugs: 'BUG-1' }, { ...context, specs }), { status: 409 });
+    assert.throws(() => actions.suppressTests(emptyFile(), { keys: ['nope'], bugs: 'BUG-CART-001' }, { ...context, specs }), { status: 404 });
+    assert.throws(() => actions.suppressTests(emptyFile(), { keys: [KEY('CartPage.STANDARD: Then Broken')], bugs: 'BUG-CART-001', days: 0 }, { ...context, specs }), { status: 400 });
+    assert.equal(specs.calls.length, 0);
+  });
+
+  test('unsuppressTests and extendSuppressions refuse a suppression the specs no longer have', () => {
+    const specs = fakeSpecs();
+    const entry = (it) => ({ file: SPEC, context: CONTEXT.join(' > '), it });
+    assert.throws(
+      () => actions.unsuppressTests(emptyFile(), { entries: [entry('B')] }, { specs }),
+      (error) => error instanceof ActionError && error.status === 409,
+    );
+    actions.unsuppressTests(emptyFile(), { entries: [entry('A')] }, { specs });
+    assert.equal(actions.extendSuppressions(emptyFile(), { entries: [entry('A')], days: 7 }, { ...context, specs }).message, '1 suppression(s) now expire 2026-11-27.');
+    assert.deepEqual(specs.calls, [
+      ['unsuppress', ['A']],
+      ['extend', ['A'], '2026-11-27'],
     ]);
   });
 
-  test('suppressTests requires a ticket and a failure the ledger knows', () => {
-    assert.throws(() => actions.suppressTests(emptyFile(), { keys: [KEY('CartPage.STANDARD: Then Broken')], ticket: ' ' }, context), { status: 400 });
-    assert.throws(() => actions.suppressTests(emptyFile(), { keys: ['nope'], ticket: 'BUG-1' }, context), { status: 404 });
-    assert.throws(() => actions.suppressTests(emptyFile(), { keys: [KEY('CartPage.STANDARD: Then Broken')], ticket: 'BUG-1', days: 0 }, context), { status: 400 });
-  });
-
-  test('unsuppressTests and extendSuppressions refuse an entry that changed since the page loaded', () => {
-    const fileData = { ...emptyFile(), suppressions: [{ file: SPEC, it: 'A', reason: 'r', ticket: 't' }] };
-    assert.throws(
-      () => actions.unsuppressTests(fileData, { entries: [{ index: 0, file: SPEC, it: 'B' }] }),
-      (error) => error instanceof ActionError && error.status === 409,
-    );
-    assert.deepEqual(actions.unsuppressTests(fileData, { entries: [{ index: 0, file: SPEC, it: 'A' }] }).fileData.suppressions, []);
-    assert.equal(actions.extendSuppressions(fileData, { entries: [{ index: 0, file: SPEC, it: 'A' }], days: 7 }, context).fileData.suppressions[0].expiresAt, '2026-11-27');
-  });
-
-  test('suppressRuns adds one entry per commit and unsuppressRuns restores it', () => {
-    const { fileData } = actions.suppressRuns(emptyFile(), { commits: ['c9', 'c8'], ticket: 'OPS-1' }, context);
+  test('excludeRuns adds one entry per commit and restoreRuns restores it', () => {
+    const { fileData } = actions.excludeRuns(emptyFile(), { commits: ['c9', 'c8'], ticket: 'OPS-1' }, context);
     assert.deepEqual(
-      fileData.runSuppressions.map((entry) => [entry.commit, entry.reason]),
+      fileData.excludedRuns.map((entry) => [entry.commit, entry.reason]),
       [
         ['c8', 'CI environment outage — run not representative'],
         ['c9', 'CI environment outage — run not representative'],
       ],
     );
     assert.deepEqual(
-      actions.unsuppressRuns(fileData, { commits: ['c9'] }).fileData.runSuppressions.map((entry) => entry.commit),
+      actions.restoreRuns(fileData, { commits: ['c9'] }).fileData.excludedRuns.map((entry) => entry.commit),
       ['c8'],
     );
   });
@@ -266,13 +271,15 @@ describe('dashboard server', () => {
   /** Start the handler on a free port with a temporary suppressions file and a stub model. */
   async function startServer() {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'dashboard-'));
-    const suppressionsPath = path.join(directory, 'flaky-suppressions.json');
-    lib.saveSuppressionsFile(emptyFile(), suppressionsPath);
+    const excludedRunsPath = path.join(directory, 'excluded-runs.json');
+    lib.saveExcludedRunsFile(emptyFile(), excludedRunsPath);
     let handler;
     const server = http.createServer((req, res) => handler(req, res));
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const { port } = server.address();
-    handler = createHandler({ port, suppressionsPath, loadLedger: () => ({ runs: fixtureRuns(), ledgerError: null }), buildModel: () => ({ stub: true }) });
+    const edits = [];
+    const specs = { current: () => [], suppress: (failures, details) => (failures.forEach((entry) => edits.push([entry.it, details.bugs])), [SPEC]), unsuppress: () => [], extend: () => [] };
+    handler = createHandler({ port, excludedRunsPath, specs, loadLedger: () => ({ runs: fixtureRuns(), ledgerError: null }), buildModel: () => ({ stub: true }) });
     const request = (method, pathname, { body, headers = {} } = {}) =>
       new Promise((resolve, reject) => {
         const req = http.request({ host: '127.0.0.1', port, method, path: pathname, headers: { Host: `127.0.0.1:${port}`, ...headers } }, (res) => {
@@ -288,7 +295,7 @@ describe('dashboard server', () => {
       server.close();
       fs.rmSync(directory, { recursive: true, force: true });
     };
-    return { request, close, suppressionsPath, port };
+    return { request, close, excludedRunsPath, port, edits };
   }
 
   test('reports the local results version for auto-refresh', async () => {
@@ -313,13 +320,17 @@ describe('dashboard server', () => {
     }
   });
 
-  test('a suppress request writes the suppressions file', async () => {
+  test('a suppress request edits the spec and an exclude request writes the suppressions file', async () => {
     const server = await startServer();
     try {
-      const body = JSON.stringify({ keys: [KEY('CartPage.STANDARD: Then Broken')], ticket: 'BUG-9' });
+      const body = JSON.stringify({ keys: [KEY('CartPage.STANDARD: Then Broken')], bugs: 'BUG-CART-009' });
       const response = await server.request('POST', '/api/suppressions', { body, headers: { 'Content-Type': 'application/json' } });
       assert.equal(response.status, 200, response.text);
-      assert.equal(lib.loadSuppressionsFile(server.suppressionsPath).suppressions[0].ticket, 'BUG-9');
+      assert.match(JSON.parse(response.text).message, /Review and commit .*cart-page\.ui\.spec\.js/);
+      assert.deepEqual(server.edits, [['CartPage.STANDARD: Then Broken', ['BUG-CART-009']]]);
+      const exclude = await server.request('POST', '/api/excluded-runs', { body: JSON.stringify({ commits: ['c9'], ticket: 'OPS-1' }), headers: { 'Content-Type': 'application/json' } });
+      assert.equal(exclude.status, 200, exclude.text);
+      assert.equal(lib.loadExcludedRunsFile(server.excludedRunsPath).excludedRuns[0].commit, 'c9');
       const invalid = await server.request('POST', '/api/suppressions', { body: '{', headers: { 'Content-Type': 'application/json' } });
       assert.equal(invalid.status, 400);
     } finally {
@@ -532,5 +543,47 @@ describe('dashboard job summary', () => {
     assert.match(renderSummary(model()), /commit `c9`/);
     assert.match(renderSummary({ ledger: { error: { message: 'no auth' } } }), /could not be read: no auth/);
     assert.equal(md('a_b*c'), 'a\\_b\\*c');
+  });
+});
+
+describe('plan by spec file', () => {
+  test('groups items by file, ranks files by highest priority then oldest reference, and lists a shared bug under each file', () => {
+    const groups = planByFile([
+      { kind: 'skipped', priority: 'P2', file: 'b.spec.js' },
+      { kind: 'bug', priority: 'P2', files: ['a.spec.js', 'b.spec.js'], added: { date: '2026-01-01' } },
+      { kind: 'bug', priority: 'P1', files: ['c.spec.js'], added: { date: '2026-06-01' } },
+      { kind: 'missing', priority: 'P3', detail: 'CartPage: empty cart' },
+      { kind: 'bug', priority: 'P2', files: [] },
+    ]);
+    assert.deepEqual(
+      groups.map((group) => [group.label, group.priority, group.counts]),
+      [
+        ['c.spec.js', 'P1', { bug: 1 }],
+        ['b.spec.js', 'P2', { skipped: 1, bug: 1 }],
+        ['a.spec.js', 'P2', { bug: 1 }],
+        ['Not linked to a spec', 'P2', { bug: 1 }],
+        ['No spec yet: CartPage', 'P3', { missing: 1 }],
+      ],
+    );
+  });
+});
+
+describe('tracker tickets', () => {
+  test('a referenced tracker ticket is an open bug in the plan and on the Bug log tab, with its block priority', () => {
+    const url = 'https://jira.example.com/browse/SHOP-7';
+    const staticSpecs = new Map([
+      [
+        SPEC,
+        [
+          { path: CONTEXT, title: 'CartPage.STANDARD: Then A', staticSkipped: false, req: { p: 'P1', bugs: [url] } },
+          { path: CONTEXT, title: 'CartPage.STANDARD: Then B', staticSkipped: true, req: { bugs: [url] } },
+        ],
+      ],
+    ]);
+    const result = model({ staticSpecs, references: { refs: { [url]: { date: '2026-11-01', commit: 'c1' } }, error: null } });
+    const item = result.plan.find((entry) => entry.bugs.includes(url));
+    assert.deepEqual([item.kind, item.title, item.priority, item.files, item.added.date], ['bug', 'SHOP-7', 'P1', [SPEC], '2026-11-01']);
+    assert.deepEqual(result.trackerBugs, [{ url, label: 'SHOP-7', priority: 'P1', files: [SPEC], checks: 2, skipped: 1, suppressed: 0, added: { date: '2026-11-01', commit: 'c1' } }]);
+    assert.deepEqual(result.referenceProblems, []);
   });
 });

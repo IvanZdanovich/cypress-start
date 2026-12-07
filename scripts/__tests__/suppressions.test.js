@@ -1,0 +1,158 @@
+const { test, describe } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const specs = require('../spec-suppressions-lib');
+const { referenceProblems, trackerTickets, trackerLabel } = require('../bug-references-lib');
+
+const TARGET = { file: 'a.spec.js', context: ['A: Given', 'A: When'], it: 'A: Then x' };
+const block = (args) => `describe('A: Given', () => {\n  context('A: When', () => {\n    it('A: Then x', ${args});\n    it('A: Then y', () => {});\n  });\n});\n`;
+// The import a Playwright spec carries; quoted here, so the template's import checks do not read it as this file's own.
+const SUPPORT = "'../../support'";
+const PLAYWRIGHT = `import { describe, context, it } from ${SUPPORT};\n${block('async () => {}')}`;
+const FIELDS = { since: '2026-12-07', until: '2027-01-06', reason: 'known', bugs: ['BUG-CART-001'] };
+
+describe('spec suppressions: Playwright req() calls', () => {
+  test('adds req() with the bug and the suppression, and imports req', () => {
+    const edited = specs.setSuppression(PLAYWRIGHT, TARGET, FIELDS, 'call');
+    assert.match(edited, /import \{ describe, context, it, req \}/);
+    assert.match(edited, /it\('A: Then x', req\(\{ bugs: \['BUG-CART-001'\], suppressed: \{ since: '2026-12-07', until: '2027-01-06', reason: 'known' \} \}\), async/);
+    assert.match(edited, /it\('A: Then y', \(\) => \{\}\)/, 'the other test is untouched');
+  });
+
+  test('finds the support import with or without index.js, and refuses a spec without it', () => {
+    const withIndex = PLAYWRIGHT.replace(SUPPORT, "'../../support/index.js'");
+    assert.match(specs.setSuppression(withIndex, TARGET, FIELDS, 'call'), /import \{ describe, context, it, req \}/);
+    const withoutImport = PLAYWRIGHT.replace(/^import .*\n/, '');
+    assert.throws(() => specs.setSuppression(withoutImport, TARGET, FIELDS, 'call'), /does not import from playwright\/support/);
+  });
+
+  test('adds to an existing req, keeps its bugs, and replaces an earlier suppression', () => {
+    const source = `import { describe, context, it, req } from ${SUPPORT};\n${block("req({ p: 'P1', bugs: ['BUG-CART-001'] }), async () => {}")}`;
+    const once = specs.setSuppression(source, TARGET, { since: '2026-12-07', bugs: [] }, 'call');
+    const twice = specs.setSuppression(once, TARGET, { since: '2026-12-08', bugs: ['BUG-CART-002'] }, 'call');
+    assert.match(twice, /req\(\{ p: 'P1', bugs: \['BUG-CART-001', 'BUG-CART-002'\], suppressed: \{ since: '2026-12-08' \} \}\)/);
+  });
+
+  test('extends and removes a suppression, dropping a req left empty', () => {
+    const source = `import { describe, context, it, req } from ${SUPPORT};\n${block("req({ suppressed: { since: '2026-12-07' } }), async () => {}")}`;
+    assert.match(specs.extendSuppression(source, TARGET, '2027-02-01'), /suppressed: \{ since: '2026-12-07', until: '2027-02-01' \}/);
+    assert.match(specs.removeSuppression(source, TARGET), /it\('A: Then x', async \(\) => \{\}\)/);
+  });
+});
+
+describe('spec suppressions: Cypress config objects', () => {
+  test('adds a req config, or a req to an existing config', () => {
+    assert.match(specs.setSuppression(block('() => {}'), TARGET, FIELDS, 'config'), /it\('A: Then x', \{ req: \{ bugs: \['BUG-CART-001'\], suppressed: \{ since: '2026-12-07', until: '2027-01-06', reason: 'known' \} \} \}, \(\) =>/);
+    assert.match(specs.setSuppression(block('{ retries: 1 }, () => {}'), TARGET, FIELDS, 'config'), /\{ req: \{ bugs: \['BUG-CART-001'\], suppressed: .* \}, retries: 1 \}/);
+  });
+
+  test('removes the suppression but keeps the bug', () => {
+    const source = block("{ req: { bugs: ['BUG-CART-001'], suppressed: { since: '2026-12-07' } } }, () => {}");
+    assert.match(specs.removeSuppression(source, TARGET), /it\('A: Then x', \{ req: \{ bugs: \['BUG-CART-001'\] \} \}, \(\) =>/);
+  });
+});
+
+describe('spec suppressions: refusals', () => {
+  test('refuses a suppression without a bug, a test that is not there, and a test that is not suppressed', () => {
+    assert.throws(() => specs.setSuppression(block('() => {}'), TARGET, { since: '2026-12-07', bugs: [] }, 'config'), /needs a bug id/);
+    assert.throws(() => specs.setSuppression(block('() => {}'), { ...TARGET, it: 'A: Then z' }, FIELDS, 'config'), /No test titled/);
+    assert.throws(() => specs.removeSuppression(block('() => {}'), TARGET), /not suppressed/);
+  });
+
+  test('specPath accepts only spec files inside the repository', () => {
+    assert.throws(() => specs.specPath('../outside.spec.js', '/repo'), /Not a spec file/);
+    assert.throws(() => specs.specPath('package.json', '/repo'), /Not a spec file/);
+    assert.equal(specs.specPath('dir/a.spec.js', '/repo'), '/repo/dir/a.spec.js');
+  });
+
+  test('suppressionsFromSpecs reads the effective req, with the bugs as the ticket', () => {
+    const staticSpecs = new Map([
+      [
+        'a.spec.js',
+        [
+          { path: ['A: Given', 'A: When'], title: 'A: Then x', req: { bugs: ['BUG-CART-001'], suppressed: { since: '2026-12-07', until: '2027-01-06' } } },
+          { path: [], title: 'A: Then y', req: null },
+        ],
+      ],
+    ]);
+    const rules = specs.suppressionsFromSpecs(staticSpecs, (check) => check.req || {});
+    assert.deepEqual(rules, [
+      { file: 'a.spec.js', context: 'A: Given > A: When', contextPath: ['A: Given', 'A: When'], it: 'A: Then x', ticket: 'BUG-CART-001', bugs: ['BUG-CART-001'], reason: '', suppressedAt: '2026-12-07', expiresAt: '2027-01-06' },
+    ]);
+  });
+});
+
+describe('bug references', () => {
+  const bug = (id, status = 'Open') => ({ id, status });
+  const check = (title, bugs) => ({ file: 'a.spec.js', title, req: { bugs } });
+
+  test('agree when every logged bug is referenced and every reference is logged and open', () => {
+    assert.deepEqual(referenceProblems({ bugs: [bug('BUG-A-001')], checks: [check('x', ['BUG-A-001', 'https://jira.example.com/browse/A-1'])] }), []);
+  });
+
+  test('report unreferenced, missing and closed bugs, and a suppression without a bug', () => {
+    const problems = referenceProblems({
+      bugs: [bug('BUG-A-001'), bug('BUG-B-001', 'Closed'), bug('BUG-C-001', 'Closed')],
+      checks: [check('x', ['BUG-B-001', 'BUG-D-001'])],
+      suppressions: [{ file: 'a.spec.js', it: 'y', bugs: [] }],
+    });
+    assert.deepEqual(
+      problems.map((problem) => [problem.kind, problem.id || problem.title]),
+      [
+        ['unreferenced', 'BUG-A-001'],
+        ['unreferenced', 'BUG-C-001'],
+        ['missing', 'BUG-D-001'],
+        ['closed', 'BUG-B-001'],
+        ['suppression', 'y'],
+      ],
+    );
+  });
+  test('report one tracker ticket written as two URLs', () => {
+    const problems = referenceProblems({ bugs: [], checks: [check('x', ['https://jira.example.com/browse/A-1']), check('y', ['http://jira.example.com/browse/A-1'])] });
+    assert.deepEqual(
+      problems.map((problem) => [problem.kind, problem.id]),
+      [['tracker', 'A-1']],
+    );
+  });
+
+  test('name tracker tickets by key, repository issue, or numeric id', () => {
+    assert.deepEqual(
+      [
+        'https://jira.example.com/browse/PROJ-123',
+        'https://github.com/acme/shop/issues/42',
+        'https://gitlab.com/acme/shop/-/issues/7',
+        'https://linear.app/acme/issue/ENG-88/title-slug',
+        'https://tracker.example.com/show_bug.cgi?id=991',
+        'https://dev.azure.com/acme/shop/_workitems/edit/1234',
+      ].map(trackerLabel),
+      ['PROJ-123', 'acme/shop#42', 'acme/shop#7', 'ENG-88', '#991', '#1234'],
+    );
+  });
+
+  test('collect tracker tickets with the checks that reference them, ignoring bug-log ids', () => {
+    const tickets = trackerTickets([check('x', ['https://jira.example.com/browse/A-1', 'BUG-A-001']), check('y', ['https://jira.example.com/browse/A-1'])]);
+    assert.deepEqual(
+      tickets.map((ticket) => [ticket.label, ticket.checks.map((entry) => entry.title)]),
+      [['A-1', ['x', 'y']]],
+    );
+  });
+});
+
+describe('the old flaky-suppressions.json', () => {
+  const { legacySuppressionsProblem } = require('../flaky-suppressions-lib');
+
+  test('reports the old file while it exists', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'legacy-'));
+    try {
+      const file = path.join(dir, 'flaky-suppressions.json');
+      assert.equal(legacySuppressionsProblem(file), null);
+      fs.writeFileSync(file, '{}');
+      assert.match(legacySuppressionsProblem(file), /npm run report:flaky:migrate/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

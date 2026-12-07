@@ -212,9 +212,9 @@ function collectRuntimeTests(suite, file, suitePath, acc) {
   for (const child of suite.suites || []) collectRuntimeTests(child, currentFile, currentPath, acc);
 }
 
-function readReport(name) {
+function readReport(reportsDir, name) {
   try {
-    return JSON.parse(fs.readFileSync(path.join(REPORTS_DIR, name), 'utf8'));
+    return JSON.parse(fs.readFileSync(path.join(reportsDir, name), 'utf8'));
   } catch (error) {
     console.warn(`  WARNING: skipping unreadable report ${name}: ${error.message}`);
     return null;
@@ -238,16 +238,16 @@ function latestReports(reports) {
   return [...latest.values()].sort((a, b) => reportStart(a) - reportStart(b));
 }
 
-function readRuntimeResults() {
+function readRuntimeResults(reportsDir = REPORTS_DIR) {
   const runtime = { tests: new Map(), starts: [], reportCount: 0 };
-  if (!fs.existsSync(REPORTS_DIR)) {
-    console.warn(`  WARNING: reports directory not found: ${REPORTS_DIR}`);
+  if (!fs.existsSync(reportsDir)) {
+    console.warn(`  WARNING: reports directory not found: ${reportsDir}`);
     return runtime;
   }
   const parsed = fs
-    .readdirSync(REPORTS_DIR)
+    .readdirSync(reportsDir)
     .filter((file) => file.endsWith('.json'))
-    .map(readReport)
+    .map((name) => readReport(reportsDir, name))
     .filter(Boolean);
   const reports = latestReports(parsed);
   if (reports.length < parsed.length) console.log(`  Ignoring ${parsed.length - reports.length} older report(s) of re-run specs`);
@@ -294,7 +294,7 @@ function hookScreenshotNames(failure) {
 const matchesPrefix = (stem, expected) => expected.length > 0 && stem.length > 0 && (expected.startsWith(stem) || stem.startsWith(expected));
 
 /** Cypress names failure screenshots `<suite> -- <test> (failed).png` inside a folder per spec file. */
-function findScreenshots(images, failure) {
+function findScreenshots(images, failure, screenshotsDir) {
   const specName = path.basename(failure.file);
   const expected = normalise([...failure.path, failure.title].join(' -- '));
   const hookNames = hookScreenshotNames(failure);
@@ -310,7 +310,7 @@ function findScreenshots(images, failure) {
       );
       return [expected, ...hookNames].some((name) => matchesPrefix(stem, name));
     })
-    .map((image) => ({ name: path.relative(SCREENSHOTS_DIR, image), dataUri: `data:image/png;base64,${fs.readFileSync(image).toString('base64')}` }));
+    .map((image) => ({ name: path.relative(screenshotsDir, image), dataUri: `data:image/png;base64,${fs.readFileSync(image).toString('base64')}` }));
 }
 
 // ---------------------------------------------------------------------------
@@ -447,8 +447,8 @@ function formatDuration(ms) {
   return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`;
 }
 
-function buildFailures(specs, environment) {
-  const images = findImages(SCREENSHOTS_DIR);
+function buildFailures(specs, environment, screenshotsDir) {
+  const images = findImages(screenshotsDir);
   return specs.flatMap((spec) =>
     spec.checks
       .filter((check) => check.status === 'failed')
@@ -462,7 +462,7 @@ function buildFailures(specs, environment) {
           bugs: check.effectiveReq.bugs || [],
           timestamp: check.result.startedAt || '',
           duration: formatDuration(check.result.duration),
-          screenshots: findScreenshots(images, failure),
+          screenshots: findScreenshots(images, failure, screenshotsDir),
         };
       }),
   );
@@ -540,9 +540,13 @@ function buildMetadata(runtime) {
   };
 }
 
-function buildModel() {
+/**
+ * The report model of one local run. The paths default to the command-line flags; the dashboard passes the folders of
+ * an archived run (see local-runs-lib.js).
+ */
+function buildModel({ reportsDir = REPORTS_DIR, screenshotsDir = SCREENSHOTS_DIR } = {}) {
   const staticSpecs = parseStaticSpecs();
-  const runtime = readRuntimeResults();
+  const runtime = readRuntimeResults(reportsDir);
   const executedFiles = new Set([...runtime.tests.values()].map((test) => test.file));
   const files = executedFiles.size ? [...executedFiles] : [...staticSpecs.keys()];
   const specs = files.map((file) => buildSpec(file, joinChecks(file, staticSpecs.get(file) || [], runtime))).sort(compareSpecs);
@@ -555,7 +559,7 @@ function buildModel() {
     meta: metadata.meta,
     coverage: buildCoverage(specs),
     specs,
-    failures: buildFailures(specs, metadata.environmentLabel),
+    failures: buildFailures(specs, metadata.environmentLabel, screenshotsDir),
     reportCount: runtime.reportCount,
   };
 }

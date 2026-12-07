@@ -5,12 +5,16 @@
  * Presents current failures from the flaky-test ledger and lets you
  * interactively suppress or unsuppress them via arrow-key navigation.
  *
+ * A test suppression is written into the test's spec as `req({ suppressed })`,
+ * next to the bug it points at; review the spec diff and commit it. Whole CI
+ * runs excluded from the statistics are written to excluded-runs.json.
+ *
  * Usage:
  *   node scripts/manage-flaky-suppressions.js
  *   node scripts/manage-flaky-suppressions.js --add          (show unsuppressed failures to suppress)
  *   node scripts/manage-flaky-suppressions.js --remove       (show current suppressions to remove)
- *   node scripts/manage-flaky-suppressions.js --add-runs     (select compromised runs to suppress)
- *   node scripts/manage-flaky-suppressions.js --remove-runs  (remove existing run suppressions)
+ *   node scripts/manage-flaky-suppressions.js --exclude-runs  (select compromised runs to exclude)
+ *   node scripts/manage-flaky-suppressions.js --restore-runs  (remove existing excluded runs)
  *   node scripts/manage-flaky-suppressions.js --review       (review all — add/remove/expire)
  *
  * In consoles that don't support cursor/clear ANSI sequences (e.g. some IDE
@@ -25,7 +29,7 @@ const readline = require('readline');
 
 const { aggregateFailures, loadSuppressions, partitionBySuppressions, classify } = require('./analyze-flaky-tests');
 const { readLedger } = require('./ledger-lib');
-const { loadSuppressionsFile, saveSuppressionsFile, todayIso, expiryFromDays, withoutIndices, addTestSuppressions, addRunSuppressions: appendRunSuppressions, withLiveFailure } = require('./flaky-suppressions-lib');
+const { loadExcludedRunsFile, saveExcludedRunsFile, todayIso, expiryFromDays, withoutIndices, parseBugIds, suppressTests, unsuppressTests, addExcludedRuns: appendRunSuppressions, withLiveFailure } = require('./flaky-suppressions-lib');
 
 // --- ANSI helpers ---
 const ESC = '\x1b[';
@@ -114,8 +118,8 @@ function formatRun(run, idx, totalRuns) {
   return `${DIM}#${num}${RESET} ${date} ${CYAN}${branch}${RESET}@${DIM}${commit}${RESET} (${env}${build}) ${GREEN}${passed}✓${RESET} ${failColour}${failed}✗${RESET}/${total}`;
 }
 
-function formatRunSuppression(entry) {
-  const added = entry.suppressedAt ? `  ${DIM}added ${entry.suppressedAt}${RESET}` : '';
+function formatExcludedRun(entry) {
+  const added = entry.excludedAt ? `  ${DIM}added ${entry.excludedAt}${RESET}` : '';
   const build = entry.buildId ? `, build ${entry.buildId}` : '';
   const branch = entry.branch ? `${entry.branch}, ` : '';
   const runDate = entry.runDate ? `  ${DIM}run ${entry.runDate} (${branch}${entry.env || 'N/A'}${build})${RESET}` : '';
@@ -304,24 +308,28 @@ function interactiveSelect(items, renderItem, { title, hint = 'select items that
 // --- Commands ---
 
 /**
- * Today's date as `YYYY-MM-DD` (UTC). The only clock read in this module.
- */
-/**
- * Prompt for the ticket, reason and expiry shared by every selected suppression.
+ * Prompt for the bug ids, reason and expiry shared by every selected suppression. The bug ids go into the tests'
+ * req({ bugs }); a test that already names its bug needs none.
  * @param {string} today ISO date used as the expiry base.
- * @returns {Promise<{ticket: string, reason: string, expiresAt: string|null}>}
+ * @returns {Promise<{bugs: string[], reason: string, expiresAt: string|null}>}
  */
 async function promptSuppressionDetails(today) {
-  const ticket = await prompt('Ticket/Bug ID (e.g. BUG-UI-3, A65-1234)');
-  const reason = await prompt('Reason', 'Known issue under investigation');
-  const expiresIn = await prompt('Expires in days (empty = no expiry)', '');
-  return { ticket, reason, expiresAt: expiryFromDays(today, expiresIn) };
+  for (;;) {
+    try {
+      const bugs = parseBugIds(await prompt("Bug id(s) the failure is caused by (e.g. BUG-CART-001; empty = the test's own req bugs)", ''));
+      const reason = await prompt('Reason (empty = the bug description says it)', '');
+      const expiresIn = await prompt('Expires in days (empty = no expiry)', '30');
+      return { bugs, reason, expiresAt: expiryFromDays(today, expiresIn) };
+    } catch (error) {
+      console.log(`  ${RED}✕${RESET} ${error.message}`);
+    }
+  }
 }
 
 async function addSuppressions(runs) {
   const { testSuppressions, runCommits } = loadSuppressions();
 
-  // Exclude whole-run-suppressed runs (runSuppressions) before aggregating so
+  // Exclude whole-run-suppressed runs (excludedRuns) before aggregating so
   // failures that exist only because of a compromised run are not offered as
   // suppression candidates. Mirrors analyze-flaky-tests.js, which drops these
   // runs from every metric.
@@ -345,42 +353,44 @@ async function addSuppressions(runs) {
   const today = todayIso();
   const details = await promptSuppressionDetails(today);
 
-  const fileData = addTestSuppressions(
-    loadSuppressionsFile(),
-    indices.map((idx) => failures[idx].data),
-    { ...details, today },
-  );
-
-  saveSuppressionsFile(fileData);
-  console.log(`\n  ${GREEN}✓${RESET} Added ${indices.length} suppression(s) to flaky-suppressions.json\n`);
+  try {
+    const changed = suppressTests(
+      indices.map((idx) => failures[idx].data),
+      { ...details, today },
+    );
+    console.log(`\n  ${GREEN}✓${RESET} Suppressed ${indices.length} test(s) in ${changed.join(', ')}. Review the diff and commit it.\n`);
+  } catch (error) {
+    console.log(`\n  ${RED}✕${RESET} Nothing changed: ${error.message}\n`);
+  }
 }
 
 async function removeSuppressions(runs = []) {
-  const fileData = loadSuppressionsFile();
-  const { runCommits } = loadSuppressions();
+  const { testSuppressions, runCommits } = loadSuppressions();
   const failMap = aggregateFailures(runs.filter((r) => !runCommits.has(r.commit)));
 
-  if (fileData.suppressions.length === 0) {
+  if (testSuppressions.length === 0) {
     console.log(`\n  ${DIM}No suppressions to remove.${RESET}\n`);
     return;
   }
 
   console.log(`\n  ${BOLD}Remove Suppressions${RESET} — select entries to unsuppress\n`);
 
-  const indices = await interactiveSelect(fileData.suppressions, (item) => formatSuppression(withLiveFailure(item, failMap)), { title: 'Current suppressions', hint: 'select suppressions to remove', emptyMessage: 'No suppressions defined.' });
+  const indices = await interactiveSelect(testSuppressions, (item) => formatSuppression(withLiveFailure(item, failMap)), { title: 'Current suppressions', hint: 'select suppressions to remove', emptyMessage: 'No suppressions defined.' });
 
   if (indices.length === 0) {
     console.log(`  ${DIM}No selections made.${RESET}`);
     return;
   }
 
-  fileData.suppressions = withoutIndices(fileData.suppressions, indices);
-
-  saveSuppressionsFile(fileData);
-  console.log(`\n  ${GREEN}✓${RESET} Removed ${indices.length} suppression(s) from flaky-suppressions.json\n`);
+  try {
+    const changed = unsuppressTests(indices.map((idx) => testSuppressions[idx]));
+    console.log(`\n  ${GREEN}✓${RESET} Removed ${indices.length} suppression(s) from ${changed.join(', ')}. The req bugs stay until the bug is fixed.\n`);
+  } catch (error) {
+    console.log(`\n  ${RED}✕${RESET} Nothing changed: ${error.message}\n`);
+  }
 }
 
-async function addRunSuppressions(runs) {
+async function addExcludedRuns(runs) {
   console.log(`\n  ${BOLD}Suppress Runs${RESET} — select compromised runs to exclude from all stats\n`);
 
   // Hide runs that are already whole-run-suppressed so they are not offered as
@@ -407,45 +417,42 @@ async function addRunSuppressions(runs) {
   const today = todayIso();
 
   const { fileData, added, skipped } = appendRunSuppressions(
-    loadSuppressionsFile(),
+    loadExcludedRunsFile(),
     indices.map((idx) => displayed[idx]),
     { ticket, reason, today },
   );
   for (const { reason: why } of skipped) console.log(`  ${YELLOW}⚠${RESET}  Skipped run: ${why}`);
 
-  saveSuppressionsFile(fileData);
-  console.log(`\n  ${GREEN}✓${RESET} Added ${added.length} run suppression(s) to flaky-suppressions.json\n`);
+  saveExcludedRunsFile(fileData);
+  console.log(`\n  ${GREEN}✓${RESET} Added ${added.length} excluded run(s) to excluded-runs.json\n`);
 }
 
 async function removeRunSuppressions() {
-  const fileData = loadSuppressionsFile();
+  const fileData = loadExcludedRunsFile();
 
-  if (!fileData.runSuppressions || fileData.runSuppressions.length === 0) {
-    console.log(`\n  ${DIM}No run suppressions to remove.${RESET}\n`);
+  if (!fileData.excludedRuns || fileData.excludedRuns.length === 0) {
+    console.log(`\n  ${DIM}No excluded runs to remove.${RESET}\n`);
     return;
   }
 
   console.log(`\n  ${BOLD}Remove Run Suppressions${RESET} — select entries to restore\n`);
 
-  const indices = await interactiveSelect(fileData.runSuppressions, (entry) => formatRunSuppression(entry), { title: 'Current run suppressions', hint: 'select run suppressions to remove', emptyMessage: 'No run suppressions defined.' });
+  const indices = await interactiveSelect(fileData.excludedRuns, (entry) => formatExcludedRun(entry), { title: 'Current excluded runs', hint: 'select excluded runs to remove', emptyMessage: 'No excluded runs defined.' });
 
   if (indices.length === 0) {
     console.log(`  ${DIM}No selections made.${RESET}`);
     return;
   }
 
-  fileData.runSuppressions = withoutIndices(fileData.runSuppressions, indices);
+  fileData.excludedRuns = withoutIndices(fileData.excludedRuns, indices);
 
-  saveSuppressionsFile(fileData);
-  console.log(`\n  ${GREEN}✓${RESET} Removed ${indices.length} run suppression(s) from flaky-suppressions.json\n`);
+  saveExcludedRunsFile(fileData);
+  console.log(`\n  ${GREEN}✓${RESET} Removed ${indices.length} excluded run(s) from excluded-runs.json\n`);
 }
 
 async function reviewSuppressions(runs) {
-  const fileData = loadSuppressionsFile();
   const today = todayIso();
-
-  // Check for expired suppressions
-  const expired = fileData.suppressions.filter((s) => s.expiresAt && s.expiresAt < today);
+  const expired = loadSuppressions().testSuppressions.filter((s) => s.expiresAt && s.expiresAt < today);
 
   if (expired.length > 0) {
     console.log(`\n  ${YELLOW}⚠${RESET}  ${expired.length} suppression(s) have expired:\n`);
@@ -454,9 +461,12 @@ async function reviewSuppressions(runs) {
     }
     const action = await prompt('Remove expired? (y/n)', 'y');
     if (action.toLowerCase() === 'y') {
-      fileData.suppressions = fileData.suppressions.filter((s) => !s.expiresAt || s.expiresAt >= today);
-      saveSuppressionsFile(fileData);
-      console.log(`  ${GREEN}✓${RESET} Removed ${expired.length} expired suppression(s)\n`);
+      try {
+        unsuppressTests(expired);
+        console.log(`  ${GREEN}✓${RESET} Removed ${expired.length} expired suppression(s) from the specs\n`);
+      } catch (error) {
+        console.log(`  ${RED}✕${RESET} Nothing changed: ${error.message}\n`);
+      }
     }
   }
 
@@ -479,14 +489,14 @@ async function reviewSuppressions(runs) {
   console.log(`  Flaky (unsuppressed):   ${flaky.length}`);
   console.log('');
 
-  const action = await prompt('Action: (a)dd test suppressions, (r)emove test suppressions, (A)dd run suppressions, (R)emove run suppressions, (q)uit', 'q');
+  const action = await prompt('Action: (a)dd test suppressions, (r)emove test suppressions, (A)dd excluded runs, (R)emove excluded runs, (q)uit', 'q');
 
   if (action === 'a') {
     await addSuppressions(runs);
   } else if (action === 'r') {
     await removeSuppressions(runs);
   } else if (action === 'A') {
-    await addRunSuppressions(runs);
+    await addExcludedRuns(runs);
   } else if (action === 'R') {
     await removeRunSuppressions();
   }
@@ -496,8 +506,8 @@ async function reviewSuppressions(runs) {
 
 /** Resolve the run mode from CLI flags (first match wins, defaults to 'add'). */
 function resolveMode(argv) {
-  if (argv.includes('--remove-runs')) return 'remove-runs';
-  if (argv.includes('--add-runs')) return 'add-runs';
+  if (argv.includes('--restore-runs')) return 'restore-runs';
+  if (argv.includes('--exclude-runs')) return 'exclude-runs';
   if (argv.includes('--remove')) return 'remove';
   if (argv.includes('--review')) return 'review';
   return 'add';
@@ -517,7 +527,7 @@ async function main() {
     return;
   }
 
-  if (mode === 'remove-runs') {
+  if (mode === 'restore-runs') {
     await removeRunSuppressions();
     return;
   }
@@ -528,8 +538,8 @@ async function main() {
 
   if (mode === 'add') {
     await addSuppressions(runs);
-  } else if (mode === 'add-runs') {
-    await addRunSuppressions(runs);
+  } else if (mode === 'exclude-runs') {
+    await addExcludedRuns(runs);
   } else {
     await reviewSuppressions(runs);
   }

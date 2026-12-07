@@ -1,0 +1,5 @@
+{
+  "$schema": "./excluded-runs.schema.json",
+  "$comment": "Whole CI runs excluded from every flaky-test statistic, by commit SHA: use when an environment outage compromised a run. Test suppressions live in the specs as req({ suppressed }), next to the bug they point at.",
+  "excludedRuns": []
+}

@@ -2,8 +2,9 @@
 /**
  * Test dashboard, live: `npm run dashboard`.
  *
- * Serves the dashboard on http://127.0.0.1:4173 (PORT or --port to change it) and answers the actions that change
- * scripts/flaky-suppressions.json. Review and commit that file as with the interactive manager.
+ * Serves the dashboard on http://127.0.0.1:4173 (PORT or --port to change it) and answers the actions that suppress
+ * tests (in their specs' req) and exclude runs (in scripts/excluded-runs.json). Review and commit the changed
+ * files as with the interactive manager.
  *
  * The server listens on the loopback interface only. It also refuses requests whose Host header is not that address,
  * which blocks DNS-rebinding pages, and accepts only JSON bodies on POST, which a cross-site form cannot send without
@@ -17,7 +18,8 @@
  *   --port <n>   Port to listen on (default 4173, or PORT).
  *   --no-fetch   Read the last fetched ledger without contacting the remote (offline use).
  *
- * The page polls GET /api/local-version and reloads itself when a local run writes new results.
+ * The page polls GET /api/local-version and reloads itself when a local run writes new results. GET /api/model?localRun=<id>
+ * shows a saved local run, and POST /api/local-runs/remove deletes saved runs.
  */
 
 const fs = require('fs');
@@ -26,7 +28,12 @@ const path = require('path');
 const { buildDashboardModel, loadRuns, LOCAL_RUN, WORKSPACE } = require('./model');
 const { renderPage } = require('./page');
 const { actions, ROUTES, ActionError } = require('./actions');
-const { loadSuppressionsFile, saveSuppressionsFile, todayIso, SUPPRESSIONS_PATH } = require('../flaky-suppressions-lib');
+const { loadExcludedRunsFile, saveExcludedRunsFile, todayIso, suppressTests, unsuppressTests, extendTests, EXCLUDED_RUNS_PATH } = require('../flaky-suppressions-lib');
+const { loadSpecSuppressions } = require('../spec-suppressions-lib');
+const localRuns = require('../local-runs-lib');
+
+// Spec edits the actions make; tests pass fakes.
+const SPEC_EDITS = { suppress: suppressTests, unsuppress: unsuppressTests, extend: extendTests, current: loadSpecSuppressions };
 
 const HOST = '127.0.0.1';
 const MAX_BODY_BYTES = 64 * 1024;
@@ -96,16 +103,16 @@ function localResultsVersion(paths = LOCAL_RUN.watch.map((entry) => path.join(WO
  * Create the request handler. The ledger is read once and cached, since fetching it is the slow part; `POST
  * /api/refresh` fetches it again. Everything else is re-read on every request, so edits made outside the dashboard
  * show up on reload.
- * @param {{ port: number, fetch?: boolean, suppressionsPath?: string, loadLedger?: Function, buildModel?: Function, localVersion?: Function }} options
+ * @param {{ port: number, fetch?: boolean, excludedRunsPath?: string, loadLedger?: Function, buildModel?: Function, localVersion?: Function, specs?: object, removeLocalRuns?: Function }} options
  */
-function createHandler({ port, fetch = true, suppressionsPath = SUPPRESSIONS_PATH, loadLedger = loadRuns, buildModel = buildDashboardModel, localVersion = localResultsVersion }) {
+function createHandler({ port, fetch = true, excludedRunsPath = EXCLUDED_RUNS_PATH, loadLedger = loadRuns, buildModel = buildDashboardModel, localVersion = localResultsVersion, specs = SPEC_EDITS, removeLocalRuns = localRuns.deleteLocalRuns }) {
   const allowedHosts = new Set([`${HOST}:${port}`, `localhost:${port}`]);
   let ledger = null;
   const currentLedger = (refetch = false) => {
     if (!ledger || refetch) ledger = loadLedger({ fetch });
     return ledger;
   };
-  const model = () => buildModel({ ...currentLedger(), suppressionsPath });
+  const model = (localRunId = null) => buildModel({ ...currentLedger(), excludedRunsPath, localRunId });
 
   return async function handle(req, res) {
     try {
@@ -113,7 +120,14 @@ function createHandler({ port, fetch = true, suppressionsPath = SUPPRESSIONS_PAT
       const { pathname } = new URL(req.url, `http://${HOST}:${port}`);
 
       if (req.method === 'GET' && pathname === '/') return send(res, 200, renderPage({ mode: 'live' }), 'text/html; charset=utf-8');
-      if (req.method === 'GET' && pathname === '/api/model') return send(res, 200, model());
+      if (req.method === 'GET' && pathname === '/api/model') {
+        try {
+          return send(res, 200, model(new URL(req.url, `http://${HOST}:${port}`).searchParams.get('localRun')));
+        } catch (error) {
+          if (error.code === 'not-found') return send(res, 404, { error: error.message });
+          throw error;
+        }
+      }
       if (req.method === 'GET' && pathname === '/api/local-version') return send(res, 200, { version: localVersion() });
       if (req.method !== 'POST') return send(res, 404, { error: 'Not found.' });
 
@@ -125,11 +139,24 @@ function createHandler({ port, fetch = true, suppressionsPath = SUPPRESSIONS_PAT
         return send(res, 200, model());
       }
 
+      if (pathname === '/api/local-runs/remove') {
+        const ids = Array.isArray(body.ids) ? body.ids : [];
+        if (ids.length === 0) return send(res, 400, { error: '"ids" must be a non-empty list.' });
+        let deleted;
+        try {
+          deleted = removeLocalRuns(ids);
+        } catch (error) {
+          return send(res, 409, { error: `${error.message} Refresh and try again.` });
+        }
+        return send(res, 200, { message: `Deleted ${deleted.length} saved local run(s).`, model: model() });
+      }
+
       const action = actions[ROUTES[pathname]];
       if (!action) return send(res, 404, { error: 'Not found.' });
-      const result = action(loadSuppressionsFile(suppressionsPath), body, { runs: currentLedger().runs, today: todayIso() });
-      saveSuppressionsFile(result.fileData, suppressionsPath);
-      return send(res, 200, { message: `${result.message} Review and commit scripts/flaky-suppressions.json.`, model: model() });
+      const result = action(loadExcludedRunsFile(excludedRunsPath), body, { runs: currentLedger().runs, today: todayIso(), specs });
+      if (result.fileData) saveExcludedRunsFile(result.fileData, excludedRunsPath);
+      const changed = result.fileData ? [path.relative(WORKSPACE, excludedRunsPath)] : result.changed || [];
+      return send(res, 200, { message: `${result.message} Review and commit ${changed.join(', ')}.`, model: model() });
     } catch (error) {
       if (error instanceof ActionError) return send(res, error.status, { error: error.message });
       console.error(error);
@@ -150,7 +177,7 @@ function main() {
   server.listen(port, HOST, () => {
     console.log(`\nTest dashboard: http://${HOST}:${port}`);
     console.log(`  Ledger: ${fetch ? 'fetched from origin on first load and on Refresh' : 'last fetched copy (--no-fetch)'}`);
-    console.log('  Suppression changes are written to scripts/flaky-suppressions.json; review and commit them.');
+    console.log('  Test suppressions are written to the specs, excluded runs to scripts/excluded-runs.json; review and commit them.');
     console.log('  Press Ctrl+C to stop.\n');
   });
 }

@@ -193,24 +193,30 @@ back to all runs so the report is never empty.
 
 Known or reviewed failures can be suppressed from the actionable report sections so the report stays focused on real
 regressions. Test suppressions move matching failures to a dedicated section at the bottom of
-`reports/flaky-tests.md`. Run suppressions exclude compromised CI runs from all analysis stats.
+`reports/flaky-tests.md`. Excluded runs exclude compromised CI runs from all analysis stats.
 
 **Why suppress** — a failure linked to a tracked ticket (backend bug, environment instability, pending feature) clutters
 the "Action Required" and "Flaky" sections. Suppressing it signals "reviewed, not actionable right now" without losing
 visibility.
 
-**File** — `scripts/flaky-suppressions.json`. Test entries live in `suppressions`; run entries live in
-`runSuppressions`.
+**Test suppression** — lives in the spec, in the `req` of the test or block it masks, with the bugs that explain it:
 
-**Test suppression** — identifies a failure by `file` + `it` (+ optional `context`) and carries `reason`, `ticket`,
-optional `lastFailedAt`, `lastBranch`, `env`, `lastCommit`, and `expiresAt` metadata.
+```js
+it('Cart.STANDARD: Then the total is shown', { req: { bugs: ['BUG-CART-002'], suppressed: { since: '2026-12-07', until: '2027-01-06', reason: 'Backend rounding bug' } } }, () => {
+```
 
-**Run suppression** — identifies a compromised ledger run by `commit` and carries `runDate`, `branch`, `env`, `buildId`,
-`reason`, `ticket`, and `suppressedAt`. Analysis removes matching runs before aggregating failures, pass rate, run
+`since` is required, `until` and `reason` are optional, and `bugs` is required in the same `req`; `verify-req-config`
+checks all of it. A suppression on a `describe` or `context` covers every test inside it; the dashboard and the commands edit
+only a test's own `req`, so change a block's suppression in the spec. Keeping it in the spec means
+it is reviewed with the code, moves with the test, and cannot outlive the test it masks.
+
+**Excluded run** — lives in `excludedRuns` of `scripts/excluded-runs.json`, because a run is not a test. It
+identifies a compromised ledger run by `commit` and carries `runDate`, `branch`, `env`, `buildId`,
+`reason`, `ticket`, and `excludedAt`. Analysis removes matching runs before aggregating failures, pass rate, run
 history, action-required signals, and flaky classification. Use this for whole-run incidents such as CI outages or
 environment failures, not for individual test bugs.
 
-**Auto-expiry** — test entries with an `expiresAt` date keep historical failures suppressed while the issue does not
+**Auto-expiry** — test suppressions with an `until` date keep historical failures suppressed while the issue does not
 recur. If the test fails again after that date, the suppression lapses and all occurrences resurface in the main report.
 
 **Bypass** — `node scripts/analyze-flaky-tests.js --no-suppress` shows the full unfiltered report.
@@ -218,51 +224,39 @@ recur. If the test fails again after that date, the suppression lapses and all o
 ### Interactive CLI
 
 ```bash
-# Add test suppressions — shows unsuppressed failures, multi-select, prompts for ticket/reason/expiry
+# Add test suppressions — shows unsuppressed failures, multi-select, prompts for bug ids/reason/expiry, edits the specs
 npm run report:flaky:suppress
 
-# Remove test suppressions — shows current entries, multi-select to unsuppress
+# Remove test suppressions — shows the specs' suppressions, multi-select to remove (the bug links stay)
 npm run report:flaky:unsuppress
 
-# Add run suppressions — shows recent ledger runs, multi-select, prompts for incident/reason
-npm run report:flaky:suppress-run
+# Add excluded runs — shows recent ledger runs, multi-select, prompts for incident/reason
+npm run report:flaky:exclude-run
 
-# Remove run suppressions — shows current run entries, multi-select to restore
-npm run report:flaky:unsuppress-run
+# Remove excluded runs — shows current run entries, multi-select to restore
+npm run report:flaky:restore-run
 
-# Review — cleans expired test entries, shows status summary, offers test/run add/remove
+# Review — shows each suppression's status, offers to remove or extend them and to add or remove excluded runs
 npm run report:flaky:review
 ```
 
-Select tests or runs that share a common reason and ticket in one session. Run again for a different group.
+Select tests or runs that share a common reason and bugs in one session. Run again for a different group. The commands
+format the spec files they change; review the diff and commit it.
 
 ### Dashboard
 
-`npm run dashboard` does the same in a browser: select failing tests or CI runs, enter the ticket and reason, and
+`npm run dashboard` does the same in a browser: select failing tests or CI runs, enter the bug ids and reason, and
 remove or extend suppressions, each shown with its live status (active, expired, lapsed, or no longer failing). It
-writes the same entries to the same file. See [Test dashboard](dashboard.md).
+makes the same edits to the same files. See [Test dashboard](dashboard.md).
 
 ### Manual editing
 
-Add entries directly to the existing `scripts/flaky-suppressions.json` arrays:
+Edit the spec's `req` for a test suppression, as shown above. Add excluded runs to the `excludedRuns` array of
+`scripts/excluded-runs.json`:
 
 ```json
 {
-  "suppressions": [
-    {
-      "file": "module.submodule.api.spec.js",
-      "it": "Module.SubModule.GET: Then return a 200 status code and data",
-      "reason": "Backend endpoint intermittent 500",
-      "ticket": "BUG-API-12",
-      "suppressedAt": "2026-07-14",
-      "lastFailedAt": "2026-07-14",
-      "lastBranch": "main",
-      "env": "qa",
-      "lastCommit": "f84924c",
-      "expiresAt": "2026-08-14"
-    }
-  ],
-  "runSuppressions": [
+  "excludedRuns": [
     {
       "commit": "f84924c",
       "runDate": "2026-07-15",
@@ -270,13 +264,36 @@ Add entries directly to the existing `scripts/flaky-suppressions.json` arrays:
       "env": "qa",
       "reason": "CI environment outage — run not representative",
       "ticket": "OPS-42",
-      "suppressedAt": "2026-07-15"
+      "excludedAt": "2026-07-15"
     }
   ]
 }
 ```
 
-The schema (`scripts/flaky-suppressions.schema.json`) provides IDE validation.
+The schema (`scripts/excluded-runs.schema.json`) provides IDE validation.
+
+### Migrating from flaky-suppressions.json
+
+Earlier versions kept both kinds in `scripts/flaky-suppressions.json`. Nothing reads that file any more, so while it
+exists `npm run check:references`, `npm run report:flaky`, and the dashboard fail with a pointer to the migration.
+
+The migration script removes itself: once nothing is left to move, it deletes `scripts/migrate-flaky-suppressions.js`,
+its test, and the `report:flaky:migrate` npm script.
+
+- With the setup CLI there is nothing to do. Every setup and update runs the migration and removes it. An update made
+  before `npm install` keeps the old file and tells you to run `npm install` and then the command below.
+- With a copy of the whole repository, run the command once after copying, whether or not you have the old file:
+
+```bash
+npm run report:flaky:migrate -- --dry-run   # show what would move, change nothing
+npm run report:flaky:migrate                # move it, delete the old file and its schema, then remove the migration
+```
+
+Each test suppression becomes `req({ bugs, suppressed })` on its test, matched by file, title, and context as the old
+report matched it. Its ticket becomes `bugs` when it is a tracker URL or a `BUG-…` id, or a URL built from `ticketUrl`
+in `scripts/dashboard/config.json` (or `DASHBOARD_TICKET_URL`). Each excluded run moves to `scripts/excluded-runs.json`.
+An entry the script cannot place stays in the old file with the reason printed: fix it in the spec by hand, delete it
+from the file, and run the script again; the migration removes itself only when the old file is gone.
 
 ## Report sections
 

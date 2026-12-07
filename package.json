@@ -39,6 +39,8 @@
     "lint": "eslint . --format stylish --fix",
     "test:rules": "node --test eslint-plugin-custom-rules/__tests__",
     "validate": "node scripts/validate-guidance.js",
+    "check:references": "node scripts/check-references.js",
+    "local-runs": "node scripts/local-runs.js",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "hooks:setup": "node scripts/setup-git-hooks.js",
@@ -54,13 +56,15 @@
     "report:flaky:dev": "node scripts/analyze-flaky-tests.js --env dev --output reports/flaky-tests-dev.md",
     "report:flaky:suppress": "node scripts/manage-flaky-suppressions.js --add",
     "report:flaky:unsuppress": "node scripts/manage-flaky-suppressions.js --remove",
-    "report:flaky:suppress-run": "node scripts/manage-flaky-suppressions.js --add-runs",
-    "report:flaky:unsuppress-run": "node scripts/manage-flaky-suppressions.js --remove-runs",
+    "report:flaky:exclude-run": "node scripts/manage-flaky-suppressions.js --exclude-runs",
+    "report:flaky:restore-run": "node scripts/manage-flaky-suppressions.js --restore-runs",
+    "report:flaky:migrate": "node scripts/migrate-flaky-suppressions.js",
     "report:flaky:review": "node scripts/manage-flaky-suppressions.js --review",
     "report:signoff": "node scripts/generate-signoff-report.js",
     "dashboard": "node scripts/dashboard/server.js",
     "dashboard:build": "node scripts/dashboard/build.js",
     "dashboard:summary": "node scripts/dashboard/summary.js",
+    "mcp": "node mcp/server.js",
     "test:scripts": "node --test scripts/__tests__"
   },
   "private": false,
@@ -89,6 +93,7 @@
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.7",
     "@eslint/js": "^10.0.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/node": "^26.6.11",
     "cross-env": "^10.1.0",
     "cypress": "^16.5.0",
@@ -100,7 +105,8 @@
     "espree": "^11.2.0",
     "glob": "^15.0.0",
     "mochawesome": "^8.1.1",
-    "prettier": "^3.10.2"
+    "prettier": "^3.10.2",
+    "zod": "^4.6.7"
   },
   "overrides": {
     "diff": "^8.0.4",
