@@ -242,6 +242,8 @@ function isExcludedFromUpdate(relPath) {
   // README images and logos: the template's own showcase, not part of a project.
   if (normalized.startsWith('assets/')) return true;
   if (normalized === '.github/workflows/cli-tests.yml') return true;
+  // The template's own sponsor button: a generated project is not funded by its author.
+  if (normalized === '.github/FUNDING.yml') return true;
 
   // Preserve user credentials but keep the example file up to date.
   return /^cypress\/sensitive-data\//.test(normalized) && !normalized.endsWith('env-users.example.json');
