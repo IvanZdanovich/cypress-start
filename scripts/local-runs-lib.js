@@ -2,7 +2,7 @@
  * Saved local runs: every local test run is copied into its own folder, so the dashboard can show any of them and not
  * only the latest. CI runs are not saved here; they have the ledger.
  *
- *   <root>/<id>/run.json      when, where and how the run went: { id, startedAt, finishedAt, branch, commit, env, stats }
+ *   <root>/<id>/run.json      when, where and how the run went: { id, startedAt, finishedAt, branch, commit, env, browser, stats }
  *   <root>/<id>/<results>     the run's own report and screenshot files, at the same relative paths as in the workspace
  *
  * Only files written since the run started are copied, so reports and screenshots left over from earlier runs stay out.
@@ -91,6 +91,16 @@ function listLocalRuns(cwd = WORKSPACE) {
     .toSorted((a, b) => b.id.localeCompare(a.id));
 }
 
+/**
+ * The saved run that wrote results started at `startedAt`: the newest run whose start and finish enclose it. The
+ * sign-off report reads the run's environment and browser from it.
+ */
+function runAt(startedAt, cwd = WORKSPACE) {
+  const at = Date.parse(startedAt);
+  if (Number.isNaN(at)) return null;
+  return listLocalRuns(cwd).find((run) => Date.parse(run.startedAt) - START_SLACK_MS <= at && at <= Date.parse(run.finishedAt) + START_SLACK_MS) || null;
+}
+
 /** The folder of a saved run, refusing an id that is not one. */
 function runDirectory(id, cwd = WORKSPACE) {
   if (!ID_PATTERN.test(String(id || ''))) throw new Error(`Not a saved run id: ${id}`);
@@ -124,10 +134,10 @@ function pruneLocalRuns(keep, cwd = WORKSPACE) {
 
 /**
  * Save the results written since `startedAt` as a new run, then delete the oldest runs beyond the kept count.
- * @param {{ startedAt: number, env?: string, stats?: object, cwd?: string, keep?: number, now?: Date }} options
+ * @param {{ startedAt: number, env?: string, browser?: string, stats?: object, cwd?: string, keep?: number, now?: Date }} options
  * @returns {string|null} The new run's id, or null when the run wrote no results.
  */
-function archiveLocalRun({ startedAt, env = '', stats = null, cwd = WORKSPACE, keep = keptRuns(cwd), now = new Date() }) {
+function archiveLocalRun({ startedAt, env = '', browser = '', stats = null, cwd = WORKSPACE, keep = keptRuns(cwd), now = new Date() }) {
   const sources = LAYOUT.results.map((entry) => path.join(cwd, entry));
   const files = sources.flatMap((source) => changedFiles(source, startedAt));
   if (files.length === 0) return null;
@@ -146,10 +156,10 @@ function archiveLocalRun({ startedAt, env = '', stats = null, cwd = WORKSPACE, k
       fs.copyFileSync(file, copy);
     }
   }
-  const meta = { id, startedAt: new Date(startedAt).toISOString(), finishedAt: now.toISOString(), branch, commit, env, stats };
+  const meta = { id, startedAt: new Date(startedAt).toISOString(), finishedAt: now.toISOString(), branch, commit, env, browser, stats };
   fs.writeFileSync(path.join(target, 'run.json'), `${JSON.stringify(meta, null, 2)}\n`);
   pruneLocalRuns(keep, cwd);
   return id;
 }
 
-module.exports = { archiveLocalRun, listLocalRuns, runSources, deleteLocalRuns, pruneLocalRuns, archivingEnabled, keptRuns, LAYOUT, ID_PATTERN };
+module.exports = { archiveLocalRun, listLocalRuns, runAt, runSources, deleteLocalRuns, pruneLocalRuns, archivingEnabled, keptRuns, LAYOUT, ID_PATTERN };

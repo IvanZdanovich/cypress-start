@@ -149,7 +149,7 @@ Each run also shows:
 ## Local runs tab
 
 Every local run is saved when it ends, in its own folder under `cypress/reports/local-runs/` (git-ignored): its
-mochawesome reports, its screenshots, and a `run.json` with its start, branch, commit, environment, and counts. The
+mochawesome reports, its screenshots, and a `run.json` with its start, branch, commit, environment, browser, and counts. The
 tab opens on the newest run; pick another in **Saved run**. The newest `localRunsKept` runs (20 by default) are kept.
 Runs are not saved in CI (`CI=true`) or with `LOCAL_RUN_ARCHIVE=off`; `npm run test:parallel` saves the whole parallel
 run once at the end.

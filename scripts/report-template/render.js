@@ -53,6 +53,11 @@ function needsManual(status) {
   return status !== 'passed';
 }
 
+/** A suppression as one line: `suppressed since 2026-12-01 until 2027-01-01: reason`. */
+function suppressionText(suppressed) {
+  return `suppressed since ${suppressed.since}${suppressed.until ? ` until ${suppressed.until}` : ''}${suppressed.reason ? `: ${suppressed.reason}` : ''}`;
+}
+
 function reqSummary(req) {
   if (!req) return '';
   const parts = [];
@@ -60,6 +65,7 @@ function reqSummary(req) {
   if (req.bugs?.length) parts.push(`bugs: ${req.bugs.join(', ')}`);
   if (req.preconditions?.length) parts.push(`preconditions: ${req.preconditions.join('; ')}`);
   if (req.note) parts.push(`note: ${req.note}`);
+  if (req.suppressed) parts.push(suppressionText(req.suppressed));
   return parts.length ? ` <span class="req">[${escapeHtml(parts.join(' | '))}]</span>` : '';
 }
 
@@ -147,6 +153,7 @@ function renderFailure(failure) {
   <dl class="meta">
     <dt>Environment</dt><dd>${escapeHtml(failure.environment)}</dd>
     <dt>Requirement refs / bugs</dt><dd>${renderIdentifiers(failure.refs, failure.bugs || []) || '—'}</dd>
+    ${failure.suppressed ? `<dt>Known failure</dt><dd>${escapeHtml(suppressionText(failure.suppressed))}</dd>` : ''}
     <dt>Timestamp</dt><dd>${escapeHtml(formatTimestamp(failure.timestamp) || '—')}</dd>
     <dt>Duration</dt><dd>${escapeHtml(failure.duration)}</dd>
   </dl>

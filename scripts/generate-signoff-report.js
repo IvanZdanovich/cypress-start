@@ -27,6 +27,7 @@ const espree = require('espree');
 const { gitExecFileSync } = require('./git-exec-lib');
 const { gitMeta, ciBuildId } = require('./collect-test-results');
 const { renderReport, formatTimestamp } = require('./report-template/render');
+const localRuns = require('./local-runs-lib');
 
 const WORKSPACE = path.resolve(__dirname, '..');
 const args = process.argv.slice(2);
@@ -460,6 +461,8 @@ function buildFailures(specs, environment, screenshotsDir) {
           environment,
           refs: check.effectiveReq.refs || [],
           bugs: check.effectiveReq.bugs || [],
+          // A known failure: the dashboard leaves it out of the statistics, and the report says so next to the error.
+          suppressed: check.effectiveReq.suppressed || null,
           timestamp: check.result.startedAt || '',
           duration: formatDuration(check.result.duration),
           screenshots: findScreenshots(images, failure, screenshotsDir),
@@ -516,12 +519,18 @@ function reportFileName({ environment, browser, branch, commit, started }) {
   return `${[APP.name, 'signoff-report', environment, browser, branch, commit, build, executed].map(fileNamePart).join('_')}.html`;
 }
 
-function buildMetadata(runtime) {
+/**
+ * Where the reported run ran. A saved local run recorded its environment and browser (the dashboard passes it; a
+ * report from the workspace finds it by start time), so the report agrees with the dashboard whatever the shell that
+ * writes the report has set. CI saves no local run, and there TARGET_ENV and BROWSER name them.
+ */
+function buildMetadata(runtime, run = null) {
   const generatedAt = new Date();
   const { branch, commit } = gitMeta();
   const started = runtime.starts.sort()[0];
-  const environment = process.env.TARGET_ENV || 'unknown';
-  const browser = process.env.BROWSER || 'unknown';
+  const saved = run || (started ? localRuns.runAt(started) : null);
+  const environment = saved?.env || process.env.TARGET_ENV || 'unknown';
+  const browser = saved?.browser || process.env.BROWSER || 'unknown';
   return {
     reportId: `${commit}-${generatedAt.getTime()}`,
     fileName: reportFileName({ environment, browser, branch, commit: (process.env.BUILD_SOURCEVERSION || process.env.GITHUB_SHA || '').slice(0, 7) || commit, started }),
@@ -544,13 +553,13 @@ function buildMetadata(runtime) {
  * The report model of one local run. The paths default to the command-line flags; the dashboard passes the folders of
  * an archived run (see local-runs-lib.js).
  */
-function buildModel({ reportsDir = REPORTS_DIR, screenshotsDir = SCREENSHOTS_DIR } = {}) {
+function buildModel({ reportsDir = REPORTS_DIR, screenshotsDir = SCREENSHOTS_DIR, run = null } = {}) {
   const staticSpecs = parseStaticSpecs();
   const runtime = readRuntimeResults(reportsDir);
   const executedFiles = new Set([...runtime.tests.values()].map((test) => test.file));
   const files = executedFiles.size ? [...executedFiles] : [...staticSpecs.keys()];
   const specs = files.map((file) => buildSpec(file, joinChecks(file, staticSpecs.get(file) || [], runtime))).sort(compareSpecs);
-  const metadata = buildMetadata(runtime);
+  const metadata = buildMetadata(runtime, run);
   return {
     title: `${APP.name} Sign-off Report`,
     app: APP,
@@ -580,7 +589,7 @@ async function main() {
   console.log(`  Report written:  ${path.relative(WORKSPACE, htmlPath)}\n`);
 }
 
-module.exports = { buildModel, parseStaticSpecs, effectiveReq, highestPriority, PRIORITY_RANK };
+module.exports = { buildModel, parseStaticSpecs, effectiveReq, highestPriority, PRIORITY_RANK, DEFAULT_PRIORITY };
 
 if (require.main === module) {
   main().catch((error) => {

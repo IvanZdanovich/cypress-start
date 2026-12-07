@@ -64,6 +64,16 @@ function currentLocations(files, ids, cwd) {
   return found;
 }
 
+// The history pass costs the most and changes only with HEAD, while the dashboard rebuilds the model
+// on every refresh: keep the last pass's output, keyed by the checkout, HEAD, and the directories read.
+let lastHistory = { key: null, log: '' };
+
+function specHistory(roots, cwd) {
+  const key = [cwd, git(['rev-parse', 'HEAD'], cwd).trim(), ...roots].join('\n');
+  if (lastHistory.key !== key) lastHistory = { key, log: git(['log', '--reverse', '--format=@@@commit %h %as', '-p', '--unified=0', '--no-color', '--no-ext-diff', '--', ...roots], cwd) };
+  return lastHistory.log;
+}
+
 /**
  * @param {{ files: string[], ids: string[], cwd: string, today: string }} options Spec files relative to `cwd`.
  * @returns {{ refs: Map<string, { file: string, line: number, date: string, commit: string|null }>, error: string|null }}
@@ -79,7 +89,7 @@ function referenceDates({ files, ids, cwd, today }) {
     }
     // Every directory that holds a spec today, so references in renamed or deleted files still count from their start.
     const roots = [...new Set(files.map((file) => file.split('/').slice(0, 2).join('/')))];
-    history = firstAdded(git(['log', '--reverse', '--format=@@@commit %h %as', '-p', '--unified=0', '--no-color', '--no-ext-diff', '--', ...roots], cwd), ids);
+    history = firstAdded(specHistory(roots, cwd), ids);
   } catch {
     return { refs, error: 'Not a git checkout: the dates when bug references were added are unknown.' };
   }

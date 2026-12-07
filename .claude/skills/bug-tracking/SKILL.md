@@ -60,13 +60,13 @@ CLASSIFY_SEVERITY_BY_IMPACT — Classify `severity` by user impact with the four
 Without fixed levels, severity follows the author's feeling and triage order becomes random. The cost is arguing an edge case against the list.
 
 ```
-critical  app crash, data loss, security issue, or complete feature failure
-high      major feature broken, large user impact, no workaround
-medium    feature works with issues, workaround available
-low       cosmetic issue, minor inconvenience, or edge case
+Critical  app crash, data loss, security issue, or complete feature failure
+High      major feature broken, large user impact, no workaround
+Medium    feature works with issues, workaround available
+Low       cosmetic issue, minor inconvenience, or edge case
 ```
 
-MOVE_STATUS_FORWARD — Move `status` only forward: `open` (logged, pending review) → `resolved` (fixed in code) → `closed` (verified and test updated).
+MOVE_STATUS_FORWARD — Move `status` only forward: `Open` (logged, pending review) → `Resolved` (fixed in code) → `Closed` (verified and test updated).
 A backward move hides whether a fix was ever verified.
 
 PLACE_BUGS_ON_NEAREST_BLOCK — Place `req.bugs` on the affected `it`, or on the nearest shared `describe` or `context` when the bug affects every block in it.
@@ -88,8 +88,8 @@ A stale link outlives the defect, and the test keeps checking broken behaviour. 
 
 GIVE_ENTRY_ALL_FIELDS_CHECK — Confirm every entry holds all required fields, with `dateReported` as `YYYY-MM-DD`, `reproducible` boolean, and `endpoint` as `METHOD /path` or `null`.
 SHAPE_ID_AS_BUG_CONTEXT_CHECK — Verify every id matches `BUG-[CONTEXT]-[NUMBER]` and its context matches the test type.
-CLASSIFY_SEVERITY_BY_IMPACT_CHECK — Confirm every `severity` is `critical`, `high`, `medium`, or `low` and matches the level criteria.
-MOVE_STATUS_FORWARD_CHECK — Confirm every `status` is `open`, `resolved`, or `closed` and has only moved forward.
+CLASSIFY_SEVERITY_BY_IMPACT_CHECK — Confirm every `severity` is `Critical`, `High`, `Medium`, or `Low` and matches the level criteria.
+MOVE_STATUS_FORWARD_CHECK — Confirm every `status` is `Open`, `Resolved`, or `Closed` and has only moved forward.
 REFERENCE_BUGS_IN_REQ_CHECK — Verify every spec-facing bug is linked through `req.bugs` on the nearest affected block, and every link resolves to an entry or tracker URL.
 ASSERT_CURRENT_BEHAVIOUR_CHECK — Confirm each linked spec asserts actual behaviour, uses `failOnStatusCode: false` for error responses, and holds no inline bug TODO.
 REFERENCES_CHECK — Run `npm run check:references` and confirm it reports no problem.

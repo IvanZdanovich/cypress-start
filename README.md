@@ -17,6 +17,7 @@ project, or to add its lint rules, parallel runner, reports, and Claude Code ski
 
 - [Quick Start](#quick-start)
 - [Overview](#overview)
+- [See It in Action](#see-it-in-action)
 - [Project Structure](#project-structure)
 - [What Makes This Framework Different](#what-makes-this-framework-different)
 - [Features](#features)
@@ -124,6 +125,45 @@ The framework includes example tests for two public demo applications:
 
 ---
 
+## See It in Action
+
+The **test dashboard** (`npm run dashboard`) puts CI health, flaky tests, saved local runs, and the work plan on one
+page, in light and dark themes ([docs](docs/dashboard.md)).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/dashboard-overview-dark.png">
+  <img alt="Dashboard overview: pass rates, flaky result rate, latest CI and local runs, coverage, and open bugs" src="assets/dashboard-overview-light.png">
+</picture>
+
+<table>
+  <tr>
+    <th>Flaky tests: fail rate, history, errors, and suppression</th>
+    <th>Planning: work grouped by spec file and priority</th>
+  </tr>
+  <tr>
+    <td>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/dashboard-flaky-dark.png">
+        <img alt="Flaky tests tab with a failing test, its 40-run history, and grouped errors" src="assets/dashboard-flaky-light.png">
+      </picture>
+    </td>
+    <td>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/dashboard-plan-dark.png">
+        <img alt="Planning tab listing spec files with skipped checks and open bugs" src="assets/dashboard-plan-light.png">
+      </picture>
+    </td>
+  </tr>
+</table>
+
+The **sign-off report** (`npm run report:signoff`) turns the last run into a checklist for release sign-off: coverage,
+specs ordered by risk, failures with screenshots, and the bugs each check references
+([docs](docs/signoff-report.md)).
+
+<img alt="Sign-off report: run summary and coverage overview" src="assets/signoff-report.png">
+
+---
+
 ## Project Structure
 
 ```text
@@ -183,9 +223,6 @@ docs/                          # feature and convention docs
 - **Test dashboard:** One page to triage flaky tests and suppress them in the spec's `req`, investigate CI failures and
   the last 20 saved local runs with their screenshots and CI history, and plan work per spec file from coverage gaps,
   skipped checks, and open bugs; light and dark themes; live or as a read-only file ([docs](docs/dashboard.md)).
-- **MCP server for agents:** 27 tools let an agent such as Claude Code run tests, triage flaky tests, keep the bug
-  log, edit l10n and colours keys, run the checks, and write the reports; changes stay uncommitted
-  ([docs](docs/mcp.md)).
 - **Custom ESLint rules:** Enforce test structure and naming conventions ([docs](docs/eslint-custom-rules.md)).
 - **Pre-commit checks:** Sync, spec-path, and lint checks before every commit ([docs](docs/pre-commit-check.md)).
 - **CI/CD integration:** GitHub Actions workflow with test filtering, optional reports, and Docker support.
@@ -363,7 +400,6 @@ Per-type coverage commands and flaky-test suppression commands are described in
 | `npm run hooks:setup`                                                     | Install the pre-commit hook                                        |
 | `npm run test:rules`                                                      | Run the custom ESLint rule tests                                   |
 | `npm run validate`                                                        | Fail when docs or guidance cite a missing path, script, or command |
-| `npm run mcp`                                                             | Start the MCP server for agents ([docs](docs/mcp.md))              |
 
 ---
 
@@ -385,7 +421,6 @@ Per-type coverage commands and flaky-test suppression commands are described in
 - [Flaky test analysis](docs/flaky-test-analysis.md)
 - [Sign-off report](docs/signoff-report.md)
 - [Test dashboard](docs/dashboard.md)
-- [MCP server](docs/mcp.md)
 
 **Quality and standards:**
 

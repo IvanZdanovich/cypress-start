@@ -11,7 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 const { matchesSuppression } = require('./analyze-flaky-tests');
-const { setSuppression, removeSuppression, extendSuppression, editSpecs } = require('./spec-suppressions-lib');
+const { setSuppression, removeSuppression, extendSuppression, editSpecs, loadSpecSuppressions } = require('./spec-suppressions-lib');
 
 const EXCLUDED_RUNS_PATH = path.resolve(__dirname, 'excluded-runs.json');
 // Temporary, with migrate-flaky-suppressions.js: earlier versions kept test suppressions and excluded runs here.
@@ -154,7 +154,11 @@ function withLiveFailure(entry, failMap) {
   };
 }
 
+/** The spec edits the dashboard actions make, in one object so the server and the --json mode pass the same ones. */
+const SPEC_EDITS = { suppress: suppressTests, unsuppress: unsuppressTests, extend: extendTests, current: loadSpecSuppressions };
+
 module.exports = {
+  SPEC_EDITS,
   EXCLUDED_RUNS_PATH,
   LEGACY_SUPPRESSIONS_PATH,
   legacySuppressionsProblem,

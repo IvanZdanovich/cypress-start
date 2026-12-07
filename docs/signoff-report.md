@@ -25,7 +25,8 @@ The report is optional; in CI it is only built when the `generate_signoff_report
 4. **Scope** — when reports exist, only the executed spec files are included; with no reports every spec is listed as
    a blank checklist.
 5. **Metadata** — branch, commit and build come from the CI variables used by `collect-test-results.js` (Azure DevOps,
-   GitHub Actions, ...). `TARGET_ENV` and `BROWSER` fill the environment and platform.
+   GitHub Actions, ...). The environment and platform come from the saved local run the results belong to, so they
+   match the dashboard; in CI, which saves no local run, `TARGET_ENV` and `BROWSER` fill them.
 
 ## Report sections
 

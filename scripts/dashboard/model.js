@@ -25,15 +25,14 @@ const { gitExecFileSync } = require('../git-exec-lib');
 const insights = require('./insights');
 const { referenceDates } = require('./references');
 const { suppressionsFromSpecs } = require('../spec-suppressions-lib');
-const { referenceProblems, trackerTickets } = require('../bug-references-lib');
+const { referenceProblems, trackerTickets, OPEN_BUG } = require('../bug-references-lib');
+// The sign-off report's ranking, so the plan and the report order priorities alike; parsing happens only when called.
+const { PRIORITY_RANK, DEFAULT_PRIORITY } = require('../generate-signoff-report');
 const localRuns = require('../local-runs-lib');
 
 const WORKSPACE = path.resolve(__dirname, '../..');
 const BUG_LOG_PATH = path.join(WORKSPACE, 'bug-log/bug-log.json');
 const CONFIG_PATH = path.join(__dirname, 'config.json');
-const PRIORITY_RANK = { P1: 1, P2: 2, P3: 3 };
-const DEFAULT_PRIORITY = 'P2';
-const OPEN_BUG = /^(open|in progress|reopened|new)$/i;
 // How to produce the local run the dashboard reads; the only framework-specific text the page shows.
 const LOCAL_RUN = {
   commands: ['npm test', 'npm run test:parallel'],
@@ -632,7 +631,7 @@ function buildDashboardModel({ runs, ledgerError = null, excludedRunsPath = EXCL
     ledgerError,
     suppressionSources: { ...loadExcludedRunsFile(excludedRunsPath), suppressions: suppressionsFromSpecs(staticSpecs, signoff.effectiveReq) },
     legacyProblem: legacySuppressionsProblem(),
-    signoff: attempt('local run', () => quietly(() => signoff.buildModel(localRun ? localRuns.runSources(localRun.id) : {})), null),
+    signoff: attempt('local run', () => quietly(() => signoff.buildModel(localRun ? { ...localRuns.runSources(localRun.id), run: localRun } : {})), null),
     localRuns: saved,
     localRun,
     coverageResults: attempt(

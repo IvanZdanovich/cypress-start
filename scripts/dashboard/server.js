@@ -28,12 +28,8 @@ const path = require('path');
 const { buildDashboardModel, loadRuns, LOCAL_RUN, WORKSPACE } = require('./model');
 const { renderPage } = require('./page');
 const { actions, ROUTES, ActionError } = require('./actions');
-const { loadExcludedRunsFile, saveExcludedRunsFile, todayIso, suppressTests, unsuppressTests, extendTests, EXCLUDED_RUNS_PATH } = require('../flaky-suppressions-lib');
-const { loadSpecSuppressions } = require('../spec-suppressions-lib');
+const { loadExcludedRunsFile, saveExcludedRunsFile, todayIso, SPEC_EDITS, EXCLUDED_RUNS_PATH } = require('../flaky-suppressions-lib');
 const localRuns = require('../local-runs-lib');
-
-// Spec edits the actions make; tests pass fakes.
-const SPEC_EDITS = { suppress: suppressTests, unsuppress: unsuppressTests, extend: extendTests, current: loadSpecSuppressions };
 
 const HOST = '127.0.0.1';
 const MAX_BODY_BYTES = 64 * 1024;

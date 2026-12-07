@@ -26,7 +26,6 @@ const {
   syncTemplateFiles,
   deleteObsoleteFiles,
   finishFlakyMigration,
-  registerMcpServer,
   createSensitiveDataFilesFromExample,
   runNpmInstall,
   updateProject,
@@ -321,7 +320,6 @@ test('MANIFEST_FILE constant equals the expected filename', () => {
 });
 
 test('isSeedOnlyFile identifies the project-owned data files and nothing else', () => {
-  assert.equal(isSeedOnlyFile('.mcp.json'), true);
   assert.equal(isSeedOnlyFile('bug-log/bug-log.json'), true);
   assert.equal(isSeedOnlyFile('scripts/excluded-runs.json'), true);
   assert.equal(isSeedOnlyFile('scripts/thresholds.json'), true);
@@ -573,21 +571,6 @@ test('finishFlakyMigration removes the migration when there is nothing to migrat
     );
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(project, 'package.json'), 'utf8')).scripts, { test: 'x' });
     assert.equal(finishFlakyMigration(project), 'absent');
-  });
-});
-
-test('registerMcpServer adds the framework server to a project .mcp.json and keeps its other servers', async () => {
-  await withTmpCwd((tmp) => {
-    const project = path.join(tmp, 'project');
-    fs.mkdirSync(path.join(project, 'mcp'), { recursive: true });
-    fs.writeFileSync(path.join(project, 'mcp', 'server.js'), '');
-    fs.writeFileSync(path.join(project, '.mcp.json'), JSON.stringify({ mcpServers: { other: { command: 'x' } } }));
-
-    assert.equal(registerMcpServer(project), true);
-    const config = JSON.parse(fs.readFileSync(path.join(project, '.mcp.json'), 'utf8'));
-    assert.deepEqual(Object.keys(config.mcpServers), ['other', 'test-framework']);
-    assert.deepEqual(config.mcpServers['test-framework'], { command: 'node', args: ['mcp/server.js'] });
-    assert.equal(registerMcpServer(project), false);
   });
 });
 

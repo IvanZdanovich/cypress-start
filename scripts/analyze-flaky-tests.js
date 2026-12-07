@@ -309,20 +309,6 @@ function truncate(str, maxLen) {
 }
 
 /**
- * Does a single failure entry match any active suppression rule?
- * Mirrors matchesSuppression() but tolerates the `it`/`title` field variance
- * present in raw ledger failures (matchesSuppression assumes a normalised
- * aggregate). Used to drop suppressed failures from run-level counts.
- */
-function isFailureSuppressed(failure, suppressions) {
-  if (!suppressions || suppressions.length === 0) return false;
-  const file = failure.file || '';
-  const it = failure.it || failure.title || '';
-  const context = Array.isArray(failure.context) ? failure.context : [];
-  return suppressions.some((rule) => file.includes(rule.file) && it === rule.it && (!rule.context || context.join(' > ').includes(rule.context)));
-}
-
-/**
  * Count the failed spec files recorded in a run, excluding any whose test key
  * is effectively suppressed. `suppressedKeys` is the set of failure keys that
  * `partitionBySuppressions` routed to the suppressed bucket — a lapsed
@@ -943,7 +929,6 @@ module.exports = {
   matchesSuppression,
   partitionBySuppressions,
   failureKey,
-  isFailureSuppressed,
   countActiveFailures,
   countFailures,
   computeSummaryStats,

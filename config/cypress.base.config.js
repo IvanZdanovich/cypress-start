@@ -115,7 +115,7 @@ function setupLocalRunArchive(on, config) {
   });
   on('after:run', (results) => {
     const stats = results?.totalTests === undefined ? null : { passed: results.totalPassed, failed: results.totalFailed, pending: results.totalPending + results.totalSkipped };
-    const id = localRuns.archiveLocalRun({ startedAt, env: config.expose?.envName || '', stats });
+    const id = localRuns.archiveLocalRun({ startedAt, env: config.expose?.envName || '', browser: results?.browserName || '', stats });
     if (id) console.log(`Local run saved for the dashboard: ${id}`);
   });
 }

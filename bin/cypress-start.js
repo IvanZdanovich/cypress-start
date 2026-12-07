@@ -88,10 +88,6 @@ const OPTIONAL_MODULES = {
       // Temporary: moves an earlier version's scripts/flaky-suppressions.json into the specs and excluded-runs.json.
       'scripts/migrate-flaky-suppressions.js',
       'scripts/__tests__/migrate-flaky-suppressions.test.js',
-      // The MCP server reads and edits through the dashboard's code, so it ships with it.
-      'mcp/',
-      '.mcp.json',
-      'scripts/__tests__/mcp.test.js',
       'scripts/generate-signoff-report.js',
       'scripts/report-template/',
       'scripts/git-exec-lib.js',
@@ -111,6 +107,7 @@ const OPTIONAL_MODULES = {
       'report:flaky:restore-run': 'node scripts/manage-flaky-suppressions.js --restore-runs',
       'report:flaky:migrate': 'node scripts/migrate-flaky-suppressions.js',
       'report:flaky:review': 'node scripts/manage-flaky-suppressions.js --review',
+      'report:flaky:manage': 'node scripts/manage-flaky-suppressions.js',
       'report:signoff': 'node scripts/generate-signoff-report.js',
       dashboard: 'node scripts/dashboard/server.js',
       'dashboard:build': 'node scripts/dashboard/build.js',
@@ -118,9 +115,8 @@ const OPTIONAL_MODULES = {
       'check:references': 'node scripts/check-references.js',
       'local-runs': 'node scripts/local-runs.js',
       'test:scripts': 'node --test scripts/__tests__',
-      mcp: 'node mcp/server.js',
     },
-    devDependencies: ['espree', '@modelcontextprotocol/sdk', 'zod'],
+    devDependencies: ['espree'],
   },
   docker: {
     name: 'Docker Support',
@@ -243,6 +239,8 @@ function isExcludedFromUpdate(relPath) {
   // The bin/ folder is the CLI tooling that ships with the template package
   // itself — it must never be copied into a consumer project.
   if (normalized.startsWith('bin/')) return true;
+  // README images and logos: the template's own showcase, not part of a project.
+  if (normalized.startsWith('assets/')) return true;
   if (normalized === '.github/workflows/cli-tests.yml') return true;
 
   // Preserve user credentials but keep the example file up to date.
@@ -252,29 +250,7 @@ function isExcludedFromUpdate(relPath) {
 // Data files the project edits over time (logged bugs, flaky suppressions,
 // auto-tightened lint thresholds). An update creates them when missing but never
 // overwrites an existing copy.
-const SEED_ONLY_FILES = new Set(['bug-log/bug-log.json', 'scripts/excluded-runs.json', 'scripts/thresholds.json', '.mcp.json']);
-
-// The framework's MCP server, as .mcp.json registers it. A project's own .mcp.json is kept (it is seed-only) and gets
-// this entry added when it lacks one.
-const MCP_SERVER_NAME = 'test-framework';
-const MCP_SERVER_ENTRY = { command: 'node', args: ['mcp/server.js'] };
-
-/** Adds the framework's server to the project's .mcp.json when the project has the server and the file lacks it. */
-function registerMcpServer(projectPath) {
-  const configPath = path.join(projectPath, '.mcp.json');
-  if (!fs.existsSync(path.join(projectPath, 'mcp', 'server.js')) || !fs.existsSync(configPath)) return false;
-  let config;
-  try {
-    config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-  } catch {
-    log('  .mcp.json is not valid JSON, so the test-framework MCP server was not added to it.', 'yellow');
-    return false;
-  }
-  if (config.mcpServers?.[MCP_SERVER_NAME]) return false;
-  config.mcpServers = { ...config.mcpServers, [MCP_SERVER_NAME]: MCP_SERVER_ENTRY };
-  fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
-  return true;
-}
+const SEED_ONLY_FILES = new Set(['bug-log/bug-log.json', 'scripts/excluded-runs.json', 'scripts/thresholds.json']);
 
 function isSeedOnlyFile(relPath) {
   return SEED_ONLY_FILES.has(relPath.split(path.sep).join('/'));
@@ -612,7 +588,6 @@ async function copySpecificFiles(projectName, selectedModules) {
     const templateVersion = getTemplateVersion(tempPath);
     writeManifest(projectPath, installedFiles, templateVersion);
     reportFlakyMigration(finishFlakyMigration(projectPath));
-    registerMcpServer(projectPath);
 
     // Clean up temp directory
     fs.rmSync(tempPath, { recursive: true, force: true });
@@ -767,7 +742,6 @@ async function updateProject(target) {
 
     writeManifest(projectPath, newFiles, templateVersion);
     reportFlakyMigration(finishFlakyMigration(projectPath));
-    registerMcpServer(projectPath);
 
     logStep('5/5', 'Staging changes for review...');
     if (gitAvailable) {
@@ -898,7 +872,6 @@ async function installFullIntoExistingDirectory(projectPath) {
     log('This may take a few minutes...', 'yellow');
     runNpmInstall(projectPath, 'Run "npm install" manually.');
     reportFlakyMigration(finishFlakyMigration(projectPath));
-    registerMcpServer(projectPath);
   } finally {
     if (fs.existsSync(tempPath)) {
       fs.rmSync(tempPath, { recursive: true, force: true });
@@ -1208,7 +1181,6 @@ module.exports = {
   syncTemplateFiles,
   deleteObsoleteFiles,
   finishFlakyMigration,
-  registerMcpServer,
   createSensitiveDataFilesFromExample,
   runNpmInstall,
   updateProject,

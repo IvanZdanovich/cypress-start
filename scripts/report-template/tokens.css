@@ -1,4 +1,4 @@
-/* Brand tokens for the sign-off report: colours (Cypress palette, matching logo.png) and typography. */
+/* Brand tokens for the sign-off report and the dashboard: colours (Cypress palette, matching logo.png) and typography. */
 :root {
   --brand-ink: #1b1e2e;
   --brand-primary: #4956e3;

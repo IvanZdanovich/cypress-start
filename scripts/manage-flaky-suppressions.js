@@ -17,6 +17,18 @@
  *   node scripts/manage-flaky-suppressions.js --restore-runs  (remove existing excluded runs)
  *   node scripts/manage-flaky-suppressions.js --review       (review all — add/remove/expire)
  *
+ * Non-interactive, for scripts and agents: `--json <command>` takes everything as flags, prints one JSON object
+ * to stdout, and exits 1 on an error ({ "ok": false, "error": "…" }). It runs the dashboard's actions, so it accepts
+ * and refuses exactly what the dashboard does. A test is named by its key, as `list` prints it:
+ * `<spec file>::<context, joined by " > ">::<title>`. Repeat --key and --commit for several.
+ *
+ *   npm run report:flaky:manage -- --json list [--env dev] [--limit 50] [--no-fetch]
+ *   npm run report:flaky:manage -- --json suppress --key <key> --bugs <URL or BUG-id, comma-separated> [--reason …] [--days 30]
+ *   npm run report:flaky:manage -- --json unsuppress --key <key>
+ *   npm run report:flaky:manage -- --json extend --key <key> --days 30
+ *   npm run report:flaky:manage -- --json exclude-runs --commit <sha> --ticket <ticket> [--reason …]
+ *   npm run report:flaky:manage -- --json restore-runs --commit <sha>
+ *
  * In consoles that don't support cursor/clear ANSI sequences (e.g. some IDE
  * "Run" windows), falls back automatically to a plain numbered prompt.
  * Set NO_INTERACTIVE_UI=1 to force this fallback manually.
@@ -502,6 +514,99 @@ async function reviewSuppressions(runs) {
   }
 }
 
+// --- Non-interactive JSON mode ---
+
+/** The values of every `--name value` pair (a flag may repeat), and the first one. */
+const optionValues = (argv, name) => argv.flatMap((arg, index) => (arg === `--${name}` && index + 1 < argv.length ? [argv[index + 1]] : []));
+const optionValue = (argv, name) => optionValues(argv, name)[0];
+
+/** A test key, `<file>::<context>::<title>`, as the selection the dashboard actions take. */
+function parseTestKey(key) {
+  const first = key.indexOf('::');
+  const last = key.lastIndexOf('::');
+  if (first < 0 || last === first) throw new Error(`Not a test key: ${key}. Keys look like <spec file>::<context>::<title>; run "list" for them.`);
+  return { file: key.slice(0, first), context: key.slice(first + 2, last), it: key.slice(last + 2) };
+}
+
+/** What `list` shows of a test: enough to decide and to name it in the next command. */
+function compactTest(test) {
+  return {
+    key: test.key,
+    failRate: test.rate,
+    classification: test.classification,
+    failingNow: test.failingNow,
+    actionable: test.actionable,
+    suppressedBy: test.suppressedBy || null,
+    lastFailed: test.lastFailed,
+    lastBranch: test.lastBranch,
+    error: test.errors?.[0] || null,
+  };
+}
+
+// Command → [dashboard action, the request body it takes from the flags, whether it needs the CI ledger].
+const JSON_ACTIONS = {
+  suppress: ['suppressTests', (argv) => ({ keys: optionValues(argv, 'key'), bugs: optionValue(argv, 'bugs'), reason: optionValue(argv, 'reason'), days: optionValue(argv, 'days') }), true],
+  unsuppress: ['unsuppressTests', (argv) => ({ entries: optionValues(argv, 'key').map(parseTestKey) }), false],
+  extend: ['extendSuppressions', (argv) => ({ entries: optionValues(argv, 'key').map(parseTestKey), days: optionValue(argv, 'days') }), false],
+  'exclude-runs': ['excludeRuns', (argv) => ({ commits: optionValues(argv, 'commit'), ticket: optionValue(argv, 'ticket'), reason: optionValue(argv, 'reason') }), true],
+  'restore-runs': ['restoreRuns', (argv) => ({ commits: optionValues(argv, 'commit') }), false],
+};
+
+function defaultJsonDeps(argv) {
+  const dashboard = require('./dashboard/model');
+  const { actions } = require('./dashboard/actions');
+  const { SPEC_EDITS, EXCLUDED_RUNS_PATH } = require('./flaky-suppressions-lib');
+  const fetch = !argv.includes('--no-fetch');
+  return {
+    actions,
+    specs: SPEC_EDITS,
+    excludedRunsPath: EXCLUDED_RUNS_PATH,
+    loadRuns: () => dashboard.loadRuns({ fetch }),
+    buildModel: (ledger) => dashboard.buildDashboardModel(ledger),
+    loadFile: loadExcludedRunsFile,
+    saveFile: saveExcludedRunsFile,
+    today: todayIso,
+  };
+}
+
+/**
+ * Runs one `--json` command and returns its result object; throws with a message for the caller to print.
+ * @param {string[]} argv The arguments after the script name.
+ */
+function runJsonCommand(argv, deps = defaultJsonDeps(argv)) {
+  const command = argv[argv.indexOf('--json') + 1];
+  if (command === 'list') {
+    const ledger = deps.loadRuns();
+    if (ledger.ledgerError) throw new Error(ledger.ledgerError.message);
+    const model = deps.buildModel(ledger);
+    const env = optionValue(argv, 'env') || model.ci.primaryScope;
+    const scope = model.ci.scopes[env];
+    if (!scope) throw new Error(`No CI runs for env "${env}". Known: ${Object.keys(model.ci.scopes).join(', ')}.`);
+    const limit = Number(optionValue(argv, 'limit')) || 50;
+    return {
+      ok: true,
+      scope: env,
+      tests: scope.tests.slice(0, limit).map(compactTest),
+      suppressions: scope.suppressions,
+      excludedRuns: model.ci.excludedRuns,
+      runs: model.ci.runs.slice(0, limit).map((run) => ({ commit: run.commit, timestamp: run.timestamp, branch: run.branch, env: run.env, stats: run.stats, failures: run.failures.length, excluded: Boolean(run.suppression) })),
+    };
+  }
+  const entry = JSON_ACTIONS[command];
+  if (!entry) throw new Error(`Unknown command "${command || ''}". Commands: list, ${Object.keys(JSON_ACTIONS).join(', ')}.`);
+  const [name, body, needsLedger] = entry;
+  let runs = [];
+  if (needsLedger) {
+    const ledger = deps.loadRuns();
+    if (ledger.ledgerError) throw new Error(ledger.ledgerError.message);
+    runs = ledger.runs;
+  }
+  const result = deps.actions[name](deps.loadFile(deps.excludedRunsPath), body(argv), { runs, today: deps.today(), specs: deps.specs });
+  if (result.fileData) deps.saveFile(result.fileData, deps.excludedRunsPath);
+  const changed = result.fileData ? [path.relative(path.resolve(__dirname, '..'), deps.excludedRunsPath)] : result.changed || [];
+  return { ok: true, message: result.message, changed };
+}
+
 // --- Main ---
 
 /** Resolve the run mode from CLI flags (first match wins, defaults to 'add'). */
@@ -515,6 +620,18 @@ function resolveMode(argv) {
 
 async function main() {
   const argv = process.argv;
+  if (argv.includes('--json')) {
+    // stdout carries only the JSON answer: progress the libraries print goes to stderr.
+    const print = (data) => process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
+    console.log = console.error;
+    try {
+      print(runJsonCommand(argv.slice(2)));
+    } catch (error) {
+      print({ ok: false, error: error.message });
+      process.exitCode = 1;
+    }
+    return;
+  }
   const mode = resolveMode(argv);
 
   console.log(`  ${BOLD}Flaky Test Suppressions Manager${RESET}`);
@@ -545,7 +662,11 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}
+
+module.exports = { runJsonCommand, parseTestKey };

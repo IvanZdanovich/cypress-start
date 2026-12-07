@@ -1135,6 +1135,9 @@
                 h('p', { class: 'muted' }, `${failure.file} › ${failure.path.join(' › ')} · ${failure.duration} · ${fmtDate(failure.timestamp)}`),
                 h('p', { class: 'verdict' }, ciVerdict(failure, totalRuns)),
                 failure.refs.length || failure.bugs.length ? h('p', null, failure.refs.length ? `Refs: ${failure.refs.join(', ')} ` : '', failure.bugs.length ? ['Bugs: ', tickets(failure.bugs)] : null) : null,
+                failure.suppressed
+                  ? h('p', { class: 'muted' }, `Known failure: suppressed since ${failure.suppressed.since}${failure.suppressed.until ? ` until ${failure.suppressed.until}` : ''}${failure.suppressed.reason ? ` (${failure.suppressed.reason})` : ''}.`)
+                  : null,
                 h('pre', { class: 'error' }, failure.message),
                 failure.stack ? h('details', null, h('summary', null, 'Stack trace'), h('pre', null, failure.stack)) : null,
                 failure.screenshots.length ? h('div', { class: 'shots' }, failure.screenshots.map(screenshot)) : h('p', { class: 'muted' }, 'No screenshot found for this failure.'),

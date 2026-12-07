@@ -156,3 +156,24 @@ describe('the old flaky-suppressions.json', () => {
     }
   });
 });
+
+describe('the sign-off report and suppressions', () => {
+  const { renderReport } = require('../report-template/render');
+
+  test('shows a suppressed check as a known failure in the check list and on its failure card', () => {
+    const suppressed = { since: '2026-12-01', until: '2027-01-01', reason: 'known' };
+    const check = { title: 'Then x', path: ['Given', 'When'], status: 'failed', req: { bugs: ['BUG-CART-001'], suppressed } };
+    const html = renderReport({
+      title: 'T',
+      app: { name: 'A', description: 'D' },
+      reportId: 'r',
+      meta: [],
+      coverage: { specs: 1, checks: 1, passed: 0, failed: 1, skipped: 0, notExecuted: 0, automationPct: 0, manualPct: 100 },
+      specs: [{ file: 'a.spec.js', status: 'failed', priority: 'P2', counts: { checks: 1, passed: 0, failed: 1, skipped: 0, notExecuted: 0 }, refs: [], bugs: ['BUG-CART-001'], checks: [check] }],
+      failures: [{ file: 'a.spec.js', path: ['Given'], title: 'Then x', message: 'boom', environment: 'dev / chromium', refs: [], bugs: ['BUG-CART-001'], suppressed, timestamp: '', duration: '1s', screenshots: [] }],
+      reportCount: 1,
+    });
+    assert.equal(html.match(/suppressed since 2026-12-01 until 2027-01-01: known/g).length, 2);
+    assert.match(html, /Known failure/);
+  });
+});

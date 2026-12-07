@@ -38,6 +38,21 @@ describe('local runs', () => {
     }
   });
 
+  test('a run records its browser, and runAt finds the run whose start and finish enclose a time', () => {
+    const cwd = workspace();
+    try {
+      const id = runs.archiveLocalRun({ startedAt: Date.parse('2026-12-06T08:00:00Z'), env: 'qa', browser: 'chromium', cwd, keep: 5, now: new Date('2026-12-06T08:01:00Z') });
+      assert.deepEqual(
+        [runs.runAt('2026-12-06T08:00:30Z', cwd)].map((run) => [run.id, run.env, run.browser]),
+        [[id, 'qa', 'chromium']],
+      );
+      assert.equal(runs.runAt('2026-12-06T09:00:00Z', cwd), null);
+      assert.equal(runs.runAt('not a date', cwd), null);
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   test('a run that wrote nothing since it started is not saved', () => {
     const cwd = workspace();
     try {
