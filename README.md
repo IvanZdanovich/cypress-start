@@ -371,17 +371,18 @@ artifacts.
 Test runs write mochawesome JSON reports and screenshots to `cypress/reports/`, and each local run is saved under
 `cypress/reports/local-runs/`. The report scripts write to `reports/`.
 
-| Command                         | Output                                                                                  |
-| ------------------------------- | --------------------------------------------------------------------------------------- |
-| `npm run report:coverage`       | Coverage gaps for all test types → `reports/coverage-gaps.md`                           |
-| `npm run report:coverage:check` | Fails when coverage is below 80%                                                        |
-| `npm run report:flaky`          | Flaky test report → `reports/flaky-tests.md` (`:dev`, `:qa`, and `:all` variants exist) |
-| `npm run report:signoff`        | HTML sign-off checklist from the latest run → `reports/*_signoff-report_*.html`         |
-| `npm run dashboard`             | Live test dashboard on `http://127.0.0.1:4173`; can suppress flaky tests                |
-| `npm run dashboard:build`       | Read-only test dashboard → `reports/dashboard.html`                                     |
-| `npm run dashboard:summary`     | Markdown summary of the latest CI run (the GitHub job summary in CI)                    |
-| `npm run local-runs`            | Lists the saved local runs; `-- --delete <id>...` or `-- --keep <n>` deletes them       |
-| `npm run check:references`      | Fails when `bug-log/bug-log.json` and the specs' `req({ bugs })` disagree               |
+| Command                                      | Output                                                                                                                                                                                                |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run report:coverage`                    | Coverage gaps for all test types → `reports/coverage-gaps.md`                                                                                                                                         |
+| `npm run report:coverage:check`              | Fails when coverage is below 80%                                                                                                                                                                      |
+| `npm run report:flaky`                       | Flaky test report → `reports/flaky-tests.md` (`:dev`, `:qa`, and `:all` variants exist)                                                                                                               |
+| `npm run report:flaky:manage -- --json list` | Non-interactive flaky commands for scripts and agents: `list`, `suppress`, `unsuppress`, `extend`, `exclude-runs`, `restore-runs` ([docs](docs/flaky-test-analysis.md#non-interactive-json-commands)) |
+| `npm run report:signoff`                     | HTML sign-off checklist from the latest run → `reports/*_signoff-report_*.html`                                                                                                                       |
+| `npm run dashboard`                          | Live test dashboard on `http://127.0.0.1:4173`; can suppress flaky tests                                                                                                                              |
+| `npm run dashboard:build`                    | Read-only test dashboard → `reports/dashboard.html`                                                                                                                                                   |
+| `npm run dashboard:summary`                  | Markdown summary of the latest CI run (the GitHub job summary in CI)                                                                                                                                  |
+| `npm run local-runs`                         | Lists the saved local runs; `-- --delete <id>...` or `-- --keep <n>` deletes them                                                                                                                     |
+| `npm run check:references`                   | Fails when `bug-log/bug-log.json` and the specs' `req({ bugs })` disagree                                                                                                                             |
 
 Per-type coverage commands and flaky-test suppression commands are described in
 [Coverage gap analysis](docs/coverage-gap-analysis.md) and [Flaky test analysis](docs/flaky-test-analysis.md).

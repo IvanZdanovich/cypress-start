@@ -243,6 +243,25 @@ npm run report:flaky:review
 Select tests or runs that share a common reason and bugs in one session. Run again for a different group. The commands
 format the spec files they change; review the diff and commit it.
 
+### Non-interactive JSON commands
+
+For scripts and agents, `--json` takes everything as flags and prints one JSON object. On an error it prints
+`{ "ok": false, "error": "…" }` and exits 1. It runs the dashboard's actions, so it accepts and refuses what the
+dashboard does.
+
+```bash
+npm run report:flaky:manage -- --json list [--env dev] [--limit 50] [--no-fetch]
+npm run report:flaky:manage -- --json suppress --key <key> --bugs <URL or BUG-id, comma-separated> [--reason …] [--days 30]
+npm run report:flaky:manage -- --json unsuppress --key <key>
+npm run report:flaky:manage -- --json extend --key <key> --days 30
+npm run report:flaky:manage -- --json exclude-runs --commit <sha> --ticket <ticket> [--reason …]
+npm run report:flaky:manage -- --json restore-runs --commit <sha>
+```
+
+A test is named by the key `list` prints, `<spec file>::<context>::<title>`, with the context joined by `" > "`, for
+example `cypress/integration/ui/cart-page.ui.spec.js::CartPage: Given … > CartPage.STANDARD: When …::CartPage.STANDARD: Then …`.
+Repeat `--key` or `--commit` for several. `--no-fetch` reads the ledger fetched last instead of fetching it.
+
 ### Dashboard
 
 `npm run dashboard` does the same in a browser: select failing tests or CI runs, enter the bug ids and reason, and

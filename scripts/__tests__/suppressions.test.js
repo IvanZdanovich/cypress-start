@@ -177,3 +177,58 @@ describe('the sign-off report and suppressions', () => {
     assert.match(html, /Known failure/);
   });
 });
+
+describe('manage-flaky-suppressions --json', () => {
+  const { runJsonCommand, parseTestKey } = require('../manage-flaky-suppressions');
+  const key = 'a.spec.js::Given > When::Then x';
+
+  /** Fakes that record which dashboard action ran with what, over an in-memory excluded-runs file. */
+  function fakeDeps() {
+    const calls = [];
+    const record = (name, fileData) => (file, body, context) => {
+      calls.push({ name, body, runs: context.runs.length });
+      return fileData ? { fileData: { ...file, excludedRuns: [{ commit: 'c1' }] }, message: name } : { changed: ['a.spec.js'], message: name };
+    };
+    const deps = {
+      calls,
+      saved: null,
+      actions: { suppressTests: record('suppressTests'), unsuppressTests: record('unsuppressTests'), extendSuppressions: record('extendSuppressions'), excludeRuns: record('excludeRuns', true), restoreRuns: record('restoreRuns', true) },
+      specs: {},
+      excludedRunsPath: require('path').join(__dirname, '..', 'excluded-runs.json'),
+      loadRuns: () => ({ runs: [{ commit: 'c1' }], ledgerError: null }),
+      buildModel: () => ({ ci: { primaryScope: 'all', scopes: { all: { tests: [{ key, rate: 0.5, errors: ['boom'] }], suppressions: [] } }, excludedRuns: [], runs: [{ commit: 'c1', failures: [1], stats: {} }] } }),
+      loadFile: () => ({ excludedRuns: [] }),
+      saveFile: (data) => {
+        deps.saved = data;
+      },
+      today: () => '2026-12-07',
+    };
+    return deps;
+  }
+
+  test('a test key splits into file, context and title, and anything else is refused', () => {
+    assert.deepEqual(parseTestKey(key), { file: 'a.spec.js', context: 'Given > When', it: 'Then x' });
+    assert.throws(() => parseTestKey('a.spec.js'), /Not a test key/);
+  });
+
+  test('each command runs its dashboard action with the flags as the request body', () => {
+    const deps = fakeDeps();
+    assert.equal(runJsonCommand(['--json', 'list'], deps).tests[0].error, 'boom');
+    runJsonCommand(['--json', 'suppress', '--key', key, '--key', key, '--bugs', 'BUG-CART-001', '--days', '7'], deps);
+    runJsonCommand(['--json', 'unsuppress', '--key', key], deps);
+    const excluded = runJsonCommand(['--json', 'exclude-runs', '--commit', 'c1', '--ticket', 'OPS-1'], deps);
+    assert.deepEqual(
+      deps.calls.map((call) => [call.name, call.runs]),
+      [
+        ['suppressTests', 1],
+        ['unsuppressTests', 0],
+        ['excludeRuns', 1],
+      ],
+    );
+    assert.deepEqual(deps.calls[0].body, { keys: [key, key], bugs: 'BUG-CART-001', reason: undefined, days: '7' });
+    assert.deepEqual(deps.calls[1].body.entries, [{ file: 'a.spec.js', context: 'Given > When', it: 'Then x' }]);
+    assert.deepEqual(excluded, { ok: true, message: 'excludeRuns', changed: ['scripts/excluded-runs.json'] });
+    assert.deepEqual(deps.saved.excludedRuns, [{ commit: 'c1' }]);
+    assert.throws(() => runJsonCommand(['--json', 'frobnicate'], deps), /Unknown command/);
+  });
+});
