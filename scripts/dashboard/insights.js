@@ -3,7 +3,7 @@
  *
  * - error groups: failures with the same error once numbers, ids and URLs are masked, so one outage shows as one group;
  * - new failures: a failure whose test never failed on the main branch before that run;
- * - retries: tests that needed more than one attempt (the ledger's `retried`, recorded since 2.10.2);
+ * - retries: tests that needed more than one attempt (the ledger's `retried`, absent from older runs);
  * - spec durations: the latest duration of each spec file against its recent median (the ledger's `specDurations`).
  *
  * Every function is pure and takes ledger runs, oldest first, so the tests build them from fixtures.

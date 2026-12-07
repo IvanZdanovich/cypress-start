@@ -783,7 +783,7 @@ function computeBranchStats(runs, suppressedKeys, flakyKeys, flakyKeysAll) {
  * @param {string} [generatedAt] ISO timestamp shown in the header — passed in so the report stays pure.
  */
 /**
- * Tests that failed and then passed on a retry within one run (the ledger's `retried`, recorded since 2.10.2). Such a
+ * Tests that failed and then passed on a retry within one run (the ledger's `retried`, absent from older runs). Such a
  * test never reaches `failures`, so this section is where its flakiness shows if retries are ever enabled.
  */
 function buildRetriedSection(runs) {

@@ -111,7 +111,7 @@ Only the **first failure per spec file** is recorded — tests within a file are
 failures are unreliable. Each failure includes `file`, `context` (describe/context block titles), and
 `it` (test title) for precise location.
 
-Since 2.10.2, two fields feed the [test dashboard](dashboard.md); older runs without them are still read:
+Since 3.0.0, two fields feed the [test dashboard](dashboard.md); older runs without them are still read:
 
 - `retried`: every test that needed more than one attempt, with `state` `passed` (it passed on a retry, so it never
   appears in `failures`) or `failed` (every attempt failed). Cypress's mochawesome report shows a retried pass as a
