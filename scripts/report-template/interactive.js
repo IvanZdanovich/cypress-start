@@ -113,6 +113,20 @@
     }
   });
 
+  // Theme menu: System, Light or Dark, remembered across reports. The page head applied it before the first paint.
+  const themeSelect = document.getElementById('theme');
+  if (themeSelect && window.signoffTheme) {
+    themeSelect.value = window.signoffTheme.stored();
+    themeSelect.addEventListener('change', () => {
+      try {
+        window.localStorage.setItem(window.signoffTheme.key, themeSelect.value);
+      } catch {
+        // Without storage the choice lasts for the page session.
+      }
+      window.signoffTheme.apply(themeSelect.value);
+    });
+  }
+
   window.addEventListener('beforeprint', () => setAllOpen(true));
   updateProgress();
 })();

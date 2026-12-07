@@ -1,4 +1,50 @@
 /* Layout and components for the sign-off report (screen and print). */
+:root {
+  /* Text on solid fills: badges, status marks, ticked boxes, the tooltip and hovered buttons. */
+  --on-solid: #fff;
+}
+
+/*
+ * Dark theme, chosen with the Theme menu in the header (render.js resolves it to data-theme on <html>).
+ * Screen only: printing and Save PDF always use the light tokens, so the PDF looks the same in either theme.
+ * The palette matches the dashboard's dark theme.
+ */
+@media screen {
+  :root[data-theme='dark'] {
+    color-scheme: dark;
+    --brand-ink: #f4f6fa;
+    --brand-primary: var(--brand-primary-on-dark);
+    --brand-primary-strong: var(--brand-primary-on-dark);
+    --surface: #121418;
+    --surface-muted: #1b1e24;
+    --surface-tint: #262b34;
+    --border: #313744;
+    --text: #e3e6ec;
+    --text-muted: #a6acb9;
+    --status-passed: #4cc38a;
+    --status-failed: #ff7a8f;
+    --status-skipped: #f0a458;
+    --status-not-executed: #a6acb9;
+    --priority-p1: #ff7a8f;
+    --priority-p2: #f0a458;
+    --priority-p3: var(--brand-primary-on-dark);
+    --on-solid: #0f1115;
+  }
+
+  /* Each theme shows its own logo: the dark one has a light wordmark. */
+  :root[data-theme='dark'] .logo-light {
+    display: none;
+  }
+
+  :root[data-theme='dark'] .logo-dark {
+    display: block;
+  }
+}
+
+.logo-dark {
+  display: none;
+}
+
 @page {
   size: A4;
   margin: 14mm 12mm 16mm;
@@ -63,6 +109,33 @@ a {
 
 .brand-header img {
   height: 36px;
+}
+
+.brand-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+/* Without scripts the theme cannot change, so the menu is hidden. */
+:root:not([data-theme]) .theme-select {
+  display: none;
+}
+
+.theme-select {
+  color: var(--text-muted);
+  font-size: var(--font-size-small);
+}
+
+.theme-select select {
+  margin-left: 4px;
+  padding: 1px 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
 }
 
 .muted {
@@ -154,7 +227,7 @@ th {
   display: inline-block;
   padding: 0 6px;
   border-radius: 8px;
-  color: var(--surface);
+  color: var(--on-solid);
   font-size: var(--font-size-small);
   font-weight: 700;
   white-space: nowrap;
@@ -324,7 +397,7 @@ body:has(#hide-passed:checked) li.check[data-manual='pass'] {
   flex: none;
   padding: 0 4px;
   border-radius: 3px;
-  color: var(--surface);
+  color: var(--on-solid);
   font-family: var(--font-body);
   font-size: 7pt;
   font-weight: 700;
@@ -364,7 +437,7 @@ body:has(#hide-passed:checked) li.check[data-manual='pass'] {
   border-radius: 3px;
   background: var(--brand-ink);
   box-shadow: 0 2px 6px rgb(0 0 0 / 25%);
-  color: var(--surface);
+  color: var(--on-solid);
   font-weight: 400;
   white-space: nowrap;
 }
@@ -387,7 +460,7 @@ body:has(#hide-passed:checked) li.check[data-manual='pass'] {
   border-radius: 3px;
   appearance: none;
   background: var(--surface);
-  color: var(--surface);
+  color: var(--on-solid);
   font-size: 9px;
   font-weight: 700;
   line-height: 1;
@@ -531,7 +604,7 @@ body:has(#hide-passed:checked) li.check[data-manual='pass'] {
 
 .toolbar button:hover {
   background: var(--brand-primary);
-  color: var(--surface);
+  color: var(--on-solid);
 }
 
 @media print {

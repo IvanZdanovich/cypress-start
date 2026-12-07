@@ -53,6 +53,9 @@ The HTML report is a working checklist. Its **Print / Save PDF** button prints i
 - Clicking a manual result box cycles not checked → passed → failed; a failed row is highlighted red. Notes and
   sign-off fields are editable. Entries are saved in the browser's `localStorage` for that
   report file until **Clear entries** is used.
+- The **Theme** menu in the header picks **System** (follow the operating system), **Light**, or **Dark**; the browser
+  remembers the choice for every sign-off report. The theme changes only the screen: **Print / Save PDF** always
+  produces the light report.
 - Progress counters show manual checks completed (passed + failed) per spec and across all specs, and how many
   failed manually; a spec turns green when all its manual checks passed and red when any failed.
 - **Show** filters checks (and hides specs / contexts with no match): all, failed / skipped / not executed automated result,
@@ -94,7 +97,7 @@ the `reports/*_signoff-report_*.html` report. Branch, commit and build are read 
 ## Branding
 
 `scripts/report-template/` holds the look of the report: `logo.png`, `tokens.css` (colour tokens and typography),
-`report.css` (layout, print rules) and `render.js` (HTML sections), `interactive.js` (browser behaviour of the HTML report). Change tokens there rather than in the script.
+`report.css` (layout, print rules, the screen-only dark theme), `logo-dark.png` (the logo on the dark theme) and `render.js` (HTML sections), `interactive.js` (browser behaviour of the HTML report). Change tokens there rather than in the script.
 
 ## Troubleshooting
 

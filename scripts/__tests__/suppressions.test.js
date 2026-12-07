@@ -176,6 +176,26 @@ describe('the sign-off report and suppressions', () => {
     assert.equal(html.match(/suppressed since 2026-12-01 until 2027-01-01: known/g).length, 2);
     assert.match(html, /Known failure/);
   });
+
+  test('offers a theme menu whose dark palette applies on screen only, so the PDF stays light', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const html = renderReport({
+      title: 'T',
+      app: { name: 'A', description: 'D' },
+      reportId: 'r',
+      meta: [],
+      coverage: { specs: 0, checks: 0, passed: 0, failed: 0, skipped: 0, notExecuted: 0, automationPct: 0, manualPct: 0 },
+      specs: [],
+      failures: [],
+      reportCount: 0,
+    });
+    assert.match(html, /<select id="theme"><option value="system">System<\/option><option value="light">Light<\/option><option value="dark">Dark<\/option><\/select>/);
+    assert.ok(html.indexOf('signoff-report.theme') < html.indexOf('<title>'), 'the theme is applied in the head, before the first paint');
+    const css = fs.readFileSync(path.join(__dirname, '../report-template/report.css'), 'utf8');
+    const darkRules = css.match(/@media screen \{[\s\S]*?\n\}/)[0];
+    assert.equal(css.match(/data-theme='dark'/g).length, darkRules.match(/data-theme='dark'/g).length, 'every dark rule sits inside @media screen');
+  });
 });
 
 describe('manage-flaky-suppressions --json', () => {
