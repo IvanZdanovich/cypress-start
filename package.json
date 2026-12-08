@@ -1,7 +1,7 @@
 {
   "name": "cypress-start",
   "version": "3.0.0",
-  "description": "Cypress testing framework starter - Professional test automation framework template with comprehensive structure, documentation, and best practices",
+  "description": "Cypress + JavaScript test automation starter built on the Constraints → Examples → Specs approach, with a create-cypress-start CLI",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/IvanZdanovich/cypress-start.git"
@@ -70,23 +70,23 @@
   "private": false,
   "keywords": [
     "cypress",
-    "testing",
-    "framework",
-    "template",
-    "starter",
-    "boilerplate",
+    "cypress-start",
+    "javascript",
     "test-automation",
-    "e2e",
-    "integration-testing",
+    "test-automation-framework",
+    "e2e-testing",
     "ui-testing",
     "api-testing",
-    "cypress-framework",
-    "cypress-template",
-    "test-framework",
-    "skills",
-    "claude-skills",
-    "coverage-report",
-    "flaky-tests-report"
+    "bdd",
+    "specification-by-example",
+    "starter-kit",
+    "template",
+    "cli",
+    "qa",
+    "sdet",
+    "flaky-tests",
+    "test-reporting",
+    "claude-skills"
   ],
   "author": "Ivan Zdanovich",
   "license": "MIT",
@@ -95,24 +95,21 @@
     "@eslint/js": "^10.0.1",
     "@types/node": "^26.6.11",
     "cross-env": "^10.1.0",
-    "cypress": "^16.5.0",
+    "cypress": "^16.5.1",
     "eslint": "^10.16.0",
-    "eslint-config-prettier": "^10.1.9",
+    "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-chai-friendly": "^1.2.1",
-    "eslint-plugin-cypress": "^7.2.0",
+    "eslint-plugin-cypress": "^7.2.1",
     "eslint-plugin-prettier": "^5.5.7",
     "espree": "^11.2.0",
-    "glob": "^15.0.2",
+    "glob": "^15.0.3",
     "mochawesome": "^8.1.1",
     "prettier": "^3.10.2"
   },
   "overrides": {
-    "diff": "^8.0.4",
-    "js-yaml": "^4.3.2",
-    "serialize-javascript": "^7.0.7",
     "glob": "$glob",
     "mocha": {
-      "minimatch": "^11.0.9"
+      "minimatch": "^11.0.12"
     }
   },
   "engines": {
