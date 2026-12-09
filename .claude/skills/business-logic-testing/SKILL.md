@@ -8,6 +8,31 @@ description: Use when testing the business rules of a running web app or HTTP AP
 Produce business-logic findings on a running app that each name the rule, its source, and the input that breaks it, with every unclear rule sent to the owner as a question instead of a defect.
 When entries conflict or none applies, choose the reading that the written rule supports and claims less.
 
+# Steps
+
+FLOW: COLLECT → INVENTORY → DESIGN → ISOLATE → CHECK → REPORT → TRACE
+
+COLLECT — Collect the written rules: requirements, stories, acceptance criteria, tickets, help pages, API documents, and error messages.
+Done when every source is listed with its date, or the owner confirmed none exists. If you explore first, rules that cannot be guessed from the API stay untested.
+
+INVENTORY — Inventory each rule on one line with its source id, and mark every inferred rule as assumed.
+Done when each rule has a source, and each ambiguity or conflict is listed as a question. If you skip the inventory, tests follow screens and whole rules go unchecked.
+
+DESIGN — Design each check from `references/technique-by-rule.md`, writing the expected value from the rule first.
+Done when every rule has a technique, an oracle (the source of the expected result), and an expected value written before the app was called. If you read the answer from the app, the check passes on the defect.
+
+ISOLATE — Isolate each rule under test by lifting the rules around it, in your own project with a reset.
+Done when each check runs from a reset state with other limits out of its way. If you leave neighbouring rules active, a budget or version rule refuses the input and the check fails for the wrong reason.
+
+CHECK — Check boundaries, decision tables, and state pairs first, then money models, pages against the API, time zones, races, replay, and extra fields.
+Done when every check passed on a known-good state, or its failure was traced to the check itself. If you report before this, check-design errors reach the owner.
+
+REPORT — Report defects and questions in `SHAPE_LOGIC_FINDING`, ranked by money, data, and access first.
+Done when each finding cites its rule and source and each question gives both readings. If you merge questions into defects, the owner rejects them and the decision stays unmade.
+
+TRACE — Trace each confirmed finding into a spec through the Constraints → Examples → Specs layers.
+Done when the rule's limit sits in `cypress/constants/{api,ui}/` and the failing case is a named instance in the spec's examples file. The spec title states the requirement, with the bug in `req({ bugs })`. A finding that cannot be automated is a skipped spec whose `req()` note names why. If you stop at the report, the fix can regress unseen and the sign-off report never lists the check.
+
 # Reasoning Principles
 
 READ_REQUIREMENTS_BEFORE_TESTING — Read the written requirements before testing, and ask the owner for them when none were given.
@@ -54,31 +79,6 @@ PASS_CYPRESS_VALUES_BY_EXPOSE — Pass spec values with `Cypress.expose()` and `
 
 KEEP_LIMITS_IN_CONSTRAINTS — Keep every budget, limit, and expected rule value from a finding in a constraint, not as a literal in a spec or command.
 A constraint is the one place a reader and the sign-off report look for an agreed limit. If you copy a threshold into a spec, it drifts from the agreed limit and no requirement backs it. The cost is one import in every consumer.
-
-# Method
-
-FLOW: COLLECT → INVENTORY → DESIGN → ISOLATE → CHECK → REPORT → TRACE
-
-COLLECT — Collect the written rules: requirements, stories, acceptance criteria, tickets, help pages, API documents, and error messages.
-Done when every source is listed with its date, or the owner confirmed none exists. If you explore first, rules that cannot be guessed from the API stay untested.
-
-INVENTORY — Inventory each rule on one line with its source id, and mark every inferred rule as assumed.
-Done when each rule has a source, and each ambiguity or conflict is listed as a question. If you skip the inventory, tests follow screens and whole rules go unchecked.
-
-DESIGN — Design each check from `references/technique-by-rule.md`, writing the expected value from the rule first.
-Done when every rule has a technique, an oracle (the source of the expected result), and an expected value written before the app was called. If you read the answer from the app, the check passes on the defect.
-
-ISOLATE — Isolate each rule under test by lifting the rules around it, in your own project with a reset.
-Done when each check runs from a reset state with other limits out of its way. If you leave neighbouring rules active, a budget or version rule refuses the input and the check fails for the wrong reason.
-
-CHECK — Check boundaries, decision tables, and state pairs first, then money models, pages against the API, time zones, races, replay, and extra fields.
-Done when every check passed on a known-good state, or its failure was traced to the check itself. If you report before this, check-design errors reach the owner.
-
-REPORT — Report defects and questions in `SHAPE_LOGIC_FINDING`, ranked by money, data, and access first.
-Done when each finding cites its rule and source and each question gives both readings. If you merge questions into defects, the owner rejects them and the decision stays unmade.
-
-TRACE — Trace each confirmed finding into a spec through the Constraints → Examples → Specs layers.
-Done when the rule's limit sits in `cypress/constants/{api,ui}/` and the failing case is a named instance in the spec's examples file. The spec title states the requirement, with the bug in `req({ bugs })`. A finding that cannot be automated is a skipped spec whose `req()` note names why. If you stop at the report, the fix can regress unseen and the sign-off report never lists the check.
 
 # Output Shape
 

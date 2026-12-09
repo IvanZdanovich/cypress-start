@@ -8,6 +8,34 @@ description: Use when testing the performance of a running web app and its HTTP 
 Produce performance findings on a running system that are each a repeatable lab measurement, stated with its conditions, compared with a budget, and ready to become a regression check.
 When entries conflict or none applies, choose the reading that sends less traffic and states fewer claims about real users.
 
+# Steps
+
+FLOW: SELECT → PROFILE → MEASURE → INTERACT → EVALUATE → [DIAGNOSE] → REPORT → TRACE
+
+SELECT — Select one to three key journeys and the pages each one visits.
+Done when the journeys and their pages are written down. If you measure every page, you add traffic and still miss the steps users care about.
+
+PROFILE — Profile every run with one named setup: user agent, viewport, device pixel ratio, CPU throttle, network, and cache state.
+Done when the setup and tool versions are recorded beside the first number. If you run unthrottled on a fast laptop, every budget passes.
+
+MEASURE — Measure each page with one discarded warm-up and three cold-cache runs, collecting in-page timing, headers, resources, and coverage.
+Done when each run holds a non-zero count of requests and timing entries. If you trust an empty measurement, it passes every budget.
+
+INTERACT — Interact once per journey with trusted input, and read the Event Timing entries it produces.
+Done when each scripted interaction produced at least one Event Timing entry. If you script no interaction, slow click and typing handlers never show.
+
+EVALUATE — Evaluate each check in `references/checks-by-access.md` against its budget, one run for structural checks and the median of three for timing.
+Done when every check has a verdict, a value, and a run count. If you mix the two kinds, you either waste runs or let noise decide.
+
+DIAGNOSE — Diagnose each timing finding with one Lighthouse run per page, reading its insights for the cause.
+Done when each timing finding names a cause or says none was found. If you skip it, the owner gets a number with no place to start.
+
+REPORT — Report each finding in the shape of `SHAPE_PERFORMANCE_FINDING`, with the gaps outside access stated.
+Done when each finding carries its conditions and raw file, and the report says "lab only" when there is no field data. If you report a bare number, nobody can reproduce it.
+
+TRACE — Trace each confirmed finding into a spec through the Constraints → Examples → Specs layers.
+Done when the rule's limit sits in `cypress/constants/{api,ui}/` and the failing case is a named instance in the spec's examples file. The spec title states the requirement, with the bug in `req({ bugs })`. A finding that cannot be automated is a skipped spec whose `req()` note names why. If you stop at the report, the fix can regress unseen and the sign-off report never lists the check.
+
 # Reasoning Principles
 
 SET_MOBILE_UA_WITH_VIEWPORT — Set the mobile user agent whenever you set a mobile viewport.
@@ -73,7 +101,7 @@ Counting files per package flagged MDN for lit-html wrongly. Two install paths f
 RATE_BY_JOURNEY_AND_BAND — Rate severity by the journey and the Core Web Vitals band, and confidence by evidence: field, lab median, then lab single run.
 The good, needs-improvement, and poor bands are documented; links to revenue were not measured. If you rank by raw value, a lab result on a minor page outranks a poor field metric on checkout. Following this costs nothing.
 
-SEPARATE_AUDIT_FROM_FLOW_CHECKS — Run this audit against the target as its own task, and add in-flow quality checks only as guarded non-functional commands.
+RUN_AUDIT_AS_OWN_TASK — Run this audit against the target as its own task, and add in-flow quality checks only as guarded non-functional commands.
 In-flow commands prove what one response or one element shows. An outside audit covers what they cannot, such as access across two tenants or a keyboard trap. If you fold the audit into functional flows, every flow repeats the scan. The cost is two places to look for quality checks.
 
 KEEP_LIMITS_IN_CONSTRAINTS — Keep every budget, limit, and expected rule value from a finding in a constraint, not as a literal in a spec or command.
@@ -81,34 +109,6 @@ A constraint is the one place a reader and the sign-off report look for an agree
 
 GATE_TIMING_SPECS_BY_FLAG — Gate every timing regression spec behind `NFR_CHECKS=true`, like the other environment-sensitive checks.
 The flag keeps timing out of the functional verdict, because timing on a shared test environment changes between runs. If you run a budget on every run, network noise turns a green suite red. The cost is a CI stage that sets the flag.
-
-# Method
-
-FLOW: SELECT → PROFILE → MEASURE → INTERACT → EVALUATE → [DIAGNOSE] → REPORT → TRACE
-
-SELECT — Select one to three key journeys and the pages each one visits.
-Done when the journeys and their pages are written down. If you measure every page, you add traffic and still miss the steps users care about.
-
-PROFILE — Profile every run with one named setup: user agent, viewport, device pixel ratio, CPU throttle, network, and cache state.
-Done when the setup and tool versions are recorded beside the first number. If you run unthrottled on a fast laptop, every budget passes.
-
-MEASURE — Measure each page with one discarded warm-up and three cold-cache runs, collecting in-page timing, headers, resources, and coverage.
-Done when each run holds a non-zero count of requests and timing entries. If you trust an empty measurement, it passes every budget.
-
-INTERACT — Interact once per journey with trusted input, and read the Event Timing entries it produces.
-Done when each scripted interaction produced at least one Event Timing entry. If you script no interaction, slow click and typing handlers never show.
-
-EVALUATE — Evaluate each check in `references/checks-by-access.md` against its budget, one run for structural checks and the median of three for timing.
-Done when every check has a verdict, a value, and a run count. If you mix the two kinds, you either waste runs or let noise decide.
-
-DIAGNOSE — Diagnose each timing finding with one Lighthouse run per page, reading its insights for the cause.
-Done when each timing finding names a cause or says none was found. If you skip it, the owner gets a number with no place to start.
-
-REPORT — Report each finding in the shape of `SHAPE_PERFORMANCE_FINDING`, with the gaps outside access stated.
-Done when each finding carries its conditions and raw file, and the report says "lab only" when there is no field data. If you report a bare number, nobody can reproduce it.
-
-TRACE — Trace each confirmed finding into a spec through the Constraints → Examples → Specs layers.
-Done when the rule's limit sits in `cypress/constants/{api,ui}/` and the failing case is a named instance in the spec's examples file. The spec title states the requirement, with the bug in `req({ bugs })`. A finding that cannot be automated is a skipped spec whose `req()` note names why. If you stop at the report, the fix can regress unseen and the sign-off report never lists the check.
 
 # Output Shape
 

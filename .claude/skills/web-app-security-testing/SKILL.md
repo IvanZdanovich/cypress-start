@@ -8,6 +8,31 @@ description: Use when testing the security of a running web app or HTTP API from
 Produce security findings on a running system that were each confirmed by evidence a script checks, obtained without harming the system, and turned into a regression check.
 When entries conflict or none applies, choose the reading that probes less and claims less over the one that finds more.
 
+# Steps
+
+FLOW: SCOPE → DISCOVER → INSPECT → PROBE → [SCAN] → CONFIRM → TRACE
+
+SCOPE — Scope the work with a written statement before any active probe, and stay passive when there is none.
+Done when the scope names hosts, accounts, probe classes, a request rate, a time window, and a stop contact. If you probe first, a default scan can take the system down before anyone agreed to it.
+
+DISCOVER — Discover pages, forms, overlays, shipped scripts, source maps, and any public API document, reading each page's accessibility snapshot.
+Done when the inventory lists every surface the checks in `references/check-classes.md` need. If you script flows before reading the page, they time out behind banners and dialogs.
+
+INSPECT — Inspect headers, cookies, web storage, and shipped code passively.
+Done when headers were read on a page, a 404, and a malformed-body 400, and storage and cookies after a real sign-in. If you probe before this, you send active traffic for facts a normal visitor already sees.
+
+PROBE — Probe only the classes the scope lists, walking `references/check-classes.md` class by class with two tenants and two roles.
+Done when every allowed class has a check that passes on a known-good state or reports a finding. If you explore freely instead, whole classes go untested.
+
+SCAN — Scan with schemathesis, one allowlisted CVE template set, or ZAP, only under a scope that names them.
+Done when scanner output was compared by rule with a noise baseline from at least two runs. If you scan without the baseline, run-to-run noise reads as findings.
+
+CONFIRM — Confirm each finding with evidence a script checks, and replay it once with a fresh session.
+Done when each finding carries the fields in `SHAPE_SECURITY_FINDING` or is reported as a lead. If you report unreplayed findings, a session artefact can reach the owner as a vulnerability.
+
+TRACE — Trace each confirmed finding into a spec through the Constraints → Examples → Specs layers.
+Done when the rule's limit sits in `cypress/constants/{api,ui}/` and the failing case is a named instance in the spec's examples file. The spec title states the requirement, with the bug in `req({ bugs })`. A finding that cannot be automated is a skipped spec whose `req()` note names why. If you stop at the report, the fix can regress unseen and the sign-off report never lists the check.
+
 # Reasoning Principles
 
 TREAT_PASSIVE_SCAN_AS_TRAFFIC — Treat a passive scan as traffic that needs the same scope as an active one.
@@ -79,36 +104,11 @@ CVSS 4.0 names a base-only score CVSS-B. If you show a bare number, the reader t
 SEND_IDENTITY_COOKIE_IN_CYPRESS — Send each identity's cookie explicitly in Cypress, and return values through the command chain.
 Cypress 16.5.0 has one cookie jar, so identities mix unless each request carries its own cookie. A line-by-line port from Playwright failed 19 of 36 checks with "mixing up async and sync code". If you return values outside the chain, checks fail at random. The cost is more verbose checks.
 
-SEPARATE_AUDIT_FROM_FLOW_CHECKS — Run this audit against the target as its own task, and add in-flow quality checks only as guarded non-functional commands.
+RUN_AUDIT_AS_OWN_TASK — Run this audit against the target as its own task, and add in-flow quality checks only as guarded non-functional commands.
 In-flow commands prove what one response or one element shows. An outside audit covers what they cannot, such as access across two tenants or a keyboard trap. If you fold the audit into functional flows, every flow repeats the scan. The cost is two places to look for quality checks.
 
 KEEP_LIMITS_IN_CONSTRAINTS — Keep every budget, limit, and expected rule value from a finding in a constraint, not as a literal in a spec or command.
 A constraint is the one place a reader and the sign-off report look for an agreed limit. If you copy a threshold into a spec, it drifts from the agreed limit and no requirement backs it. The cost is one import in every consumer.
-
-# Method
-
-FLOW: SCOPE → DISCOVER → INSPECT → PROBE → [SCAN] → CONFIRM → TRACE
-
-SCOPE — Scope the work with a written statement before any active probe, and stay passive when there is none.
-Done when the scope names hosts, accounts, probe classes, a request rate, a time window, and a stop contact. If you probe first, a default scan can take the system down before anyone agreed to it.
-
-DISCOVER — Discover pages, forms, overlays, shipped scripts, source maps, and any public API document, reading each page's accessibility snapshot.
-Done when the inventory lists every surface the checks in `references/check-classes.md` need. If you script flows before reading the page, they time out behind banners and dialogs.
-
-INSPECT — Inspect headers, cookies, web storage, and shipped code passively.
-Done when headers were read on a page, a 404, and a malformed-body 400, and storage and cookies after a real sign-in. If you probe before this, you send active traffic for facts a normal visitor already sees.
-
-PROBE — Probe only the classes the scope lists, walking `references/check-classes.md` class by class with two tenants and two roles.
-Done when every allowed class has a check that passes on a known-good state or reports a finding. If you explore freely instead, whole classes go untested.
-
-SCAN — Scan with schemathesis, one allowlisted CVE template set, or ZAP, only under a scope that names them.
-Done when scanner output was compared by rule with a noise baseline from at least two runs. If you scan without the baseline, run-to-run noise reads as findings.
-
-CONFIRM — Confirm each finding with evidence a script checks, and replay it once with a fresh session.
-Done when each finding carries the fields in `SHAPE_SECURITY_FINDING` or is reported as a lead. If you report unreplayed findings, a session artefact can reach the owner as a vulnerability.
-
-TRACE — Trace each confirmed finding into a spec through the Constraints → Examples → Specs layers.
-Done when the rule's limit sits in `cypress/constants/{api,ui}/` and the failing case is a named instance in the spec's examples file. The spec title states the requirement, with the bug in `req({ bugs })`. A finding that cannot be automated is a skipped spec whose `req()` note names why. If you stop at the report, the fix can regress unseen and the sign-off report never lists the check.
 
 # Output Shape
 

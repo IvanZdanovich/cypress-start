@@ -8,6 +8,25 @@ description: Use when writing accessibility requirements against WCAG 2.2 AA as 
 Ship UI whose accessibility requirements are written as checks, built from native elements, and guarded by an engine scan and a keyboard script in the project's own tests.
 When entries conflict or none applies, choose the native HTML element and the stricter WCAG 2.2 AA reading over the custom widget.
 
+# Steps
+
+FLOW: SPECIFY → BUILD → TEST → [REVIEW] → TRACE
+
+SPECIFY — Specify each requirement as Given, When, Then with a measurable result, tied to a component and a WCAG 2.2 criterion number.
+Done when each requirement can become one test with role-and-name queries. If you write "the dialog is accessible", nothing can fail it.
+
+BUILD — Build the component from native elements, adding ARIA only for a state or role HTML lacks.
+Done when every entry in `references/review-checklist.md` holds for the component. If you hand-write a role and key handler, you take on keyboard, name, and state behaviour that HTML gives for free.
+
+TEST — Test the component with an axe scan scoped to it and a keyboard script for each widget it contains.
+Done when both run in CI in the light and the dark scheme, and each test fails with its defence removed. If you test with axe alone, three quarters of seeded failures pass.
+
+REVIEW — Review UI changes that touch names, roles, states, or focus with a short screen-reader pass.
+Done when the key journey was heard with NVDA or VoiceOver, or the change touched none of these. If you skip it, announcement timing and live regions stay unchecked.
+
+TRACE — Trace each confirmed finding into a spec through the Constraints → Examples → Specs layers.
+Done when the rule's limit sits in `cypress/constants/{api,ui}/` and the failing case is a named instance in the spec's examples file. The spec title states the requirement, with the bug in `req({ bugs })`. A finding that cannot be automated is a skipped spec whose `req()` note names why. If you stop at the report, the fix can regress unseen and the sign-off report never lists the check.
+
 # Reasoning Principles
 
 PREFER_NATIVE_ELEMENTS — Prefer `<button>`, `<dialog>`, `<fieldset>` with `<legend>`, and `<label for>` over ARIA on generic elements.
@@ -63,25 +82,6 @@ In a 2026 study, none of 90 agent-built sites was fully accessible, averaging 80
 
 KEEP_LIMITS_IN_CONSTRAINTS — Keep every budget, limit, and expected rule value from a finding in a constraint, not as a literal in a spec or command.
 A constraint is the one place a reader and the sign-off report look for an agreed limit. If you copy a threshold into a spec, it drifts from the agreed limit and no requirement backs it. The cost is one import in every consumer.
-
-# Method
-
-FLOW: SPECIFY → BUILD → TEST → [REVIEW] → TRACE
-
-SPECIFY — Specify each requirement as Given, When, Then with a measurable result, tied to a component and a WCAG 2.2 criterion number.
-Done when each requirement can become one test with role-and-name queries. If you write "the dialog is accessible", nothing can fail it.
-
-BUILD — Build the component from native elements, adding ARIA only for a state or role HTML lacks.
-Done when every entry in `references/review-checklist.md` holds for the component. If you hand-write a role and key handler, you take on keyboard, name, and state behaviour that HTML gives for free.
-
-TEST — Test the component with an axe scan scoped to it and a keyboard script for each widget it contains.
-Done when both run in CI in the light and the dark scheme, and each test fails with its defence removed. If you test with axe alone, three quarters of seeded failures pass.
-
-REVIEW — Review UI changes that touch names, roles, states, or focus with a short screen-reader pass.
-Done when the key journey was heard with NVDA or VoiceOver, or the change touched none of these. If you skip it, announcement timing and live regions stay unchecked.
-
-TRACE — Trace each confirmed finding into a spec through the Constraints → Examples → Specs layers.
-Done when the rule's limit sits in `cypress/constants/{api,ui}/` and the failing case is a named instance in the spec's examples file. The spec title states the requirement, with the bug in `req({ bugs })`. A finding that cannot be automated is a skipped spec whose `req()` note names why. If you stop at the report, the fix can regress unseen and the sign-off report never lists the check.
 
 # Output Shape
 

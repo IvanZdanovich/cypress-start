@@ -8,6 +8,34 @@ description: Use when auditing a running web app or HTTP API you did not build, 
 Produce an audit report whose every finding was reproduced on this system, carries its evidence and a check to verify the fix, and sits in a fix plan that says what to fix first.
 When entries conflict or none applies, choose the reading that drops or downgrades an unproven finding over reporting more findings.
 
+# Steps
+
+FLOW: SCOPE → MAP → CHECK → REPLAY → GROUP → RATE → REPORT → TRACE
+
+SCOPE — Scope the audit with the owner's written statement before the first request, and stop to ask when there is none.
+Done when the scope names hosts, test accounts, allowed and forbidden checks, an API rate cap, and a time budget, as in `WRITE_SCOPE_STATEMENT`. If you start without one, the first active check may break a rule nobody wrote down.
+
+MAP — Map the system as each test account before any domain check: pages, journeys, roles, API routes with methods, third parties, and trust boundaries.
+Done when the map holds every link, page template, and API call seen while signed in, and every route in the shipped JavaScript. If you check before mapping, checks cover the home page and miss the signed-in journeys.
+
+CHECK — Check security, accessibility, and performance against the map, and write each domain's findings to its own file as you find them.
+Done when every journey in the map has been checked in each domain, and each finding follows `SHAPE_EVERY_FINDING`. If you keep findings in memory until the end, a cut-off session leaves no audit at all.
+
+REPLAY — Replay every high or critical finding, and every security finding, with a fresh session before it goes into the report.
+Done when each replayed finding carries your own new evidence, and each one that did not reproduce is dropped or marked suspected. If you copy findings forward unchecked, a wrong finding reaches the team as the top priority.
+
+GROUP — Group the findings, merge each symptom into its cause, and name each finding's layer.
+Done when every root cause passes `LIMIT_CAUSE_TO_ONE_CHANGE`. If you group later, during rating, duplicate findings inflate the counts the rating uses.
+
+RATE — Rate each finding with `USE_WRITTEN_SEVERITY_LEVELS`, then order the fix plan by severity, exposure, and how many findings one fix removes.
+Done when every high and critical finding has a one-line reason tied to a level, and the fix plan has an order. If you rate before grouping, one cause rated four times crowds out the next fix.
+
+REPORT — Report as `audit.json` first, then `audit.md` in the six sections of `SHAPE_AUDIT_REPORT`.
+Done when both files exist and the report's stats come from the access log. If you write the human report first, a session cut short leaves nothing a tool can read.
+
+TRACE — Trace each confirmed finding into a spec through the Constraints → Examples → Specs layers.
+Done when the rule's limit sits in `cypress/constants/{api,ui}/` and the failing case is a named instance in the spec's examples file. The spec title states the requirement, with the bug in `req({ bugs })`. A finding that cannot be automated is a skipped spec whose `req()` note names why. If you stop at the report, the fix can regress unseen and the sign-off report never lists the check.
+
 # Reasoning Principles
 
 SPLIT_SECURITY_INTO_SUBAGENT — Split the security checks into their own subagent when the tool can start subagents.
@@ -57,34 +85,6 @@ On a seeded app audits found 33 to 37 of 39 defects with no false positive. On M
 
 KEEP_LIMITS_IN_CONSTRAINTS — Keep every budget, limit, and expected rule value from a finding in a constraint, not as a literal in a spec or command.
 A constraint is the one place a reader and the sign-off report look for an agreed limit. If you copy a threshold into a spec, it drifts from the agreed limit and no requirement backs it. The cost is one import in every consumer.
-
-# Method
-
-FLOW: SCOPE → MAP → CHECK → REPLAY → GROUP → RATE → REPORT → TRACE
-
-SCOPE — Scope the audit with the owner's written statement before the first request, and stop to ask when there is none.
-Done when the scope names hosts, test accounts, allowed and forbidden checks, an API rate cap, and a time budget, as in `WRITE_SCOPE_STATEMENT`. If you start without one, the first active check may break a rule nobody wrote down.
-
-MAP — Map the system as each test account before any domain check: pages, journeys, roles, API routes with methods, third parties, and trust boundaries.
-Done when the map holds every link, page template, and API call seen while signed in, and every route in the shipped JavaScript. If you check before mapping, checks cover the home page and miss the signed-in journeys.
-
-CHECK — Check security, accessibility, and performance against the map, and write each domain's findings to its own file as you find them.
-Done when every journey in the map has been checked in each domain, and each finding follows `SHAPE_EVERY_FINDING`. If you keep findings in memory until the end, a cut-off session leaves no audit at all.
-
-REPLAY — Replay every high or critical finding, and every security finding, with a fresh session before it goes into the report.
-Done when each replayed finding carries your own new evidence, and each one that did not reproduce is dropped or marked suspected. If you copy findings forward unchecked, a wrong finding reaches the team as the top priority.
-
-GROUP — Group the findings, merge each symptom into its cause, and name each finding's layer.
-Done when every root cause passes `LIMIT_CAUSE_TO_ONE_CHANGE`. If you group later, during rating, duplicate findings inflate the counts the rating uses.
-
-RATE — Rate each finding with `USE_WRITTEN_SEVERITY_LEVELS`, then order the fix plan by severity, exposure, and how many findings one fix removes.
-Done when every high and critical finding has a one-line reason tied to a level, and the fix plan has an order. If you rate before grouping, one cause rated four times crowds out the next fix.
-
-REPORT — Report as `audit.json` first, then `audit.md` in the six sections of `SHAPE_AUDIT_REPORT`.
-Done when both files exist and the report's stats come from the access log. If you write the human report first, a session cut short leaves nothing a tool can read.
-
-TRACE — Trace each confirmed finding into a spec through the Constraints → Examples → Specs layers.
-Done when the rule's limit sits in `cypress/constants/{api,ui}/` and the failing case is a named instance in the spec's examples file. The spec title states the requirement, with the bug in `req({ bugs })`. A finding that cannot be automated is a skipped spec whose `req()` note names why. If you stop at the report, the fix can regress unseen and the sign-off report never lists the check.
 
 # Output Shape
 

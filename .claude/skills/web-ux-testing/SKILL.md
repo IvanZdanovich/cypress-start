@@ -8,6 +8,28 @@ description: Use when testing the usability of a running web app from outside in
 Produce UX findings on a running web app that each name the blocked task and user, were reproduced in a browser, and either became a regression check or were marked as needing judgement or user testing.
 When entries conflict or none applies, choose the reading that reproduces more and claims less.
 
+# Steps
+
+FLOW: FRAME → PROBE → [WALK] → VERIFY → RANK → TRACE
+
+FRAME — Frame the work as key tasks, their users, and the pages and steps of each task.
+Done when each task lists its steps, the build, the runner and browser versions, and the viewport. If you test pages instead of tasks, findings cannot name what they block.
+
+PROBE — Probe each task with the state and flow classes in `references/probe-classes.md`, forcing each state from outside.
+Done when every class ran on each task, or the report says why it could not. If you only click the happy path, back, refresh, slow, failed, and double-submit defects stay hidden.
+
+WALK — Walk each task three times with an agent or a person, judging what the probes cannot.
+Done when three walks drove the browser through every task and their findings were merged. If you walk once, each run samples a different part of the app.
+
+VERIFY — Verify every walkthrough finding in the browser before it reaches the owner.
+Done when each finding is reproduced, dropped as an artefact, or kept as a lead for a person. If you pass findings on unverified, session artefacts and screenshot guesses reach the owner as defects.
+
+RANK — Rank findings by the blocked task and journey, then rate them 0 to 4 within the rank.
+Done when every finding has a rank and a rating. If you rank by rating alone, rater disagreement moves findings between fix-now and later.
+
+TRACE — Trace each confirmed finding into a spec through the Constraints → Examples → Specs layers.
+Done when the rule's limit sits in `cypress/constants/{api,ui}/` and the failing case is a named instance in the spec's examples file. The spec title states the requirement, with the bug in `req({ bugs })`. A finding that cannot be automated is a skipped spec whose `req()` note names why. If you stop at the report, the fix can regress unseen and the sign-off report never lists the check.
+
 # Reasoning Principles
 
 SCRIPT_STATE_AND_FLOW_CHECKS — Script every state-and-flow check in the browser runner the project already uses.
@@ -48,28 +70,6 @@ Neither probes nor agents measured whether people understand the flow. Two judge
 
 KEEP_LIMITS_IN_CONSTRAINTS — Keep every budget, limit, and expected rule value from a finding in a constraint, not as a literal in a spec or command.
 A constraint is the one place a reader and the sign-off report look for an agreed limit. If you copy a threshold into a spec, it drifts from the agreed limit and no requirement backs it. The cost is one import in every consumer.
-
-# Method
-
-FLOW: FRAME → PROBE → [WALK] → VERIFY → RANK → TRACE
-
-FRAME — Frame the work as key tasks, their users, and the pages and steps of each task.
-Done when each task lists its steps, the build, the runner and browser versions, and the viewport. If you test pages instead of tasks, findings cannot name what they block.
-
-PROBE — Probe each task with the state and flow classes in `references/probe-classes.md`, forcing each state from outside.
-Done when every class ran on each task, or the report says why it could not. If you only click the happy path, back, refresh, slow, failed, and double-submit defects stay hidden.
-
-WALK — Walk each task three times with an agent or a person, judging what the probes cannot.
-Done when three walks drove the browser through every task and their findings were merged. If you walk once, each run samples a different part of the app.
-
-VERIFY — Verify every walkthrough finding in the browser before it reaches the owner.
-Done when each finding is reproduced, dropped as an artefact, or kept as a lead for a person. If you pass findings on unverified, session artefacts and screenshot guesses reach the owner as defects.
-
-RANK — Rank findings by the blocked task and journey, then rate them 0 to 4 within the rank.
-Done when every finding has a rank and a rating. If you rank by rating alone, rater disagreement moves findings between fix-now and later.
-
-TRACE — Trace each confirmed finding into a spec through the Constraints → Examples → Specs layers.
-Done when the rule's limit sits in `cypress/constants/{api,ui}/` and the failing case is a named instance in the spec's examples file. The spec title states the requirement, with the bug in `req({ bugs })`. A finding that cannot be automated is a skipped spec whose `req()` note names why. If you stop at the report, the fix can regress unseen and the sign-off report never lists the check.
 
 # Output Shape
 

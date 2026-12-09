@@ -8,6 +8,31 @@ description: Use when auditing a running web app against WCAG 2.2 AA from outsid
 Produce accessibility findings on a running app that each name the blocked user, the task, the success criterion, the element, and the check that showed it.
 When entries conflict or none applies, choose the reading that marks a criterion "not tested" over the one that marks it passed.
 
+# Steps
+
+FLOW: SAMPLE → SCAN → SCRIPT → REVIEW → GROUP → REPORT → TRACE
+
+SAMPLE — Sample the home page, every distinct template, each step of the key journeys, and the states those steps show.
+Done when the sample lists error, empty, loading, dialog-open, and menu-open states beside each page. If you scan pages at rest only, you never reach the states where users get blocked.
+
+SCAN — Scan each sampled page and state with axe-core, and record violations and needs-review results apart.
+Done when every sampled page and state has an engine result. If you stop here, about three quarters of the seeded failures stay unseen.
+
+SCRIPT — Script the state-change checks in `references/criteria-by-check.md` in the browser runner the project already uses.
+Done when every criterion marked S in that table has a result on each sampled page. If you skip them, focus, dialog, route, message, and reflow failures go unreported.
+
+REVIEW — Review by hand the criteria that need judgement, and plan a screen-reader pass on the key journeys.
+Done when every criterion marked M or SR is checked, assigned an owner, or marked "not tested". If you leave them silent, the report reads as covering them.
+
+GROUP — Group failures that share a component, template, or design token into one root cause with its instance count.
+Done when each failure belongs to one group, and markup that differs stays separate. If you report each instance, the owner fixes instances and the defect returns.
+
+REPORT — Report each group in the shape of `SHAPE_ACCESSIBILITY_FINDING`, and the check type behind each criterion.
+Done when every WCAG 2.2 AA criterion shows a check type or "not tested". If you write "0 violations, compliant", a scan result reads as conformance.
+
+TRACE — Trace each confirmed finding into a spec through the Constraints → Examples → Specs layers.
+Done when the rule's limit sits in `cypress/constants/{api,ui}/` and the failing case is a named instance in the spec's examples file. The spec title states the requirement, with the bug in `req({ bugs })`. A finding that cannot be automated is a skipped spec whose `req()` note names why. If you stop at the report, the fix can regress unseen and the sign-off report never lists the check.
+
 # Reasoning Principles
 
 LIST_CHECK_TYPE_PER_CRITERION — List for each criterion whether an engine, a script, a manual review, or a screen reader covered it.
@@ -76,36 +101,11 @@ Adding it to axe raised GOV.UK detection from 49 to 58 of 142 barriers, mostly t
 CITE_CRITERIA_BY_NUMBER — Cite WCAG 2.2 AA success criteria by number in every finding.
 WCAG 2.2 AA covers the 2.1 AA that the ADA Title II rule and EN 301 549 v3.2.1 require. EN 301 549 v4.1.1 moves to 2.2. WCAG 3 is still a draft. If you cite rule ids only, the owner cannot map findings to a legal target. Following this costs nothing.
 
-SEPARATE_AUDIT_FROM_FLOW_CHECKS — Run this audit against the target as its own task, and add in-flow quality checks only as guarded non-functional commands.
+RUN_AUDIT_AS_OWN_TASK — Run this audit against the target as its own task, and add in-flow quality checks only as guarded non-functional commands.
 In-flow commands prove what one response or one element shows. An outside audit covers what they cannot, such as access across two tenants or a keyboard trap. If you fold the audit into functional flows, every flow repeats the scan. The cost is two places to look for quality checks.
 
 KEEP_LIMITS_IN_CONSTRAINTS — Keep every budget, limit, and expected rule value from a finding in a constraint, not as a literal in a spec or command.
 A constraint is the one place a reader and the sign-off report look for an agreed limit. If you copy a threshold into a spec, it drifts from the agreed limit and no requirement backs it. The cost is one import in every consumer.
-
-# Method
-
-FLOW: SAMPLE → SCAN → SCRIPT → REVIEW → GROUP → REPORT → TRACE
-
-SAMPLE — Sample the home page, every distinct template, each step of the key journeys, and the states those steps show.
-Done when the sample lists error, empty, loading, dialog-open, and menu-open states beside each page. If you scan pages at rest only, you never reach the states where users get blocked.
-
-SCAN — Scan each sampled page and state with axe-core, and record violations and needs-review results apart.
-Done when every sampled page and state has an engine result. If you stop here, about three quarters of the seeded failures stay unseen.
-
-SCRIPT — Script the state-change checks in `references/criteria-by-check.md` in the browser runner the project already uses.
-Done when every criterion marked S in that table has a result on each sampled page. If you skip them, focus, dialog, route, message, and reflow failures go unreported.
-
-REVIEW — Review by hand the criteria that need judgement, and plan a screen-reader pass on the key journeys.
-Done when every criterion marked M or SR is checked, assigned an owner, or marked "not tested". If you leave them silent, the report reads as covering them.
-
-GROUP — Group failures that share a component, template, or design token into one root cause with its instance count.
-Done when each failure belongs to one group, and markup that differs stays separate. If you report each instance, the owner fixes instances and the defect returns.
-
-REPORT — Report each group in the shape of `SHAPE_ACCESSIBILITY_FINDING`, and the check type behind each criterion.
-Done when every WCAG 2.2 AA criterion shows a check type or "not tested". If you write "0 violations, compliant", a scan result reads as conformance.
-
-TRACE — Trace each confirmed finding into a spec through the Constraints → Examples → Specs layers.
-Done when the rule's limit sits in `cypress/constants/{api,ui}/` and the failing case is a named instance in the spec's examples file. The spec title states the requirement, with the bug in `req({ bugs })`. A finding that cannot be automated is a skipped spec whose `req()` note names why. If you stop at the report, the fix can regress unseen and the sign-off report never lists the check.
 
 # Output Shape
 
