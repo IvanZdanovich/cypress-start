@@ -1,6 +1,6 @@
 ---
 name: non-functional-testing
-description: Use when designing or reviewing Cypress checks for performance, security, accessibility, or reliability inside functional flows.
+description: Use when designing or reviewing Cypress checks for performance, security, accessibility, or reliability inside functional flows. Not for auditing the running app from outside; use web-app-security-testing, web-accessibility-testing, or web-performance-testing.
 ---
 
 # Intent
@@ -113,7 +113,7 @@ ASSERT_FOCUS_AND_ALIGNMENT — Assert focus visibility and element alignment.
 Keyboard users cannot work a page where focus is invisible.
 
 EXCLUDE_DEDICATED_TOOLING — Exclude dedicated load testing, penetration testing, and visual regression from this scope.
-Those need their own tools, and functional specs cannot run them reliably.
+Those need their own tools, and functional specs cannot run them reliably. Audits of the running app from outside belong to web-app-security-testing, web-accessibility-testing, and web-performance-testing.
 
 # Validation
 

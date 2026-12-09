@@ -205,6 +205,8 @@ docs/                          # feature and convention docs
 - **Few dependencies.** Cypress, mochawesome, ESLint with Prettier, and a handful of small helpers.
 - **AI-ready.** [Claude Code](https://claude.ai/code) skills under `.claude/skills/` and path-scoped rules under
   `.claude/rules/` teach an AI agent the project conventions.
+  Testing skills cover the running app from outside: business logic, UX, security, accessibility, performance, and a
+  combined audit. Each traces a confirmed finding into a spec.
 
 ---
 
