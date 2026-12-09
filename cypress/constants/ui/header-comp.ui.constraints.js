@@ -6,5 +6,5 @@
  *   import { SIDEBAR_ANIMATION_THRESHOLD } from '../../constants/ui/header-comp.ui.constraints';
  */
 
-/** Pixel distance below which Cypress treats the sidebar open button as no longer animating. */
+/** Pixel distance below which Cypress treats a sliding sidebar element, such as a menu link, as no longer animating. */
 export const SIDEBAR_ANIMATION_THRESHOLD = 30;

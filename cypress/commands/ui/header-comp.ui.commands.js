@@ -29,6 +29,10 @@ function openSidebar() {
   });
 }
 
+Cypress.Commands.add('headerComp__openSidebar', () => {
+  openSidebar();
+});
+
 Cypress.Commands.add('headerComp__resetAppState', () => {
   cy.then(() => {
     openSidebar();

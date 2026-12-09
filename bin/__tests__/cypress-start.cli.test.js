@@ -8,11 +8,9 @@
  * template (CYPRESS_START_TEMPLATE_URL) so no network calls are made and
  * `npm install` finishes in milliseconds (zero devDependencies).
  *
- * Stdin is written one line at a time with a small inter-line delay so that
- * Node.js readline can register the next `question()` callback before the next
- * answer arrives.  Sending all lines in a single chunk causes readline to fire
- * every 'line' event before subsequent callbacks are set up, which silently
- * drops answers.
+ * Stdin is written one line at a time with a small inter-line delay, the way a
+ * person answers prompts. One test sends every answer in a single chunk, the way
+ * `printf '2\ny\n' | npx ...` does, to prove the CLI queues early answers.
  */
 
 const test = require('node:test');
@@ -59,6 +57,10 @@ function makeMinimalTemplate(parentDir) {
   fs.writeFileSync(path.join(tplPath, 'bin', 'cypress-start.js'), '// cli\n');
   fs.writeFileSync(path.join(tplPath, 'bin', '__tests__', 'cypress-start.test.js'), '// cli tests\n');
   fs.writeFileSync(path.join(tplPath, '.github', 'workflows', 'cli-tests.yml'), 'name: CLI Tests\n');
+  // The template's own README showcase and sponsor button, which a scaffolded project must not inherit.
+  fs.mkdirSync(path.join(tplPath, 'assets'), { recursive: true });
+  fs.writeFileSync(path.join(tplPath, 'assets', 'logo.png'), 'png\n');
+  fs.writeFileSync(path.join(tplPath, '.github', 'FUNDING.yml'), 'buy_me_a_coffee: example\n');
   fs.writeFileSync(path.join(tplPath, 'cypress', 'sensitive-data', 'env-users.example.json'), '{"user":"example"}\n');
 
   // Build a package.json that contains every script from OPTIONAL_MODULES so
@@ -82,23 +84,19 @@ function makeMinimalTemplate(parentDir) {
 }
 
 /**
- * Spawns the CLI binary and feeds stdin answers one line at a time.
- *
- * Writing the entire input as a single chunk causes Node.js readline to fire
- * all 'line' events before later question() callbacks are registered, silently
- * dropping those answers.  A short inter-line delay (LINE_DELAY_MS) lets the
- * process reach its next question() call before the next answer arrives.
+ * Spawns the CLI binary and feeds stdin answers one line at a time, or all at once with `singleChunk`.
  *
  * @param {object}   opts
  * @param {string[]} [opts.args]        extra CLI arguments (e.g. project name)
  * @param {string[]} opts.stdinLines    answers to pipe in order, one per prompt
  * @param {string}   opts.templateUrl   local path used as CYPRESS_START_TEMPLATE_URL
  * @param {string}   opts.cwd           working directory for the child process
+ * @param {boolean}  [opts.singleChunk] write every answer at once and close stdin, as a pipe does
  * @returns {Promise<{status:number, stdout:string, stderr:string}>}
  */
 const LINE_DELAY_MS = 100;
 
-function runCli({ args = [], stdinLines, templateUrl, cwd }) {
+function runCli({ args = [], stdinLines, templateUrl, cwd, singleChunk = false }) {
   return new Promise((resolve, reject) => {
     const child = spawn('node', [BIN, ...args], {
       cwd,
@@ -113,6 +111,10 @@ function runCli({ args = [], stdinLines, templateUrl, cwd }) {
 
     let idx = 0;
     function writeNext() {
+      if (singleChunk) {
+        child.stdin.end(stdinLines.map((line) => `${line}\n`).join(''));
+        return;
+      }
       if (idx < stdinLines.length) {
         child.stdin.write(stdinLines[idx++] + '\n');
         setTimeout(writeNext, LINE_DELAY_MS);
@@ -164,6 +166,8 @@ test('CLI full setup: creates project directory, writes manifest, seeds credenti
     assert.ok(fs.existsSync(path.join(projectPath, '.git')), 'fresh .git must be initialised');
     assert.ok(!fs.existsSync(path.join(projectPath, 'bin')), 'bin/ must NOT be copied into the project');
     assert.ok(!fs.existsSync(path.join(projectPath, '.github', 'workflows', 'cli-tests.yml')), 'the CLI test workflow must NOT be copied');
+    assert.ok(!fs.existsSync(path.join(projectPath, 'assets')), 'the README showcase assets/ must NOT be copied');
+    assert.ok(!fs.existsSync(path.join(projectPath, '.github', 'FUNDING.yml')), 'the template sponsor button must NOT be copied');
     const projectPackage = JSON.parse(fs.readFileSync(path.join(projectPath, 'package.json'), 'utf8'));
     assert.equal(projectPackage.name, projectName, 'package.json must be renamed to the project');
     assert.equal(projectPackage.bin, undefined, 'the CLI bin entry must be removed');
@@ -306,6 +310,35 @@ test('CLI specific setup: exits cleanly with no files copied when every module i
     const manifest = readManifest(tmp);
     assert.ok(manifest, 'manifest must still be written');
     assert.deepEqual(manifest.files, [], 'no files should be listed in the manifest');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('CLI specific setup: answers piped in one chunk reach every prompt in order', async () => {
+  const tmp = makeTmpDir();
+  try {
+    const templateUrl = makeMinimalTemplate(tmp);
+
+    const result = await runCli({ args: ['.'], stdinLines: ['2', ...ONLY_PARALLEL_RUNNER], templateUrl, cwd: tmp, singleChunk: true });
+
+    assert.equal(result.status, 0, `CLI exited ${result.status}.\nstdout: ${result.stdout}\nstderr: ${result.stderr}`);
+    assert.deepEqual(readManifest(tmp).files, ['scripts/parallel-cypress-runner.js']);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('CLI fails with a non-zero exit when input ends before every question is answered', async () => {
+  const tmp = makeTmpDir();
+  try {
+    const templateUrl = makeMinimalTemplate(tmp);
+
+    const result = await runCli({ args: ['short-input'], stdinLines: ['2', 'y'], templateUrl, cwd: tmp, singleChunk: true });
+
+    assert.equal(result.status, 1, `CLI exited ${result.status}.\nstdout: ${result.stdout}\nstderr: ${result.stderr}`);
+    assert.match(result.stderr, /Input ended before every question was answered/);
+    assert.ok(!fs.existsSync(path.join(tmp, 'short-input')), 'no project may be created from partial answers');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

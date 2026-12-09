@@ -82,9 +82,8 @@ describe('InventoryPage: Given STANDARD user on Inventory page, Header component
 
   context('InventoryPage.Header.STANDARD: When user clicks Reset App State', () => {
     before(() => {
-      cy.get(headerComp.sidebar.open).scrollIntoView();
-      cy.get(headerComp.sidebar.open).click({ animationDistanceThreshold: SIDEBAR_ANIMATION_THRESHOLD });
-      cy.get(headerComp.sidebar.resetAppState).click();
+      cy.headerComp__openSidebar();
+      cy.get(headerComp.sidebar.resetAppState).click({ animationDistanceThreshold: SIDEBAR_ANIMATION_THRESHOLD });
       cy.get(headerComp.sidebar.close).click();
     });
     it('InventoryPage.Header.STANDARD: Then Cart badge is not displayed', () => {
@@ -121,7 +120,7 @@ describe('InventoryPage: Given STANDARD user on Inventory page, Header component
 
   context('InventoryPage.Header.STANDARD: When user clicks on Inventory option', () => {
     before(() => {
-      cy.get(headerComp.sidebar.open).click();
+      cy.headerComp__openSidebar();
       cy.get(headerComp.sidebar.openInventory).click();
     });
     it('InventoryPage.Header.STANDARD: Then user is redirected to the Inventory page URL', () => {
