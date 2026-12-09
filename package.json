@@ -1,6 +1,6 @@
 {
   "name": "cypress-start",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "Cypress + JavaScript test automation starter built on the Constraints → Examples → Specs approach, with a create-cypress-start CLI",
   "repository": {
     "type": "git",

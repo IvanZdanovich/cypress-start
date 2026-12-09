@@ -4,9 +4,9 @@
 [![Static Checks](https://github.com/IvanZdanovich/cypress-start/actions/workflows/static-checks.yml/badge.svg?branch=main)](https://github.com/IvanZdanovich/cypress-start/actions/workflows/static-checks.yml)
 <p style="text-align: center;">  
     <picture>
-      <source media="(prefers-color-scheme: dark)"  srcset="./assets/cypress-logo-dark.png">
-      <source media="(prefers-color-scheme: light)" srcset="./assets/cypress-logo-light.png">
-      <img alt="Cypress Logo" src="./assets/cypress-logo-light.png">
+      <source media="(prefers-color-scheme: dark)"  srcset="https://raw.githubusercontent.com/IvanZdanovich/cypress-start/main/assets/cypress-logo-dark.png">
+      <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/IvanZdanovich/cypress-start/main/assets/cypress-logo-light.png">
+      <img alt="Cypress Logo" src="https://raw.githubusercontent.com/IvanZdanovich/cypress-start/main/assets/cypress-logo-light.png">
     </picture>
 </p>
 
@@ -59,7 +59,8 @@ a new standalone project.
 
 **Mode 2 — Specific Files** copies selected modules (ESLint rules and pre-commit hook, Docs, Claude Skills, Parallel
 Runner, GitHub Actions, Test Reports, Docker) into an existing project directory. `package.json` is created or merged
-automatically; run `npm install` afterwards.
+automatically; run `npm install` afterwards. Answers can be piped, for example
+`printf '2\ny\nn\n…' | npx cypress-start .`.
 
 **Mode 3 — Update Existing Project** refreshes a project you already created, in place. It pulls the latest template,
 adds or overwrites managed files, deletes files that are no longer part of the template, and merges `package.json`
@@ -121,7 +122,7 @@ The framework includes example tests for two public demo applications:
 - Integration and E2E UI tests for the [Swag Labs demo application](https://www.saucedemo.com/).
 - Integration API tests for the [Restful Booker API playground](https://restful-booker.herokuapp.com/apidoc/).
 
-![Cypress run of the example suite](assets/execution-example.gif)
+![Cypress run of the example suite](https://raw.githubusercontent.com/IvanZdanovich/cypress-start/main/assets/execution-example.gif)
 
 ---
 
@@ -131,8 +132,8 @@ The **test dashboard** (`npm run dashboard`) puts CI health, flaky tests, saved 
 page, in light and dark themes ([docs](docs/dashboard.md)).
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/dashboard-overview-dark.png">
-  <img alt="Dashboard overview: pass rates, flaky result rate, latest CI and local runs, coverage, and open bugs" src="assets/dashboard-overview-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/IvanZdanovich/cypress-start/main/assets/dashboard-overview-dark.png">
+  <img alt="Dashboard overview: pass rates, flaky result rate, latest CI and local runs, coverage, and open bugs" src="https://raw.githubusercontent.com/IvanZdanovich/cypress-start/main/assets/dashboard-overview-light.png">
 </picture>
 
 <table>
@@ -143,14 +144,14 @@ page, in light and dark themes ([docs](docs/dashboard.md)).
   <tr>
     <td>
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="assets/dashboard-flaky-dark.png">
-        <img alt="Flaky tests tab with a failing test, its 40-run history, and grouped errors" src="assets/dashboard-flaky-light.png">
+        <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/IvanZdanovich/cypress-start/main/assets/dashboard-flaky-dark.png">
+        <img alt="Flaky tests tab with a failing test, its 40-run history, and grouped errors" src="https://raw.githubusercontent.com/IvanZdanovich/cypress-start/main/assets/dashboard-flaky-light.png">
       </picture>
     </td>
     <td>
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="assets/dashboard-plan-dark.png">
-        <img alt="Planning tab listing spec files with skipped checks and open bugs" src="assets/dashboard-plan-light.png">
+        <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/IvanZdanovich/cypress-start/main/assets/dashboard-plan-dark.png">
+        <img alt="Planning tab listing spec files with skipped checks and open bugs" src="https://raw.githubusercontent.com/IvanZdanovich/cypress-start/main/assets/dashboard-plan-light.png">
       </picture>
     </td>
   </tr>
@@ -160,7 +161,7 @@ The **sign-off report** (`npm run report:signoff`) turns the last run into a che
 specs ordered by risk, failures with screenshots, and the bugs each check references
 ([docs](docs/signoff-report.md)).
 
-<img alt="Sign-off report: run summary and coverage overview" src="assets/signoff-report.png">
+<img alt="Sign-off report: run summary and coverage overview" src="https://raw.githubusercontent.com/IvanZdanovich/cypress-start/main/assets/signoff-report.png">
 
 ---
 
