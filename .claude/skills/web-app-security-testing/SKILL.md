@@ -26,7 +26,7 @@ LIMIT_TRUST_IN_SCANNERS — Limit what a scanner result can prove to headers, co
 Four scanners together found 10 of 37 seeded defects, and none in sessions, exposure, XSS, SSRF, or uploads. If you report a clean scan as a clean app, the owner skips the classes the scan never touched. The cost is a report that lists what the scan could not cover.
 
 DIFF_SCANS_BY_RULE — Diff scanner output by rule id and risk against the union of at least two runs on the unchanged build.
-Crawl order varies between runs. When diffed by URL path, ZAP baseline output changed on all 37 variants; when diffed by rule id at Low and above, on 6. If you diff by URL, noise reads as regressions. The cost is a stored baseline beside the scanner config.
+Crawl order varies between runs, so ZAP baseline output keyed by URL path changed on all 37 variants. Output keyed by rule id at Low and above changed on 6. If you diff by URL, noise reads as regressions. The cost is a stored baseline beside the scanner config.
 
 DROP_ENVIRONMENT_WIDE_ALERTS — Drop informational and environment-wide header alerts unless they change an attack.
 Alerts for COEP, COOP, CORP, Permissions-Policy, and HSTS on plain http appeared on every build, secure or not. If you report them, the real findings sink among them. The cost is a judgement per alert type, recorded once.

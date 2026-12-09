@@ -1,6 +1,6 @@
 # Technique and oracle by kind of rule
 
-Measured on a seeded project-management app with 40 business-rule defects, 14 correct twins, and 3 ambiguous rules,
+Measured on a project-management app with 40 planted business-rule defects, 14 correct look-alike behaviours, and 3 ambiguous rules,
 through the Playwright 1.65.2 request API and a Cypress 16.5.1 port.
 
 | kind of rule                                                   | technique                                                     | oracle                                   |
