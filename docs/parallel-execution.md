@@ -1,8 +1,10 @@
 # Parallel execution
 
 Use this page to run the Cypress suite in parallel streams, locally or in Docker. `npm run test:parallel` runs
-`scripts/parallel-cypress-runner.js`, which splits spec files into chunks, runs up to `PARALLEL_STREAMS` chunks at once
-(default 3), and prints each stream's buffered output in order when all streams finish.
+`scripts/parallel-cypress-runner.js`, which splits spec files into chunks of near-equal estimated duration, runs up to
+`PARALLEL_STREAMS` chunks at once (default 3), and prints each stream's buffered output in order when all streams finish.
+Each spec file's duration is estimated from its number of `it` blocks and its test type; see
+[Chunk balancing](#chunk-balancing).
 
 ## Execution Flow
 
@@ -14,26 +16,30 @@ Use this page to run the Cypress suite in parallel streams, locally or in Docker
    └─ Find all spec files matching SPEC_PATTERN or the default domain patterns
    └─ Filter out pre-setup files (already executed)
 
-3. Chunking Phase (based on CHUNK_STRATEGY)
+3. Weighing phase
+   └─ Count the `it` blocks in each spec file and classify its type
+   └─ Estimate its duration: spec overhead + tests × seconds per test of its type
+
+4. Chunking Phase (based on CHUNK_STRATEGY), balanced by estimated duration
 
    A. Unified Strategy (default):
       └─ Combine all discovered tests (mixed domains)
-      └─ Split into N chunks using round-robin distribution
+      └─ Pack into N chunks: heaviest file first, each into the lightest chunk
 
    B. Domain-Separated Strategy:
-      └─ Split each domain independently into chunks
-      └─ Keeps domain tests isolated
+      └─ Pack each domain independently into chunks
+      └─ Keeps domain tests isolated; queues the longest chunks first
 
-4. Parallel Execution Phase (Buffered Output)
+5. Parallel Execution Phase (Buffered Output)
    ├─ Stream 1 → test chunk
    ├─ Stream 2 → test chunk
    ├─ Stream 3 → test chunk
    └─ (up to PARALLEL_STREAMS concurrent)
 
-5. Sequential Output Display
+6. Sequential Output Display
    └─ Show each stream's complete output in order
 
-6. Execution Summary
+7. Execution Summary
    └─ Duration, pass/fail stats
 ```
 
@@ -69,6 +75,18 @@ SPEC_PATTERN="cypress/integration/api/**/*.spec.js" npm run test:parallel
 
 ```bash
 PARALLEL_STREAMS=4 CHUNK_STRATEGY=domain npm run test:parallel
+```
+
+**Preview the chunk plan without running Cypress:**
+
+```bash
+DRY_RUN=true PARALLEL_STREAMS=4 npm run test:parallel
+```
+
+**Tune the cost model:**
+
+```bash
+SPEC_OVERHEAD_SECONDS=4 SECONDS_PER_TEST='{"e2eUi":1.2,"integrationApi":0.4}' npm run test:parallel
 ```
 
 ### Docker Execution
@@ -123,12 +141,14 @@ docker run cypress-tests npm run test
 
 - **Integration API tests** — `cypress/integration/api/**/*.api.spec.js`
 - **Integration UI tests** — `cypress/integration/ui/**/*.ui.spec.js`
+- **E2E API tests** — `cypress/e2e/**/*.api.spec.js`
 - **E2E UI tests** — `cypress/e2e/**/*.ui.spec.js`
 
 ### Custom Pattern (when SPEC_PATTERN is set)
 
-Discovers all files matching the provided glob pattern. Files are classified by domain for reporting, then combined into
-unified chunks. Files that match no domain pattern trigger a warning and run as a separate `custom` group.
+Discovers all files matching the provided glob pattern. Files are classified by domain for weighing and reporting, then
+combined into unified chunks. Files that match no domain pattern trigger a warning, run as a separate `custom` group, and
+are weighed with the `custom` per-test cost.
 
 ## Configuration
 
@@ -141,6 +161,10 @@ unified chunks. Files that match no domain pattern trigger a warning and run as 
 - **`BROWSER`** — browser passed to `cypress run`. Default `chrome`. The CI workflow offers `chrome` and `edge`.
 - **`WORKSPACE_ROOT`** — project root directory. Default `process.cwd()`, e.g. `/e2e` in Docker.
 - **`CI`** — when `true`, the runner starts one Xvfb display per stream. The Docker image sets it.
+- **`SPEC_OVERHEAD_SECONDS`** — estimated fixed cost of one spec file. Default `3`.
+- **`SECONDS_PER_TEST`** — JSON object of estimated seconds per `it` block, by type. Keys you leave out keep their
+  defaults; unknown keys and negative values are ignored with a warning. Example: `{"e2eUi":1.2}`.
+- **`DRY_RUN`** — when `true`, prints the chunk plan and exits without starting Cypress.
 
 To run setup specs before the parallel phase, set `PRE_SETUP_PATTERN` at the top of
 `scripts/parallel-cypress-runner.js` to their glob. If a pre-setup spec fails, the runner stops before the parallel
@@ -173,14 +197,42 @@ phase.
 - Filters out pre-setup tests (already executed)
 - Classifies files by domain (for reporting purposes)
 
-### 3. Chunking Strategies
+### 3. Chunk balancing
+
+Round-robin by file count balances poorly: an 8-test e2e spec and a 60-test integration UI spec can take the same time.
+The runner instead estimates each spec file's duration and packs chunks so their totals are close.
+
+**Estimated cost of a spec file** = `SPEC_OVERHEAD_SECONDS` + number of `it` blocks × seconds per test of its type.
+
+| Type             | Path pattern                               | Default seconds per test |
+| ---------------- | ------------------------------------------ | ------------------------ |
+| `integrationApi` | `cypress/integration/api/**/*.api.spec.js` | `0.2`                    |
+| `integrationUi`  | `cypress/integration/ui/**/*.ui.spec.js`   | `0.1`                    |
+| `e2eApi`         | `cypress/e2e/**/*.api.spec.js`             | `0.3`                    |
+| `e2eUi`          | `cypress/e2e/**/*.ui.spec.js`              | `0.5`                    |
+| `custom`         | anything else matched by `SPEC_PATTERN`    | `0.3`                    |
+
+The defaults come from this project's mochawesome reports: API tests wait on the network, e2e tests walk whole user
+flows, and integration UI tests are short. Recalibrate them for your suite: divide the test time of each type in
+`cypress/reports/separate-reports/*.json` by its number of tests.
+
+**Counting `it` blocks.** The runner parses each spec with espree and counts `it` and `specify` calls. It leaves out
+`it.skip`, `xit`, and every test inside `describe.skip`, `context.skip`, or `xdescribe`. A test created inside a loop
+counts once, so raise the type's cost if a spec generates many tests from a data table. If a spec does not parse, the
+runner counts lines that start with `it(` or `specify(`.
+
+**Packing.** Spec files are sorted heaviest first; each goes into the chunk with the lowest estimated total
+(longest-processing-time-first). Ties break on file path, so the same files always give the same chunks. Inside a chunk,
+files are grouped by type, then sorted by path.
+
+### 4. Chunking Strategies
 
 The runner supports two chunking strategies controlled by `CHUNK_STRATEGY`:
 
 #### A. Unified Strategy (default: `CHUNK_STRATEGY=unified`)
 
 - **Combines all discovered tests** from all domains into a single pool
-- Splits using **round-robin distribution** for balanced load
+- Packs files into chunks of near-equal **estimated duration**
 - Number of chunks = `min(PARALLEL_STREAMS, total number of test files)`
 - Chunks are named: `stream-{N}` (e.g., `stream-1`, `stream-2`)
 - Each chunk contains a mix of tests from different domains
@@ -195,23 +247,22 @@ The runner supports two chunking strategies controlled by `CHUNK_STRATEGY`:
 **Example output:**
 
 ```
-Unified Chunking Strategy (no domain separation):
-  Total files: 24
-  Chunks created: 3
-  Files per chunk: 8, 8, 8
+Cost model: 3s per spec file + per test integrationApi 0.2s, integrationUi 0.1s, e2eApi 0.3s, e2eUi 0.5s, custom 0.3s
 
-Stream 1: [api-test-1.js, ui-test-3.js, e2e-test-2.js, ...]
-Stream 2: [api-test-2.js, ui-test-4.js, e2e-test-3.js, ...]
-Stream 3: [api-test-3.js, ui-test-5.js, e2e-test-4.js, ...]
+Unified Chunking Strategy (balanced by estimated duration):
+  Total files: 6, total tests: 220
+  stream-1: ~17.4s, 71 tests, 2 file(s) (integrationApi: 1, integrationUi: 1)
+  stream-2: ~15.0s, 90 tests, 2 file(s) (integrationUi: 2)
+  stream-3: ~15.1s, 59 tests, 2 file(s) (e2eUi: 1, integrationUi: 1)
 ```
 
 #### B. Domain-Separated Strategy (`CHUNK_STRATEGY=domain`)
 
-- **Splits each domain independently** into chunks
+- **Packs each domain independently** into chunks of near-equal estimated duration
 - Keeps domain tests isolated (no mixing)
 - Each domain creates its own set of chunks
 - Chunks are named: `{domainKey}-{N}` (e.g., `integrationApi-1`, `e2eUi-2`)
-- Total tasks can exceed PARALLEL_STREAMS (limited by concurrency control)
+- Total tasks can exceed PARALLEL_STREAMS (limited by concurrency control); they are queued longest first
 
 **When to use:**
 
@@ -223,37 +274,28 @@ Stream 3: [api-test-3.js, ui-test-5.js, e2e-test-4.js, ...]
 **Example output:**
 
 ```
-Domain-Separated Chunking Strategy:
-  Integration API Tests:
-    Total files: 10
-    Chunks: 3
-    Files per chunk: 4, 3, 3
-  Integration UI Tests:
-    Total files: 8
-    Chunks: 3
-    Files per chunk: 3, 3, 2
-  E2E UI Tests:
-    Total files: 6
-    Chunks: 2
-    Files per chunk: 3, 3
-  Total tasks: 8
-
-Stream names: integrationApi-1, integrationApi-2, integrationApi-3,
-              integrationUi-1, integrationUi-2, integrationUi-3,
-              e2eUi-1, e2eUi-2
+Domain-Separated Chunking Strategy (balanced by estimated duration):
+  Integration API Tests: 1 file(s), 1 chunk(s)
+    integrationApi-1: ~11.6s, 43 tests, 1 file(s) (integrationApi: 1)
+  Integration UI Tests: 4 file(s), 2 chunk(s)
+    integrationUi-1: ~14.8s, 88 tests, 2 file(s) (integrationUi: 2)
+    integrationUi-2: ~14.1s, 81 tests, 2 file(s) (integrationUi: 2)
+  E2E UI Tests: 1 file(s), 1 chunk(s)
+    e2eUi-1: ~7.0s, 8 tests, 1 file(s) (e2eUi: 1)
+  Total tasks: 4 (queued longest first)
 ```
 
 **Note:** With domain-separated strategy, total tasks can exceed PARALLEL_STREAMS, but only PARALLEL_STREAMS will run
-concurrently. Remaining tasks will queue and execute as streams become available.
+concurrently. Remaining tasks queue, longest estimated first, and execute as streams become available.
 
-### 4. Parallel Execution
+### 5. Parallel Execution
 
 - Executes up to PARALLEL_STREAMS chunks concurrently
 - Buffers output from each stream (prevents interleaving)
 - Each stream uses unique Xvfb display number (:99, :100, :101, etc.)
 - Stream-specific artifact folders prevent overwrites
 
-### 5. Sequential Output Display
+### 6. Sequential Output Display
 
 - After all streams complete, displays buffered output
 - Each stream's output shown completely and separately
@@ -304,6 +346,14 @@ for every stream, so a custom `SPEC_PATTERN` never overrides the pre-setup patte
 **Cause:** Stream buffering issue.
 
 **Solution:** Check that `stdio: 'pipe'` is properly configured for buffered streams in the runner script.
+
+### Streams Finish at Very Different Times
+
+**Cause:** The cost model does not match your suite, for example e2e tests that are much slower than the default
+estimate.
+
+**Solution:** Compare each stream's `Duration` with its estimate in the plan, recalibrate `SECONDS_PER_TEST` (see
+[Chunk balancing](#chunk-balancing)), and check the new plan with `DRY_RUN=true`.
 
 ## Best Practices
 

@@ -1,0 +1,6 @@
+{
+  "ticketUrl": "",
+  "defaultEnv": "dev",
+  "planGroupBy": "file",
+  "localRunsKept": 20
+}

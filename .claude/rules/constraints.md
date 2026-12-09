@@ -3,68 +3,62 @@ paths:
   - 'cypress/constants/**/*.constraints.js'
 ---
 
+# Intent
+
+Produce constraint files where each business boundary has one owner, one shape, and one frozen value that examples and specs import.
+When entries conflict or none applies, choose the form that keeps one copy of each rule.
+
 # Reasoning Principles
 
-SPLIT_BY_CONCEPT — Split constraints into one domain concept per constant and one module or page per file.
-A file that mixes concepts forces unrelated specs to load it and hides which spec owns which rule. The cost is more, smaller files.
+FILE_BY_OWNER — File a boundary with the module or page that owns it, a shared rule in a domain file, and a protocol value in `common`.
+Ask who owns the rule before you name the file. If you name the file after one consumer of a shared rule, that consumer looks like the owner, and the next author copies the value. The cost is deciding ownership first.
 
-DERIVE_UI_FROM_API — Derive a UI display boundary from its API-validated counterpart and never restate it.
-Two independent copies of one rule diverge without warning when the API tightens. The cost is a cross-layer import.
-
-# Output Shape
-
-PLACE_IN_CONSTANTS_FOLDERS — Place API constraints in `cypress/constants/api/*.api.constraints.js` and UI constraints in `cypress/constants/ui/*.ui.constraints.js`.
-Consumers and reviewers look only in these folders, so a constraint elsewhere is missed and duplicated.
-
-FILE_OWNED_RULES_BY_OWNER — File a boundary owned by one module or page in that owner's file, such as `module-name.api.constraints.js` or `page-name.ui.constraints.js`.
-Ask which module or page owns the rule before choosing the filename. Naming first puts the value in a file where no consumer expects it.
-
-NAME_SHARED_FILES_BY_DOMAIN — Name a file for a boundary that several modules or pages enforce after the domain concept, as `domain-name.api.constraints.js` or `domain-name.ui.constraints.js`.
-A file named after one consumer makes that consumer look like the owner of shared truth.
-
-RESERVE_COMMON_FOR_PROTOCOL — Reserve `common.api.constraints.js` and `common.ui.constraints.js` for protocol-level values used by two or more modules with no domain owner.
-Examples are HTTP status codes and generic wire-level error messages. A constant used by only one module moves to that module's file, or common becomes a dumping ground.
-
-PICK_ONE_KIND_PER_EXPORT — Pick exactly one kind for each export first, then apply the keys of that kind.
-Mixed kinds make consumers guess which keys exist. The kinds and their shapes are listed below.
-
+```text
+owner    cypress/constants/{api,ui}/<module-or-page>.{api,ui}.constraints.js
+domain   cypress/constants/{api,ui}/<domain-name>.{api,ui}.constraints.js     several modules or pages
+common   cypress/constants/{api,ui}/common.{api,ui}.constraints.js            protocol values, two or more users
 ```
-range        { MIN, MAX }                           add ZERO when zero has its own test meaning
+
+SPLIT_BY_CONCEPT — Split constraints into one domain concept per constant.
+If one constant mixes concepts, unrelated specs import it, and a reader cannot tell which spec owns which rule. The cost is more, smaller exports.
+
+DERIVE_UI_FROM_API — Derive a UI display constant by spreading the API constraint, and add only presentation fields such as `decimalPlaces` or `currencySymbol`.
+If you restate the boundary in the UI file, the two copies diverge without warning when the API tightens. The cost is a cross-layer import.
+
+PICK_ONE_KIND_PER_EXPORT — Pick exactly one of the kinds below for each export, and use only that kind's keys.
+If you mix kinds, consumers guess which keys exist and read `undefined`. The cost is splitting an export that wants two kinds.
+
+```text
+range        { MIN, MAX }                 add ZERO when zero has its own test meaning
 length       { MIN_LENGTH, MAX_LENGTH }
-enum         { ... }                                camelCase keys mapping name to value
-field list   [...]                                  string field paths, exported as REQUIRED_FIELDS
-format       primitive string                       the pattern itself, such as DATE_FORMAT
-count        primitive number                       the single boundary value
+enum         { ... }                      camelCase keys mapping name to value
+field list   [...]                        string field paths, exported as REQUIRED_FIELDS
+format       primitive string             the pattern itself, such as DATE_FORMAT
+count        primitive number             the single boundary value
 ```
 
-EXPORT_SCALAR_FOR_SINGLE_VALUE — Export a primitive for a single standalone boundary, and an object only when two or more related keys belong together.
-Wrapping one value in an object adds a lookup with no grouping benefit.
+EXPORT_SCALAR_FOR_SINGLE_VALUE — Export a primitive for one standalone boundary, and an object only for two or more related keys.
+If you wrap one value in an object, every consumer pays a lookup with no grouping benefit. Following this costs nothing.
 
-FREEZE_GROUPED_EXPORTS — Wrap every object or array constraint export in `Object.freeze`, and let consumers copy it with a spread before changing anything.
-A spec that writes to a shared object corrupts the value for every later spec in the run. Freeze locks only the top level, so keep constraint objects flat.
+FREEZE_GROUPED_EXPORTS — Freeze every object or array export with `Object.freeze`, and keep it flat.
+If a spec writes to a shared object, the value is wrong for every later spec in the run. Freeze locks only the top level, so a nested object stays writable. The cost is a spread copy wherever a consumer needs a changed value.
 
-USE_ZERO_AS_BELOW_MIN — Use `ZERO` as the below-minimum value when `ZERO < MIN`, and add no separate `BELOW_MIN` key.
-Two keys for one value split the consumers between them.
+USE_ZERO_AS_BELOW_MIN — Use `ZERO` as the below-minimum value when `ZERO < MIN`, with no separate below-minimum key.
+If you add both keys for one value, consumers split between them, and a change reaches only half. Following this costs nothing.
 
-NAME_EXPORTS_IN_SCREAMING_SNAKE — Name API and UI exports in `SCREAMING_SNAKE_CASE` and files in kebab-case, one module, page, or component per file.
-Consistent names let a search find every constraint and its owner.
-
-NAME_UI_KEYS_BY_KIND — Name camelCase UI keys with the kind words `total`, `min`, and `max`, not vague words like `limit` or `defaultValue`.
-A vague key leaves the reader unsure which side of the boundary it holds.
+NAME_UI_KEYS_BY_KIND — Name camelCase UI keys with the kind words `total`, `min`, and `max`.
+If you write `limit` or `defaultValue`, the reader cannot tell which side of the boundary the key holds. Following this costs nothing.
 
 LIMIT_UI_CONSTRAINTS_TO_DISPLAY — Limit UI constraints to durations, character limits, item counts, and display options.
-Other values belong to an API constraint or to the example that uses them.
+Other values belong to an API constraint or to the example that uses them. If you put a business rule in a UI file, the API layer gets a second owner for it. The cost is an API constraint to add first.
 
-EXPORT_RUNTIME_AS_FUNCTIONS — Export localized labels and theme-dependent values as functions, not constants.
-A constant reads the locale or theme once at import time and stays stale after a switch. The cost is a call at every use.
-
-SPREAD_API_CONSTRAINT_IN_UI — Spread the imported API constraint in a UI display constant and add only presentation fields such as `decimalPlaces` or `currencySymbol`.
-This keeps the boundary value owned by the API layer.
+EXPORT_RUNTIME_AS_FUNCTIONS — Export localized labels and theme-dependent values as functions.
+If you export a constant, it reads the locale or theme once at import time and stays stale after a switch. The cost is a call at every use.
 
 # Validation
 
-PATH_CHECK — Verify every constraint file exists under `cypress/constants/api` or `cypress/constants/ui`.
-NAMING_CHECK — Confirm constants use `SCREAMING_SNAKE_CASE`, keys use meaningful camelCase, and files use kebab-case.
-FREEZE_GROUPED_EXPORTS_CHECK — Verify every object or array constraint export is wrapped in `Object.freeze` and nothing assigns to it.
-KIND_CHECK — Confirm each export matches exactly one kind in `PICK_ONE_KIND_PER_EXPORT` and uses only its keys.
-CONSUMER_CHECK — Confirm every constant has at least one example or spec consumer or a named shared-domain purpose, and remove it otherwise.
+FILE_BY_OWNER_CHECK — Confirm every file sits under `cypress/constants/api` or `cypress/constants/ui`, and every value in `common` has two or more users.
+PICK_ONE_KIND_PER_EXPORT_CHECK — Confirm each export matches one kind in `PICK_ONE_KIND_PER_EXPORT` and uses only its keys.
+FREEZE_GROUPED_EXPORTS_CHECK — Confirm every object or array export is wrapped in `Object.freeze` and nothing assigns to it.
+DERIVE_UI_FROM_API_CHECK — Confirm no UI constraint restates a number its API constraint owns.
+CONSUMER_CHECK — Confirm every export has an example, spec, or command that imports it.

@@ -27,6 +27,7 @@ const espree = require('espree');
 const { gitExecFileSync } = require('./git-exec-lib');
 const { gitMeta, ciBuildId } = require('./collect-test-results');
 const { renderReport, formatTimestamp } = require('./report-template/render');
+const localRuns = require('./local-runs-lib');
 
 const WORKSPACE = path.resolve(__dirname, '..');
 const args = process.argv.slice(2);
@@ -212,9 +213,9 @@ function collectRuntimeTests(suite, file, suitePath, acc) {
   for (const child of suite.suites || []) collectRuntimeTests(child, currentFile, currentPath, acc);
 }
 
-function readReport(name) {
+function readReport(reportsDir, name) {
   try {
-    return JSON.parse(fs.readFileSync(path.join(REPORTS_DIR, name), 'utf8'));
+    return JSON.parse(fs.readFileSync(path.join(reportsDir, name), 'utf8'));
   } catch (error) {
     console.warn(`  WARNING: skipping unreadable report ${name}: ${error.message}`);
     return null;
@@ -238,16 +239,16 @@ function latestReports(reports) {
   return [...latest.values()].sort((a, b) => reportStart(a) - reportStart(b));
 }
 
-function readRuntimeResults() {
+function readRuntimeResults(reportsDir = REPORTS_DIR) {
   const runtime = { tests: new Map(), starts: [], reportCount: 0 };
-  if (!fs.existsSync(REPORTS_DIR)) {
-    console.warn(`  WARNING: reports directory not found: ${REPORTS_DIR}`);
+  if (!fs.existsSync(reportsDir)) {
+    console.warn(`  WARNING: reports directory not found: ${reportsDir}`);
     return runtime;
   }
   const parsed = fs
-    .readdirSync(REPORTS_DIR)
+    .readdirSync(reportsDir)
     .filter((file) => file.endsWith('.json'))
-    .map(readReport)
+    .map((name) => readReport(reportsDir, name))
     .filter(Boolean);
   const reports = latestReports(parsed);
   if (reports.length < parsed.length) console.log(`  Ignoring ${parsed.length - reports.length} older report(s) of re-run specs`);
@@ -294,7 +295,7 @@ function hookScreenshotNames(failure) {
 const matchesPrefix = (stem, expected) => expected.length > 0 && stem.length > 0 && (expected.startsWith(stem) || stem.startsWith(expected));
 
 /** Cypress names failure screenshots `<suite> -- <test> (failed).png` inside a folder per spec file. */
-function findScreenshots(images, failure) {
+function findScreenshots(images, failure, screenshotsDir) {
   const specName = path.basename(failure.file);
   const expected = normalise([...failure.path, failure.title].join(' -- '));
   const hookNames = hookScreenshotNames(failure);
@@ -310,7 +311,7 @@ function findScreenshots(images, failure) {
       );
       return [expected, ...hookNames].some((name) => matchesPrefix(stem, name));
     })
-    .map((image) => ({ name: path.relative(SCREENSHOTS_DIR, image), dataUri: `data:image/png;base64,${fs.readFileSync(image).toString('base64')}` }));
+    .map((image) => ({ name: path.relative(screenshotsDir, image), dataUri: `data:image/png;base64,${fs.readFileSync(image).toString('base64')}` }));
 }
 
 // ---------------------------------------------------------------------------
@@ -447,8 +448,8 @@ function formatDuration(ms) {
   return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`;
 }
 
-function buildFailures(specs, environment) {
-  const images = findImages(SCREENSHOTS_DIR);
+function buildFailures(specs, environment, screenshotsDir) {
+  const images = findImages(screenshotsDir);
   return specs.flatMap((spec) =>
     spec.checks
       .filter((check) => check.status === 'failed')
@@ -460,9 +461,11 @@ function buildFailures(specs, environment) {
           environment,
           refs: check.effectiveReq.refs || [],
           bugs: check.effectiveReq.bugs || [],
+          // A known failure: the dashboard leaves it out of the statistics, and the report says so next to the error.
+          suppressed: check.effectiveReq.suppressed || null,
           timestamp: check.result.startedAt || '',
           duration: formatDuration(check.result.duration),
-          screenshots: findScreenshots(images, failure),
+          screenshots: findScreenshots(images, failure, screenshotsDir),
         };
       }),
   );
@@ -516,12 +519,18 @@ function reportFileName({ environment, browser, branch, commit, started }) {
   return `${[APP.name, 'signoff-report', environment, browser, branch, commit, build, executed].map(fileNamePart).join('_')}.html`;
 }
 
-function buildMetadata(runtime) {
+/**
+ * Where the reported run ran. A saved local run recorded its environment and browser (the dashboard passes it; a
+ * report from the workspace finds it by start time), so the report agrees with the dashboard whatever the shell that
+ * writes the report has set. CI saves no local run, and there TARGET_ENV and BROWSER name them.
+ */
+function buildMetadata(runtime, run = null) {
   const generatedAt = new Date();
   const { branch, commit } = gitMeta();
   const started = runtime.starts.sort()[0];
-  const environment = process.env.TARGET_ENV || 'unknown';
-  const browser = process.env.BROWSER || 'unknown';
+  const saved = run || (started ? localRuns.runAt(started) : null);
+  const environment = saved?.env || process.env.TARGET_ENV || 'unknown';
+  const browser = saved?.browser || process.env.BROWSER || 'unknown';
   return {
     reportId: `${commit}-${generatedAt.getTime()}`,
     fileName: reportFileName({ environment, browser, branch, commit: (process.env.BUILD_SOURCEVERSION || process.env.GITHUB_SHA || '').slice(0, 7) || commit, started }),
@@ -540,13 +549,17 @@ function buildMetadata(runtime) {
   };
 }
 
-function buildModel() {
+/**
+ * The report model of one local run. The paths default to the command-line flags; the dashboard passes the folders of
+ * an archived run (see local-runs-lib.js).
+ */
+function buildModel({ reportsDir = REPORTS_DIR, screenshotsDir = SCREENSHOTS_DIR, run = null } = {}) {
   const staticSpecs = parseStaticSpecs();
-  const runtime = readRuntimeResults();
+  const runtime = readRuntimeResults(reportsDir);
   const executedFiles = new Set([...runtime.tests.values()].map((test) => test.file));
   const files = executedFiles.size ? [...executedFiles] : [...staticSpecs.keys()];
   const specs = files.map((file) => buildSpec(file, joinChecks(file, staticSpecs.get(file) || [], runtime))).sort(compareSpecs);
-  const metadata = buildMetadata(runtime);
+  const metadata = buildMetadata(runtime, run);
   return {
     title: `${APP.name} Sign-off Report`,
     app: APP,
@@ -555,7 +568,7 @@ function buildModel() {
     meta: metadata.meta,
     coverage: buildCoverage(specs),
     specs,
-    failures: buildFailures(specs, metadata.environmentLabel),
+    failures: buildFailures(specs, metadata.environmentLabel, screenshotsDir),
     reportCount: runtime.reportCount,
   };
 }
@@ -576,7 +589,11 @@ async function main() {
   console.log(`  Report written:  ${path.relative(WORKSPACE, htmlPath)}\n`);
 }
 
-main().catch((error) => {
-  console.error(`  Sign-off report failed: ${error.message}`);
-  process.exit(1);
-});
+module.exports = { buildModel, parseStaticSpecs, effectiveReq, highestPriority, PRIORITY_RANK, DEFAULT_PRIORITY };
+
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(`  Sign-off report failed: ${error.message}`);
+    process.exit(1);
+  });
+}

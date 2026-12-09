@@ -197,21 +197,6 @@
     "notes": "This creates confusion for users as it incorrectly suggests the password field also has an error when it contains valid data. The error message correctly states 'Username is required' but the visual feedback is misleading."
   },
   {
-    "id": "BUG-FOOTER-001",
-    "module": "FooterComp",
-    "submodule": "SocialLinks",
-    "severity": "Low",
-    "status": "Open",
-    "description": "Twitter social link uses outdated twitter.com URL instead of x.com",
-    "expectedBehavior": "Twitter link should point to https://x.com/saucelabs (new Twitter/X domain)",
-    "actualBehavior": "Twitter link points to https://twitter.com/saucelabs (old domain)",
-    "page": "Footer Component",
-    "reproducible": true,
-    "dateReported": "2025-11-07",
-    "affectedElements": ["Twitter social link icon"],
-    "notes": "Twitter rebranded to X and changed domain from twitter.com to x.com. While twitter.com still redirects, the canonical URL should be updated to x.com for consistency."
-  },
-  {
     "id": "BUG-FOOTER-002",
     "module": "FooterComp",
     "submodule": "LegalLinks",
@@ -314,21 +299,5 @@
     "dateReported": "2025-11-07",
     "affectedElements": ["Reset App State button", "Product Add/Remove buttons"],
     "notes": "This creates inconsistent state where the cart is empty (badge gone) but UI shows products as added (Remove buttons). Users cannot add products again without a page reload. This is a state management issue in the Reset App State functionality."
-  },
-  {
-    "id": "BUG-FOOTER-004",
-    "module": "Footer",
-    "submodule": "SocialLinks",
-    "severity": "Low",
-    "status": "Closed",
-    "description": "Backtrace API throws unauthorized error when navigating to social media links from footer",
-    "expectedBehavior": "Social media links should navigate to external pages without throwing JavaScript errors",
-    "actualBehavior": "Clicking footer social links (LinkedIn, Twitter, Facebook) triggers uncaught exception from Backtrace API (error reporting service) with 401 Unauthorized error",
-    "page": "Footer Component",
-    "reproducible": true,
-    "dateReported": "2025-11-07",
-    "dateClosed": "2025-11-07",
-    "affectedElements": ["LinkedIn social link", "Twitter social link", "Facebook social link"],
-    "notes": "The error appears to be related to the Backtrace error reporting service not having proper credentials configured. While this doesn't prevent navigation, it causes uncaught exceptions that would normally fail tests. Test refactored to validate link attributes (href, target) instead of performing actual navigation to external sites, which is more reliable and avoids external dependencies. The bug remains in the application but is no longer relevant for testing purposes."
   }
 ]

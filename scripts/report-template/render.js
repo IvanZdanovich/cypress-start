@@ -3,11 +3,13 @@
  *
  * The page inlines `tokens.css`, `report.css`, `interactive.js` and `logo.png`, so the HTML
  * artifact opens offline without loading anything else; its Print / Save PDF button gives a PDF on demand.
+ * A Theme menu picks System, Light or Dark for the screen; the printed or saved PDF is always light.
  * In a browser the manual results, notes and sign-off fields are editable and kept in localStorage;
  * the filters are plain CSS, so they also work where scripts are blocked.
  */
 const fs = require('fs');
 const path = require('path');
+const { trackerLabel } = require('../bug-references-lib');
 
 const STATUS_LABELS = { passed: 'Passed', failed: 'Failed', skipped: 'Skipped', notExecuted: 'Not Executed' };
 // Toolbar filters: id → [label, selector matched by the checks to keep visible].
@@ -18,6 +20,28 @@ const FILTERS = {
   'manual-pending': ['Pending manual check', '.needs-manual:not([data-manual])'],
   'manual-failed': ['Failed manually', '[data-manual="fail"]'],
 };
+
+// Theme menu choices; the browser remembers the choice for every sign-off report (THEME_KEY).
+const THEMES = [
+  ['system', 'System'],
+  ['light', 'Light'],
+  ['dark', 'Dark'],
+];
+const THEME_KEY = 'signoff-report.theme';
+
+// Runs in the page head, before the first paint, so a dark theme never flashes light. It resolves the stored choice
+// (system, light or dark) to data-theme on <html> and follows the system setting while the choice is "system".
+// The dark tokens apply on screen only (report.css), so printing and Save PDF stay light.
+const THEME_SCRIPT = `(() => {
+  const media = window.matchMedia('(prefers-color-scheme: dark)');
+  const stored = () => { try { return localStorage.getItem('${THEME_KEY}') || 'system'; } catch { return 'system'; } };
+  const apply = (choice) => {
+    document.documentElement.dataset.theme = choice === 'dark' || (choice === 'system' && media.matches) ? 'dark' : 'light';
+  };
+  media.addEventListener('change', () => apply(stored()));
+  window.signoffTheme = { key: '${THEME_KEY}', stored, apply };
+  apply(stored());
+})();`;
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -52,6 +76,11 @@ function needsManual(status) {
   return status !== 'passed';
 }
 
+/** A suppression as one line: `suppressed since 2026-12-01 until 2027-01-01: reason`. */
+function suppressionText(suppressed) {
+  return `suppressed since ${suppressed.since}${suppressed.until ? ` until ${suppressed.until}` : ''}${suppressed.reason ? `: ${suppressed.reason}` : ''}`;
+}
+
 function reqSummary(req) {
   if (!req) return '';
   const parts = [];
@@ -59,17 +88,27 @@ function reqSummary(req) {
   if (req.bugs?.length) parts.push(`bugs: ${req.bugs.join(', ')}`);
   if (req.preconditions?.length) parts.push(`preconditions: ${req.preconditions.join('; ')}`);
   if (req.note) parts.push(`note: ${req.note}`);
+  if (req.suppressed) parts.push(suppressionText(req.suppressed));
   return parts.length ? ` <span class="req">[${escapeHtml(parts.join(' | '))}]</span>` : '';
 }
 
 function renderHeader(model) {
   const logo = fs.readFileSync(path.join(__dirname, 'logo.png')).toString('base64');
+  // The dark theme's logo: the same mark with a light wordmark. A project without it shows the light logo.
+  const darkLogoPath = path.join(__dirname, 'logo-dark.png');
+  const darkLogo = fs.existsSync(darkLogoPath) ? fs.readFileSync(darkLogoPath).toString('base64') : logo;
+  const alt = escapeHtml(model.app.name);
+  const options = THEMES.map(([value, label]) => `<option value="${value}">${label}</option>`).join('');
   return `<header class="brand-header">
   <div>
     <h1>${escapeHtml(model.title)}</h1>
     <div class="muted">${escapeHtml(model.app.name)} — ${escapeHtml(model.app.description)}</div>
   </div>
-  <img src="data:image/png;base64,${logo}" alt="${escapeHtml(model.app.name)}">
+  <div class="brand-side">
+    <img class="logo-light" src="data:image/png;base64,${logo}" alt="${alt}">
+    <img class="logo-dark" src="data:image/png;base64,${darkLogo}" alt="${alt}">
+    <label class="theme-select screen-only">Theme<select id="theme">${options}</select></label>
+  </div>
 </header>`;
 }
 
@@ -107,7 +146,7 @@ ${renderProgress(coverage.checks - coverage.passed, 'Manual checks completed (al
 function renderIdentifier(value, className) {
   const text = String(value);
   if (!/^https?:\/\//.test(text)) return `<span class="${className}">${escapeHtml(text)}</span>`;
-  const label = text.split('/').filter(Boolean).pop() || text;
+  const label = trackerLabel(text);
   return `<a class="${className}" href="${escapeHtml(text)}" title="${escapeHtml(text)}">${escapeHtml(label)}</a>`;
 }
 
@@ -146,6 +185,7 @@ function renderFailure(failure) {
   <dl class="meta">
     <dt>Environment</dt><dd>${escapeHtml(failure.environment)}</dd>
     <dt>Requirement refs / bugs</dt><dd>${renderIdentifiers(failure.refs, failure.bugs || []) || '—'}</dd>
+    ${failure.suppressed ? `<dt>Known failure</dt><dd>${escapeHtml(suppressionText(failure.suppressed))}</dd>` : ''}
     <dt>Timestamp</dt><dd>${escapeHtml(formatTimestamp(failure.timestamp) || '—')}</dd>
     <dt>Duration</dt><dd>${escapeHtml(failure.duration)}</dd>
   </dl>
@@ -270,6 +310,7 @@ function renderReport(model) {
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<script>${THEME_SCRIPT}</script>
 <title>${escapeHtml(model.title)}</title>
 <style>${css}
 ${filterCss()}</style>

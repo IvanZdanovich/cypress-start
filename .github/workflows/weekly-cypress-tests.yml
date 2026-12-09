@@ -87,6 +87,11 @@ on:
         required: false
         default: false
         type: boolean
+      generate_dashboard:
+        description: 'Build the read-only test dashboard after tests'
+        required: false
+        default: true
+        type: boolean
       run_cypress_tests:
         description: 'Run Cypress tests'
         required: false
@@ -106,6 +111,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          # Full history: the dashboard dates each bug reference by the commit that added it.
+          fetch-depth: 0
 
       - name: Create sensitive data from secrets
         run: |
@@ -178,15 +186,23 @@ jobs:
           GIT_COMMITTER_EMAIL: '41898282+github-actions[bot]@users.noreply.github.com'
         run: node scripts/collect-test-results.js --reports-dir cypress/reports/separate-reports
 
-      # The sign-off report joins the spec sources with this run's mochawesome JSON and
-      # screenshots (both under the mounted cypress/reports), so it runs in this job,
-      # even when tests fail.
-      - name: Set up Node.js for sign-off report
-        if: ${{ always() && inputs.generate_signoff_report == true }}
-        uses: actions/setup-node@v6
+      # The sign-off report and the dashboard join the spec sources with this run's mochawesome
+      # JSON and screenshots (both under the mounted cypress/reports), so they run in this job,
+      # even when tests fail. Scheduled runs have no inputs, so `!= false` builds the dashboard
+      # by default.
+      - name: Set up Node.js for reports
+        if: ${{ always() && (inputs.generate_signoff_report == true || inputs.generate_dashboard != false) }}
+        uses: actions/setup-node@v7
         with:
           node-version: '26'
           cache: 'npm'
+
+      - name: Install report dependencies
+        if: ${{ always() && (inputs.generate_signoff_report == true || inputs.generate_dashboard != false) }}
+        env:
+          # The reports only need the spec parser, not the Cypress binary.
+          CYPRESS_INSTALL_BINARY: '0'
+        run: npm ci
 
       - name: Generate sign-off report
         if: ${{ always() && inputs.generate_signoff_report == true }}
@@ -196,10 +212,7 @@ jobs:
           # Optional repository variables; the script falls back to "Cypress Start".
           APP_NAME: ${{ vars.APP_NAME }}
           APP_DESCRIPTION: ${{ vars.APP_DESCRIPTION }}
-          # The report only needs the spec parser, not the Cypress binary.
-          CYPRESS_INSTALL_BINARY: '0'
         run: |
-          npm ci
           npm run report:signoff -- \
             --reports-dir cypress/reports/separate-reports \
             --screenshots-dir cypress/reports/screenshots \
@@ -211,6 +224,36 @@ jobs:
         with:
           name: signoff-report-${{ github.run_number }}-${{ github.run_attempt }}
           path: reports/*_signoff-report_*.html
+          if-no-files-found: warn
+          retention-days: 30
+
+      # Runs after "Register flaky tests", so the CI history it fetches includes this run.
+      - name: Build test dashboard
+        if: ${{ always() && inputs.generate_dashboard != false }}
+        env:
+          TARGET_ENV: ${{ inputs.target_env || 'dev' }}
+          BROWSER: ${{ inputs.browser || 'chrome' }}
+          APP_NAME: ${{ vars.APP_NAME }}
+          APP_DESCRIPTION: ${{ vars.APP_DESCRIPTION }}
+          # Optional repository variable, e.g. https://your-tracker/browse/{id}: links ticket and bug ids.
+          DASHBOARD_TICKET_URL: ${{ vars.DASHBOARD_TICKET_URL }}
+          # Optional repository variable: the environment the dashboard leads with (defaultEnv in config.json otherwise).
+          DASHBOARD_DEFAULT_ENV: ${{ vars.DASHBOARD_DEFAULT_ENV }}
+        run: npm run dashboard:build -- --output reports/dashboard.html
+
+      # The run's result, new failures, retries, a probable outage and slower specs, on the run's summary page.
+      - name: Write test summary
+        if: ${{ always() && inputs.generate_dashboard != false }}
+        env:
+          DASHBOARD_DEFAULT_ENV: ${{ vars.DASHBOARD_DEFAULT_ENV }}
+        run: npm run dashboard:summary -- --no-fetch
+
+      - name: Upload test dashboard
+        if: ${{ always() && inputs.generate_dashboard != false }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-dashboard-${{ github.run_number }}-${{ github.run_attempt }}
+          path: reports/dashboard.html
           if-no-files-found: warn
           retention-days: 30
 
@@ -241,7 +284,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: '26'
           cache: 'npm'
@@ -273,7 +316,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: '26'
           cache: 'npm'

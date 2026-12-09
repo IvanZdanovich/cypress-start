@@ -1,6 +1,7 @@
 # Cypress Testing Framework
 
 [![Weekly Cypress Tests](https://github.com/IvanZdanovich/cypress-start/actions/workflows/weekly-cypress-tests.yml/badge.svg?branch=main)](https://github.com/IvanZdanovich/cypress-start/actions/workflows/weekly-cypress-tests.yml)
+[![Static Checks](https://github.com/IvanZdanovich/cypress-start/actions/workflows/static-checks.yml/badge.svg?branch=main)](https://github.com/IvanZdanovich/cypress-start/actions/workflows/static-checks.yml)
 <p style="text-align: center;">  
     <picture>
       <source media="(prefers-color-scheme: dark)"  srcset="./assets/cypress-logo-dark.png">
@@ -16,6 +17,7 @@ project, or to add its lint rules, parallel runner, reports, and Claude Code ski
 
 - [Quick Start](#quick-start)
 - [Overview](#overview)
+- [See It in Action](#see-it-in-action)
 - [Project Structure](#project-structure)
 - [What Makes This Framework Different](#what-makes-this-framework-different)
 - [Features](#features)
@@ -61,8 +63,9 @@ automatically; run `npm install` afterwards.
 
 **Mode 3 — Update Existing Project** refreshes a project you already created, in place. It pulls the latest template,
 adds or overwrites managed files, deletes files that are no longer part of the template, and merges `package.json`
-while keeping your custom scripts. Your credentials and project data files (`bug-log/bug-log.json`,
-`scripts/flaky-suppressions.json`, `scripts/thresholds.json`) are created if missing but never overwritten. Every change
+while keeping your custom scripts. It also moves an older `scripts/flaky-suppressions.json` into the specs and then
+removes the one-time migration script; see [Flaky test analysis](docs/flaky-test-analysis.md#migrating-from-flaky-suppressionsjson). Your credentials and project data files (`bug-log/bug-log.json`,
+`scripts/excluded-runs.json`, `scripts/thresholds.json`) are created if missing but never overwritten. Every change
 is staged with `git add -A`, so you can review and roll back individual edits before committing:
 
 ```bash
@@ -89,6 +92,7 @@ repository, and clone it.
 git clone https://github.com/IvanZdanovich/cypress-start.git my-project
 cd my-project
 npm install
+npm run report:flaky:migrate   # once: removes the one-time migration script, after moving any older flaky-suppressions.json
 ```
 
 `npm install` also installs the pre-commit hook (skipped on CI). To install it again, run `npm run hooks:setup`.
@@ -118,6 +122,45 @@ The framework includes example tests for two public demo applications:
 - Integration API tests for the [Restful Booker API playground](https://restful-booker.herokuapp.com/apidoc/).
 
 ![Cypress run of the example suite](assets/execution-example.gif)
+
+---
+
+## See It in Action
+
+The **test dashboard** (`npm run dashboard`) puts CI health, flaky tests, saved local runs, and the work plan on one
+page, in light and dark themes ([docs](docs/dashboard.md)).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/dashboard-overview-dark.png">
+  <img alt="Dashboard overview: pass rates, flaky result rate, latest CI and local runs, coverage, and open bugs" src="assets/dashboard-overview-light.png">
+</picture>
+
+<table>
+  <tr>
+    <th>Flaky tests: fail rate, history, errors, and suppression</th>
+    <th>Planning: work grouped by spec file and priority</th>
+  </tr>
+  <tr>
+    <td>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/dashboard-flaky-dark.png">
+        <img alt="Flaky tests tab with a failing test, its 40-run history, and grouped errors" src="assets/dashboard-flaky-light.png">
+      </picture>
+    </td>
+    <td>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/dashboard-plan-dark.png">
+        <img alt="Planning tab listing spec files with skipped checks and open bugs" src="assets/dashboard-plan-light.png">
+      </picture>
+    </td>
+  </tr>
+</table>
+
+The **sign-off report** (`npm run report:signoff`) turns the last run into a checklist for release sign-off: coverage,
+specs ordered by risk, failures with screenshots, and the bugs each check references
+([docs](docs/signoff-report.md)).
+
+<img alt="Sign-off report: run summary and coverage overview" src="assets/signoff-report.png">
 
 ---
 
@@ -162,6 +205,8 @@ docs/                          # feature and convention docs
 - **Few dependencies.** Cypress, mochawesome, ESLint with Prettier, and a handful of small helpers.
 - **AI-ready.** [Claude Code](https://claude.ai/code) skills under `.claude/skills/` and path-scoped rules under
   `.claude/rules/` teach an AI agent the project conventions.
+  Testing skills cover the running app from outside: business logic, UX, security, accessibility, performance, and a
+  combined audit. Each traces a confirmed finding into a spec.
 
 ---
 
@@ -177,6 +222,9 @@ docs/                          # feature and convention docs
   flaky, consistent, or rare ([docs](docs/flaky-test-analysis.md)).
 - **Sign-off report:** Builds an interactive HTML checklist of every requirement from the specs and the latest run
   ([docs](docs/signoff-report.md)).
+- **Test dashboard:** One page to triage flaky tests and suppress them in the spec's `req`, investigate CI failures and
+  the last 20 saved local runs with their screenshots and CI history, and plan work per spec file from coverage gaps,
+  skipped checks, and open bugs; light and dark themes; live or as a read-only file ([docs](docs/dashboard.md)).
 - **Custom ESLint rules:** Enforce test structure and naming conventions ([docs](docs/eslint-custom-rules.md)).
 - **Pre-commit checks:** Sync, spec-path, and lint checks before every commit ([docs](docs/pre-commit-check.md)).
 - **CI/CD integration:** GitHub Actions workflow with test filtering, optional reports, and Docker support.
@@ -276,6 +324,10 @@ Build arguments set the defaults for `LANGUAGE`, `TARGET_ENV`, `COLOUR_THEME`, `
 
 ### GitHub Actions Workflow
 
+`.github/workflows/static-checks.yml` runs on every pull request and push to `main`: formatting, lint, the lint-rule
+and script tests, locale and theme validation, and `npm run validate`. It needs no browser and finishes in under a
+minute.
+
 `.github/workflows/weekly-cypress-tests.yml` runs every Sunday at 02:00 UTC and can be started manually. It runs the
 tests in the Docker image above.
 
@@ -298,6 +350,7 @@ To start it manually:
 - `generate_flaky_report` — build the flaky test report (default: `false`)
 - `flaky_report_env` — scope of the flaky report: `dev`, `qa`, or `all` (default: `dev`)
 - `generate_signoff_report` — build the HTML sign-off report (default: `false`)
+- `generate_dashboard` — build the read-only test dashboard and the job summary (default: `true`)
 
 **Test filtering:**
 
@@ -317,14 +370,21 @@ artifacts.
 
 ## Reports
 
-Test runs write mochawesome JSON reports and screenshots to `cypress/reports/`. The report scripts write to `reports/`.
+Test runs write mochawesome JSON reports and screenshots to `cypress/reports/`, and each local run is saved under
+`cypress/reports/local-runs/`. The report scripts write to `reports/`.
 
-| Command                         | Output                                                                                  |
-| ------------------------------- | --------------------------------------------------------------------------------------- |
-| `npm run report:coverage`       | Coverage gaps for all test types → `reports/coverage-gaps.md`                           |
-| `npm run report:coverage:check` | Fails when coverage is below 80%                                                        |
-| `npm run report:flaky`          | Flaky test report → `reports/flaky-tests.md` (`:dev`, `:qa`, and `:all` variants exist) |
-| `npm run report:signoff`        | HTML sign-off checklist from the latest run → `reports/*_signoff-report_*.html`         |
+| Command                                      | Output                                                                                                                                                                                                |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run report:coverage`                    | Coverage gaps for all test types → `reports/coverage-gaps.md`                                                                                                                                         |
+| `npm run report:coverage:check`              | Fails when coverage is below 80%                                                                                                                                                                      |
+| `npm run report:flaky`                       | Flaky test report → `reports/flaky-tests.md` (`:dev`, `:qa`, and `:all` variants exist)                                                                                                               |
+| `npm run report:flaky:manage -- --json list` | Non-interactive flaky commands for scripts and agents: `list`, `suppress`, `unsuppress`, `extend`, `exclude-runs`, `restore-runs` ([docs](docs/flaky-test-analysis.md#non-interactive-json-commands)) |
+| `npm run report:signoff`                     | HTML sign-off checklist from the latest run → `reports/*_signoff-report_*.html`                                                                                                                       |
+| `npm run dashboard`                          | Live test dashboard on `http://127.0.0.1:4173`; can suppress flaky tests                                                                                                                              |
+| `npm run dashboard:build`                    | Read-only test dashboard → `reports/dashboard.html`                                                                                                                                                   |
+| `npm run dashboard:summary`                  | Markdown summary of the latest CI run (the GitHub job summary in CI)                                                                                                                                  |
+| `npm run local-runs`                         | Lists the saved local runs; `-- --delete <id>...` or `-- --keep <n>` deletes them                                                                                                                     |
+| `npm run check:references`                   | Fails when `bug-log/bug-log.json` and the specs' `req({ bugs })` disagree                                                                                                                             |
 
 Per-type coverage commands and flaky-test suppression commands are described in
 [Coverage gap analysis](docs/coverage-gap-analysis.md) and [Flaky test analysis](docs/flaky-test-analysis.md).
@@ -363,6 +423,7 @@ Per-type coverage commands and flaky-test suppression commands are described in
 - [Coverage gap analysis](docs/coverage-gap-analysis.md)
 - [Flaky test analysis](docs/flaky-test-analysis.md)
 - [Sign-off report](docs/signoff-report.md)
+- [Test dashboard](docs/dashboard.md)
 
 **Quality and standards:**
 

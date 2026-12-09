@@ -5,13 +5,29 @@
  * Presents current failures from the flaky-test ledger and lets you
  * interactively suppress or unsuppress them via arrow-key navigation.
  *
+ * A test suppression is written into the test's spec as `req({ suppressed })`,
+ * next to the bug it points at; review the spec diff and commit it. Whole CI
+ * runs excluded from the statistics are written to excluded-runs.json.
+ *
  * Usage:
  *   node scripts/manage-flaky-suppressions.js
  *   node scripts/manage-flaky-suppressions.js --add          (show unsuppressed failures to suppress)
  *   node scripts/manage-flaky-suppressions.js --remove       (show current suppressions to remove)
- *   node scripts/manage-flaky-suppressions.js --add-runs     (select compromised runs to suppress)
- *   node scripts/manage-flaky-suppressions.js --remove-runs  (remove existing run suppressions)
+ *   node scripts/manage-flaky-suppressions.js --exclude-runs  (select compromised runs to exclude)
+ *   node scripts/manage-flaky-suppressions.js --restore-runs  (remove existing excluded runs)
  *   node scripts/manage-flaky-suppressions.js --review       (review all — add/remove/expire)
+ *
+ * Non-interactive, for scripts and agents: `--json <command>` takes everything as flags, prints one JSON object
+ * to stdout, and exits 1 on an error ({ "ok": false, "error": "…" }). It runs the dashboard's actions, so it accepts
+ * and refuses exactly what the dashboard does. A test is named by its key, as `list` prints it:
+ * `<spec file>::<context, joined by " > ">::<title>`. Repeat --key and --commit for several.
+ *
+ *   npm run report:flaky:manage -- --json list [--env dev] [--limit 50] [--no-fetch]
+ *   npm run report:flaky:manage -- --json suppress --key <key> --bugs <URL or BUG-id, comma-separated> [--reason …] [--days 30]
+ *   npm run report:flaky:manage -- --json unsuppress --key <key>
+ *   npm run report:flaky:manage -- --json extend --key <key> --days 30
+ *   npm run report:flaky:manage -- --json exclude-runs --commit <sha> --ticket <ticket> [--reason …]
+ *   npm run report:flaky:manage -- --json restore-runs --commit <sha>
  *
  * In consoles that don't support cursor/clear ANSI sequences (e.g. some IDE
  * "Run" windows), falls back automatically to a plain numbered prompt.
@@ -20,12 +36,12 @@
  * No external dependencies — uses Node.js built-in readline and TTY APIs.
  */
 
-const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
 
-const SUPPRESSIONS_PATH = path.resolve(__dirname, 'flaky-suppressions.json');
-const { aggregateFailures, loadSuppressions, partitionBySuppressions, matchesSuppression, classify } = require('./analyze-flaky-tests');
+const { aggregateFailures, loadSuppressions, partitionBySuppressions, classify } = require('./analyze-flaky-tests');
+const { readLedger } = require('./ledger-lib');
+const { loadExcludedRunsFile, saveExcludedRunsFile, todayIso, expiryFromDays, withoutIndices, parseBugIds, suppressTests, unsuppressTests, addExcludedRuns: appendRunSuppressions, withLiveFailure } = require('./flaky-suppressions-lib');
 
 // --- ANSI helpers ---
 const ESC = '\x1b[';
@@ -48,52 +64,13 @@ const CLEAR_SCREEN = `${ESC}2J${ESC}3J${ESC}H`;
 // --- Data loading ---
 
 function loadLedger({ optional = false } = {}) {
-  const { gitExecFileSync } = require('./git-exec-lib');
-  const WORKSPACE = process.cwd();
-  const RESULTS_BRANCH = 'test-results';
-  const LEDGER_FILENAME = 'test-run-history.jsonl';
-
   try {
-    gitExecFileSync(['fetch', 'origin', RESULTS_BRANCH], { cwd: WORKSPACE, stdio: 'pipe' });
-  } catch {
+    return readLedger({ allowEmpty: true });
+  } catch (error) {
     if (optional) return [];
-    console.error('Cannot fetch test-results branch. Ensure git credentials are configured.');
+    console.error(error.message);
     process.exit(1);
   }
-
-  let content;
-  try {
-    content = gitExecFileSync(['show', `origin/${RESULTS_BRANCH}:${LEDGER_FILENAME}`], { cwd: WORKSPACE, encoding: 'utf8' });
-  } catch {
-    if (optional) return [];
-    console.error('Ledger file not found on test-results branch.');
-    process.exit(1);
-  }
-
-  return content
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => {
-      try {
-        return JSON.parse(line);
-      } catch {
-        return null;
-      }
-    })
-    .filter(Boolean);
-}
-
-function loadSuppressionsFile() {
-  if (!fs.existsSync(SUPPRESSIONS_PATH)) {
-    return { $schema: './flaky-suppressions.schema.json', suppressions: [], runSuppressions: [] };
-  }
-  const data = JSON.parse(fs.readFileSync(SUPPRESSIONS_PATH, 'utf8'));
-  if (!data.runSuppressions) data.runSuppressions = [];
-  return data;
-}
-
-function saveSuppressionsFile(data) {
-  fs.writeFileSync(SUPPRESSIONS_PATH, JSON.stringify(data, null, 2) + '\n', 'utf8');
 }
 
 // --- Helpers ---
@@ -130,30 +107,6 @@ function formatFailure(data, totalRuns) {
   return `${file}  ${DIM}${truncate(data.it, 60)}${RESET}  ${YELLOW}${rate}%${RESET} (${data.count}/${totalRuns})  ${DIM}last ${lastFailed} (${branch}, ${env}, ${commit}${build})${RESET}`;
 }
 
-/**
- * Overlay the latest failure seen in the ledger onto a suppression entry.
- * The stored lastFailedAt/lastBranch/lastCommit/lastBuild are a snapshot taken
- * when the suppression was added and go stale as CI keeps failing, so the
- * live aggregate (matched with the analyzer's own matcher) takes precedence.
- * Returns the entry unchanged when the ledger has no matching failure.
- */
-function withLiveFailure(entry, failMap) {
-  let latest = null;
-  for (const data of failMap.values()) {
-    if (!matchesSuppression(data, entry)) continue;
-    if (!latest || (data.lastFailed || '') > (latest.lastFailed || '')) latest = data;
-  }
-  if (!latest?.lastFailed) return entry;
-  return {
-    ...entry,
-    lastFailedAt: latest.lastFailed.slice(0, 10),
-    lastBranch: latest.lastBranch || entry.lastBranch,
-    env: latest.lastEnv || entry.env,
-    lastCommit: latest.lastCommit || entry.lastCommit,
-    lastBuild: latest.lastBuild || entry.lastBuild,
-  };
-}
-
 function formatSuppression(entry) {
   const file = path.basename(entry.file);
   const build = entry.lastBuild ? `, build ${entry.lastBuild}` : '';
@@ -177,8 +130,8 @@ function formatRun(run, idx, totalRuns) {
   return `${DIM}#${num}${RESET} ${date} ${CYAN}${branch}${RESET}@${DIM}${commit}${RESET} (${env}${build}) ${GREEN}${passed}✓${RESET} ${failColour}${failed}✗${RESET}/${total}`;
 }
 
-function formatRunSuppression(entry) {
-  const added = entry.suppressedAt ? `  ${DIM}added ${entry.suppressedAt}${RESET}` : '';
+function formatExcludedRun(entry) {
+  const added = entry.excludedAt ? `  ${DIM}added ${entry.excludedAt}${RESET}` : '';
   const build = entry.buildId ? `, build ${entry.buildId}` : '';
   const branch = entry.branch ? `${entry.branch}, ` : '';
   const runDate = entry.runDate ? `  ${DIM}run ${entry.runDate} (${branch}${entry.env || 'N/A'}${build})${RESET}` : '';
@@ -367,84 +320,28 @@ function interactiveSelect(items, renderItem, { title, hint = 'select items that
 // --- Commands ---
 
 /**
- * Today's date as `YYYY-MM-DD` (UTC). The only clock read in this module.
- */
-function todayIso() {
-  return new Date().toISOString().slice(0, 10);
-}
-
-/**
- * Add whole days to an ISO `YYYY-MM-DD` date and return the new ISO date.
- * Pure: the base date is passed in.
- */
-function addDaysIso(isoDate, days) {
-  const d = new Date(`${isoDate}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
-
-/**
- * Return a copy of `items` without the entries at the given indices.
- */
-function withoutIndices(items, indices) {
-  const drop = new Set(indices);
-  return items.filter((_, i) => !drop.has(i));
-}
-
-/**
- * Prompt for the ticket, reason and expiry shared by every selected suppression.
+ * Prompt for the bug ids, reason and expiry shared by every selected suppression. The bug ids go into the tests'
+ * req({ bugs }); a test that already names its bug needs none.
  * @param {string} today ISO date used as the expiry base.
- * @returns {Promise<{ticket: string, reason: string, expiresAt: string|null}>}
+ * @returns {Promise<{bugs: string[], reason: string, expiresAt: string|null}>}
  */
 async function promptSuppressionDetails(today) {
-  const ticket = await prompt('Ticket/Bug ID (e.g. BUG-UI-3, A65-1234)');
-  const reason = await prompt('Reason', 'Known issue under investigation');
-  const expiresIn = await prompt('Expires in days (empty = no expiry)', '');
-  const days = parseInt(expiresIn, 10);
-  const expiresAt = expiresIn && !isNaN(days) ? addDaysIso(today, days) : null;
-  return { ticket, reason, expiresAt };
-}
-
-/**
- * Build a flaky-suppressions.json test entry from an aggregated failure.
- * Optional fields are written only when the failure carries them.
- */
-function buildSuppressionEntry(data, { ticket, reason, expiresAt, today }) {
-  const entry = {
-    file: data.file,
-    it: data.it,
-    reason,
-    ticket,
-    suppressedAt: today,
-  };
-  if (data.lastFailed) {
-    entry.lastFailedAt = data.lastFailed.slice(0, 10);
+  for (;;) {
+    try {
+      const bugs = parseBugIds(await prompt("Bug id(s) the failure is caused by (e.g. BUG-CART-001; empty = the test's own req bugs)", ''));
+      const reason = await prompt('Reason (empty = the bug description says it)', '');
+      const expiresIn = await prompt('Expires in days (empty = no expiry)', '30');
+      return { bugs, reason, expiresAt: expiryFromDays(today, expiresIn) };
+    } catch (error) {
+      console.log(`  ${RED}✕${RESET} ${error.message}`);
+    }
   }
-  if (data.lastBranch) {
-    entry.lastBranch = data.lastBranch;
-  }
-  if (data.lastEnv) {
-    entry.env = data.lastEnv;
-  }
-  if (data.lastCommit) {
-    entry.lastCommit = data.lastCommit;
-  }
-  if (data.lastBuild) {
-    entry.lastBuild = data.lastBuild;
-  }
-  if (data.context.length > 0) {
-    entry.context = data.context.join(' > ');
-  }
-  if (expiresAt) {
-    entry.expiresAt = expiresAt;
-  }
-  return entry;
 }
 
 async function addSuppressions(runs) {
   const { testSuppressions, runCommits } = loadSuppressions();
 
-  // Exclude whole-run-suppressed runs (runSuppressions) before aggregating so
+  // Exclude whole-run-suppressed runs (excludedRuns) before aggregating so
   // failures that exist only because of a compromised run are not offered as
   // suppression candidates. Mirrors analyze-flaky-tests.js, which drops these
   // runs from every metric.
@@ -468,40 +365,44 @@ async function addSuppressions(runs) {
   const today = todayIso();
   const details = await promptSuppressionDetails(today);
 
-  const fileData = loadSuppressionsFile();
-
-  fileData.suppressions.push(...indices.map((idx) => buildSuppressionEntry(failures[idx].data, { ...details, today })));
-
-  saveSuppressionsFile(fileData);
-  console.log(`\n  ${GREEN}✓${RESET} Added ${indices.length} suppression(s) to flaky-suppressions.json\n`);
+  try {
+    const changed = suppressTests(
+      indices.map((idx) => failures[idx].data),
+      { ...details, today },
+    );
+    console.log(`\n  ${GREEN}✓${RESET} Suppressed ${indices.length} test(s) in ${changed.join(', ')}. Review the diff and commit it.\n`);
+  } catch (error) {
+    console.log(`\n  ${RED}✕${RESET} Nothing changed: ${error.message}\n`);
+  }
 }
 
 async function removeSuppressions(runs = []) {
-  const fileData = loadSuppressionsFile();
-  const { runCommits } = loadSuppressions();
+  const { testSuppressions, runCommits } = loadSuppressions();
   const failMap = aggregateFailures(runs.filter((r) => !runCommits.has(r.commit)));
 
-  if (fileData.suppressions.length === 0) {
+  if (testSuppressions.length === 0) {
     console.log(`\n  ${DIM}No suppressions to remove.${RESET}\n`);
     return;
   }
 
   console.log(`\n  ${BOLD}Remove Suppressions${RESET} — select entries to unsuppress\n`);
 
-  const indices = await interactiveSelect(fileData.suppressions, (item) => formatSuppression(withLiveFailure(item, failMap)), { title: 'Current suppressions', hint: 'select suppressions to remove', emptyMessage: 'No suppressions defined.' });
+  const indices = await interactiveSelect(testSuppressions, (item) => formatSuppression(withLiveFailure(item, failMap)), { title: 'Current suppressions', hint: 'select suppressions to remove', emptyMessage: 'No suppressions defined.' });
 
   if (indices.length === 0) {
     console.log(`  ${DIM}No selections made.${RESET}`);
     return;
   }
 
-  fileData.suppressions = withoutIndices(fileData.suppressions, indices);
-
-  saveSuppressionsFile(fileData);
-  console.log(`\n  ${GREEN}✓${RESET} Removed ${indices.length} suppression(s) from flaky-suppressions.json\n`);
+  try {
+    const changed = unsuppressTests(indices.map((idx) => testSuppressions[idx]));
+    console.log(`\n  ${GREEN}✓${RESET} Removed ${indices.length} suppression(s) from ${changed.join(', ')}. The req bugs stay until the bug is fixed.\n`);
+  } catch (error) {
+    console.log(`\n  ${RED}✕${RESET} Nothing changed: ${error.message}\n`);
+  }
 }
 
-async function addRunSuppressions(runs) {
+async function addExcludedRuns(runs) {
   console.log(`\n  ${BOLD}Suppress Runs${RESET} — select compromised runs to exclude from all stats\n`);
 
   // Hide runs that are already whole-run-suppressed so they are not offered as
@@ -527,68 +428,43 @@ async function addRunSuppressions(runs) {
   const reason = await prompt('Reason', 'CI environment outage — run not representative');
   const today = todayIso();
 
-  const fileData = loadSuppressionsFile();
+  const { fileData, added, skipped } = appendRunSuppressions(
+    loadExcludedRunsFile(),
+    indices.map((idx) => displayed[idx]),
+    { ticket, reason, today },
+  );
+  for (const { reason: why } of skipped) console.log(`  ${YELLOW}⚠${RESET}  Skipped run: ${why}`);
 
-  const alreadySuppressed = new Set((fileData.runSuppressions || []).map((r) => r.commit));
-  let added = 0;
-
-  for (const idx of indices) {
-    const run = displayed[idx];
-    if (!run.commit || run.commit === 'unknown') {
-      console.log(`  ${YELLOW}⚠${RESET}  Skipped run with unknown commit SHA`);
-      continue;
-    }
-    if (alreadySuppressed.has(run.commit)) {
-      console.log(`  ${DIM}Already suppressed: ${run.commit}${RESET}`);
-      continue;
-    }
-    fileData.runSuppressions.push({
-      commit: run.commit,
-      runDate: run.timestamp ? run.timestamp.slice(0, 10) : undefined,
-      branch: run.branch || undefined,
-      env: run.env || undefined,
-      buildId: run.buildId || undefined,
-      reason,
-      ticket,
-      suppressedAt: today,
-    });
-    alreadySuppressed.add(run.commit);
-    added++;
-  }
-
-  saveSuppressionsFile(fileData);
-  console.log(`\n  ${GREEN}✓${RESET} Added ${added} run suppression(s) to flaky-suppressions.json\n`);
+  saveExcludedRunsFile(fileData);
+  console.log(`\n  ${GREEN}✓${RESET} Added ${added.length} excluded run(s) to excluded-runs.json\n`);
 }
 
 async function removeRunSuppressions() {
-  const fileData = loadSuppressionsFile();
+  const fileData = loadExcludedRunsFile();
 
-  if (!fileData.runSuppressions || fileData.runSuppressions.length === 0) {
-    console.log(`\n  ${DIM}No run suppressions to remove.${RESET}\n`);
+  if (!fileData.excludedRuns || fileData.excludedRuns.length === 0) {
+    console.log(`\n  ${DIM}No excluded runs to remove.${RESET}\n`);
     return;
   }
 
   console.log(`\n  ${BOLD}Remove Run Suppressions${RESET} — select entries to restore\n`);
 
-  const indices = await interactiveSelect(fileData.runSuppressions, (entry) => formatRunSuppression(entry), { title: 'Current run suppressions', hint: 'select run suppressions to remove', emptyMessage: 'No run suppressions defined.' });
+  const indices = await interactiveSelect(fileData.excludedRuns, (entry) => formatExcludedRun(entry), { title: 'Current excluded runs', hint: 'select excluded runs to remove', emptyMessage: 'No excluded runs defined.' });
 
   if (indices.length === 0) {
     console.log(`  ${DIM}No selections made.${RESET}`);
     return;
   }
 
-  fileData.runSuppressions = withoutIndices(fileData.runSuppressions, indices);
+  fileData.excludedRuns = withoutIndices(fileData.excludedRuns, indices);
 
-  saveSuppressionsFile(fileData);
-  console.log(`\n  ${GREEN}✓${RESET} Removed ${indices.length} run suppression(s) from flaky-suppressions.json\n`);
+  saveExcludedRunsFile(fileData);
+  console.log(`\n  ${GREEN}✓${RESET} Removed ${indices.length} excluded run(s) from excluded-runs.json\n`);
 }
 
 async function reviewSuppressions(runs) {
-  const fileData = loadSuppressionsFile();
   const today = todayIso();
-
-  // Check for expired suppressions
-  const expired = fileData.suppressions.filter((s) => s.expiresAt && s.expiresAt < today);
+  const expired = loadSuppressions().testSuppressions.filter((s) => s.expiresAt && s.expiresAt < today);
 
   if (expired.length > 0) {
     console.log(`\n  ${YELLOW}⚠${RESET}  ${expired.length} suppression(s) have expired:\n`);
@@ -597,9 +473,12 @@ async function reviewSuppressions(runs) {
     }
     const action = await prompt('Remove expired? (y/n)', 'y');
     if (action.toLowerCase() === 'y') {
-      fileData.suppressions = fileData.suppressions.filter((s) => !s.expiresAt || s.expiresAt >= today);
-      saveSuppressionsFile(fileData);
-      console.log(`  ${GREEN}✓${RESET} Removed ${expired.length} expired suppression(s)\n`);
+      try {
+        unsuppressTests(expired);
+        console.log(`  ${GREEN}✓${RESET} Removed ${expired.length} expired suppression(s) from the specs\n`);
+      } catch (error) {
+        console.log(`  ${RED}✕${RESET} Nothing changed: ${error.message}\n`);
+      }
     }
   }
 
@@ -622,25 +501,118 @@ async function reviewSuppressions(runs) {
   console.log(`  Flaky (unsuppressed):   ${flaky.length}`);
   console.log('');
 
-  const action = await prompt('Action: (a)dd test suppressions, (r)emove test suppressions, (A)dd run suppressions, (R)emove run suppressions, (q)uit', 'q');
+  const action = await prompt('Action: (a)dd test suppressions, (r)emove test suppressions, (A)dd excluded runs, (R)emove excluded runs, (q)uit', 'q');
 
   if (action === 'a') {
     await addSuppressions(runs);
   } else if (action === 'r') {
     await removeSuppressions(runs);
   } else if (action === 'A') {
-    await addRunSuppressions(runs);
+    await addExcludedRuns(runs);
   } else if (action === 'R') {
     await removeRunSuppressions();
   }
+}
+
+// --- Non-interactive JSON mode ---
+
+/** The values of every `--name value` pair (a flag may repeat), and the first one. */
+const optionValues = (argv, name) => argv.flatMap((arg, index) => (arg === `--${name}` && index + 1 < argv.length ? [argv[index + 1]] : []));
+const optionValue = (argv, name) => optionValues(argv, name)[0];
+
+/** A test key, `<file>::<context>::<title>`, as the selection the dashboard actions take. */
+function parseTestKey(key) {
+  const first = key.indexOf('::');
+  const last = key.lastIndexOf('::');
+  if (first < 0 || last === first) throw new Error(`Not a test key: ${key}. Keys look like <spec file>::<context>::<title>; run "list" for them.`);
+  return { file: key.slice(0, first), context: key.slice(first + 2, last), it: key.slice(last + 2) };
+}
+
+/** What `list` shows of a test: enough to decide and to name it in the next command. */
+function compactTest(test) {
+  return {
+    key: test.key,
+    failRate: test.rate,
+    classification: test.classification,
+    failingNow: test.failingNow,
+    actionable: test.actionable,
+    suppressedBy: test.suppressedBy || null,
+    lastFailed: test.lastFailed,
+    lastBranch: test.lastBranch,
+    error: test.errors?.[0] || null,
+  };
+}
+
+// Command → [dashboard action, the request body it takes from the flags, whether it needs the CI ledger].
+const JSON_ACTIONS = {
+  suppress: ['suppressTests', (argv) => ({ keys: optionValues(argv, 'key'), bugs: optionValue(argv, 'bugs'), reason: optionValue(argv, 'reason'), days: optionValue(argv, 'days') }), true],
+  unsuppress: ['unsuppressTests', (argv) => ({ entries: optionValues(argv, 'key').map(parseTestKey) }), false],
+  extend: ['extendSuppressions', (argv) => ({ entries: optionValues(argv, 'key').map(parseTestKey), days: optionValue(argv, 'days') }), false],
+  'exclude-runs': ['excludeRuns', (argv) => ({ commits: optionValues(argv, 'commit'), ticket: optionValue(argv, 'ticket'), reason: optionValue(argv, 'reason') }), true],
+  'restore-runs': ['restoreRuns', (argv) => ({ commits: optionValues(argv, 'commit') }), false],
+};
+
+function defaultJsonDeps(argv) {
+  const dashboard = require('./dashboard/model');
+  const { actions } = require('./dashboard/actions');
+  const { SPEC_EDITS, EXCLUDED_RUNS_PATH } = require('./flaky-suppressions-lib');
+  const fetch = !argv.includes('--no-fetch');
+  return {
+    actions,
+    specs: SPEC_EDITS,
+    excludedRunsPath: EXCLUDED_RUNS_PATH,
+    loadRuns: () => dashboard.loadRuns({ fetch }),
+    buildModel: (ledger) => dashboard.buildDashboardModel(ledger),
+    loadFile: loadExcludedRunsFile,
+    saveFile: saveExcludedRunsFile,
+    today: todayIso,
+  };
+}
+
+/**
+ * Runs one `--json` command and returns its result object; throws with a message for the caller to print.
+ * @param {string[]} argv The arguments after the script name.
+ */
+function runJsonCommand(argv, deps = defaultJsonDeps(argv)) {
+  const command = argv[argv.indexOf('--json') + 1];
+  if (command === 'list') {
+    const ledger = deps.loadRuns();
+    if (ledger.ledgerError) throw new Error(ledger.ledgerError.message);
+    const model = deps.buildModel(ledger);
+    const env = optionValue(argv, 'env') || model.ci.primaryScope;
+    const scope = model.ci.scopes[env];
+    if (!scope) throw new Error(`No CI runs for env "${env}". Known: ${Object.keys(model.ci.scopes).join(', ')}.`);
+    const limit = Number(optionValue(argv, 'limit')) || 50;
+    return {
+      ok: true,
+      scope: env,
+      tests: scope.tests.slice(0, limit).map(compactTest),
+      suppressions: scope.suppressions,
+      excludedRuns: model.ci.excludedRuns,
+      runs: model.ci.runs.slice(0, limit).map((run) => ({ commit: run.commit, timestamp: run.timestamp, branch: run.branch, env: run.env, stats: run.stats, failures: run.failures.length, excluded: Boolean(run.suppression) })),
+    };
+  }
+  const entry = JSON_ACTIONS[command];
+  if (!entry) throw new Error(`Unknown command "${command || ''}". Commands: list, ${Object.keys(JSON_ACTIONS).join(', ')}.`);
+  const [name, body, needsLedger] = entry;
+  let runs = [];
+  if (needsLedger) {
+    const ledger = deps.loadRuns();
+    if (ledger.ledgerError) throw new Error(ledger.ledgerError.message);
+    runs = ledger.runs;
+  }
+  const result = deps.actions[name](deps.loadFile(deps.excludedRunsPath), body(argv), { runs, today: deps.today(), specs: deps.specs });
+  if (result.fileData) deps.saveFile(result.fileData, deps.excludedRunsPath);
+  const changed = result.fileData ? [path.relative(path.resolve(__dirname, '..'), deps.excludedRunsPath)] : result.changed || [];
+  return { ok: true, message: result.message, changed };
 }
 
 // --- Main ---
 
 /** Resolve the run mode from CLI flags (first match wins, defaults to 'add'). */
 function resolveMode(argv) {
-  if (argv.includes('--remove-runs')) return 'remove-runs';
-  if (argv.includes('--add-runs')) return 'add-runs';
+  if (argv.includes('--restore-runs')) return 'restore-runs';
+  if (argv.includes('--exclude-runs')) return 'exclude-runs';
   if (argv.includes('--remove')) return 'remove';
   if (argv.includes('--review')) return 'review';
   return 'add';
@@ -648,6 +620,18 @@ function resolveMode(argv) {
 
 async function main() {
   const argv = process.argv;
+  if (argv.includes('--json')) {
+    // stdout carries only the JSON answer: progress the libraries print goes to stderr.
+    const print = (data) => process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
+    console.log = console.error;
+    try {
+      print(runJsonCommand(argv.slice(2)));
+    } catch (error) {
+      print({ ok: false, error: error.message });
+      process.exitCode = 1;
+    }
+    return;
+  }
   const mode = resolveMode(argv);
 
   console.log(`  ${BOLD}Flaky Test Suppressions Manager${RESET}`);
@@ -660,7 +644,7 @@ async function main() {
     return;
   }
 
-  if (mode === 'remove-runs') {
+  if (mode === 'restore-runs') {
     await removeRunSuppressions();
     return;
   }
@@ -671,14 +655,18 @@ async function main() {
 
   if (mode === 'add') {
     await addSuppressions(runs);
-  } else if (mode === 'add-runs') {
-    await addRunSuppressions(runs);
+  } else if (mode === 'exclude-runs') {
+    await addExcludedRuns(runs);
   } else {
     await reviewSuppressions(runs);
   }
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}
+
+module.exports = { runJsonCommand, parseTestKey };

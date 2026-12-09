@@ -4,81 +4,70 @@ paths:
   - 'cypress/e2e-examples/**/*.examples.js'
 ---
 
-# Output Shape
+# Intent
 
-PLACE_BY_LAYER — Place each example file in the layer folder that mirrors its spec, using the kebab-case patterns below.
-Consumers find examples by spec path, so a file placed elsewhere gets duplicated.
+Produce example files where every named instance shows in full the data that makes its case differ, drawn from constraints.
+When entries conflict or none applies, choose the form a reader can follow without running the code.
 
-```
+# Reasoning Principles
+
+PLACE_BY_SPEC_PATH — Place each examples file at its spec's path in the matching examples folder, and export it as `<name>_examples`.
+Consumers find examples by spec path. If you place a file elsewhere, the next author misses it and writes a duplicate. The cost is a rename when the spec moves.
+
+```text
 API  cypress/integration-examples/api/<kebab-domain>[.<kebab-scenario>].api.examples.js
 UI   cypress/integration-examples/ui/<page-name>[.<component-or-scenario>].ui.examples.js
 E2E  cypress/e2e-examples/ui/<workflow-name>.ui.examples.js
 ```
 
-SUFFIX_EXPORT_WITH_EXAMPLES — Suffix the export name with `_examples`.
-The suffix separates example data from constraints and helpers at the import site.
+SET_ROOT_NAME_PREFIX — Set a module-scope `namePrefix` from `utils`, and start every created record's name with it.
+Spec cleanup deletes by that prefix. If you leave it out, cleanup cannot find the records this spec created, and they pile up between runs. Following this costs nothing.
 
-SET_ROOT_NAME_PREFIX — Set a spec-specific root `namePrefix` that spec cleanup uses.
-Without it, cleanup cannot find the records this spec created.
+GROUP_INSTANCES_BY_TYPE — Group instances under containers named by entity plus type, validity, role, or lifecycle, such as `validQuestions` or `dependentAnswers`.
+Write `questions: { hygiene, structure }` rather than `hygieneId` and `structureId`. If you leave instances ungrouped, valid, invalid, source, and dependent data mix and drift apart. The cost is one more level in every reference.
 
-NAME_CONTAINER_BY_TYPE — Name containers by entity plus instance type, validity, role, or lifecycle, and nest related sibling instances under them.
-Examples are `validQuestions`, `invalidQuestions`, `sourceQuestions`, `dependentAnswers`, and `answerRequests`, as in `questions: { hygiene, structure }` rather than `hygieneId` and `structureId`. Without grouping, valid, invalid, source, and dependent data mix and drift apart.
-
-NAME_INSTANCE_BY_INTENT — Name each instance key as one `lowerCamelCase` token, `{purpose}{QualifierSuffix?}`, that states the test intent.
-Examples are `withAllFields`, `firstnameAtMaxLength`, and `missingFirstname`. Generic keys such as `item1`, `data1`, `standard`, or `default` say nothing about the case when it fails.
+NAME_INSTANCE_BY_INTENT — Name each instance key as one camelCase token that states the case, such as `withAllFields` or `missingFirstname`.
+If you write `item1`, `standard`, or `default`, the key says nothing about the case when a test fails. The cost is a longer key.
 
 MIRROR_FIELD_NAMES — Mirror the exact API or UI field names in property keys.
-A rename step between example and spec is a place for silent mismatches.
+If you rename a field between the example and the command, that step is where a silent mismatch hides. Following this costs nothing.
 
-COMPOSE_INSTANCES_INLINE — Compose each named instance fully in the example file, with static, constrained, randomized, setup, and assertion fields visible inline.
-Each instance holds every field its spec needs, including dynamic placeholders in nested instances. Otherwise the reader cannot see how the case data is built. The cost is some repetition between siblings.
+COMPOSE_INSTANCES_INLINE — Compose each named instance in full, with its static, constrained, random, setup, and expected fields visible at the instance.
+If you hide case data behind a factory, a builder, `base`, `default`, or a broad spread, the reader cannot see what makes the case differ. Extract a module-scope `const` only for a value several siblings share exactly. The cost is some repetition between siblings.
 
-GROUP_REQUESTS_BY_OPERATION — Group each request the spec sends by operation, such as `createRequests`, as a named instance with its full command-argument object.
-The instance carries path params, query, headers, and body. Otherwise request data scatters across spec contexts and forks from constraints.
+FACTOR_ONLY_SHARED_ENVELOPE — Factor only the request envelope that siblings share into one helper, and pass each differing field as an argument.
+If the helper also hides a field that differs, the instance no longer shows its own case. The cost is a longer call per instance.
 
-EXPOSE_CASE_DATA — Expose case-differentiating data at the named instance, never behind factories, builders, `base`, `default`, or broad object spreads.
-Extract a module-scope const only when several siblings share the exact value. Hidden differences make the requirement invisible to a reader of the example.
+GROUP_REQUESTS_BY_OPERATION — Group each request the spec sends by operation, such as `createRequests`, as a named instance holding the full command argument.
+The instance carries path params, query, headers, and body. If you leave request data in the spec, it scatters across contexts and forks from the constraints. The cost is an instance per request variant.
 
-FACTOR_ONLY_SHARED_ENVELOPE — Factor only the request envelope shared by siblings into one helper, and pass each differing field as an argument at the call.
-A factory may hide only fields identical across all siblings. Hiding more erases the difference that defines each case.
+HOLD_RUNTIME_ID_IN_SOURCE — Hold a runtime ID as `id: undefined` on its source instance, and give dependents a getter for that one field only.
+The spec assigns the ID once, and every getter reads it. If you put a getter on a static, random, or expected value, or on a whole case object, setup and assertion read different values. The cost is one getter per dependent.
 
-USE_GETTERS_FOR_RUNTIME_IDS — Use a getter only on the one field that holds an identifier or server value known after setup, such as `id`, `questionId`, or `userId`.
-Static, constraint-derived, randomized, label, request-body, and expected values stay plain fields evaluated once. A getter on them, or on the enclosing case object, lets setup and assertion values drift between reads.
+READ_WITHOUT_THIS — Read a getter's dependency through a module-scope `const` or the exported object name.
+If the getter reads through `this`, a destructure, spread, or copy changes `this`, and the getter returns `undefined`. Following this costs nothing.
 
-HOLD_PLACEHOLDER_IN_SOURCE — Hold the mutable placeholder, such as `id: undefined`, on the source instance, and let dependents read it through a getter.
-The spec never reassigns dependent instances, so one assignment updates every reader.
+DERIVE_VALUES_FROM_SOURCE — Derive aggregates and one-off invalid values from their source, such as `Object.keys(...).length` or `-PRICE.MAX`.
+If you hardcode the result, it goes stale when the structure or the boundary changes. A constraint per invalid value would fill the constraint file with values no rule owns. The cost is a longer expression.
 
-READ_WITHOUT_THIS — Read the dependency of a getter through a module-scope `const` or the exported object name, never through `this`.
-Destructuring, spreading, or copying changes `this`, and the getter then returns `undefined`.
+IMPORT_CONSTRAINT_VALUES — Import every status id, access level, or other value the product fixes from its constraint file.
+If you copy a literal, it stays when the product changes the value, and the spec then tests a rule the product no longer has. The cost is one import for each value.
 
-DERIVE_VALUES_FROM_SOURCE — Derive aggregates and one-off invalid values from their source, such as `Object.keys(...).length` or `-PRICE.MAX`, and never hardcode them.
-A hardcoded copy goes stale when the structure or boundary changes. A constraint per invalid value would bloat the constraint file with values no rule owns.
+DRAW_RANDOM_FROM_CONSTRAINTS — Draw random names, dates, and numbers with `utils`, called on the constraint edges, as `utils.getRandomNumber(PRICE.MIN, PRICE.MAX)`.
+Use `PRICE.MAX + 1` for the first value outside. If you write a literal edge, a valid value can become invalid when the rule changes. A local generator makes names that cleanup may not match. The cost is a longer call.
 
-IMPORT_BUSINESS_VALUES — Import a status id, access level, or other enum the product fixes from its constraint file, never a literal in the example.
-A literal copy stays when the product changes the value, and the spec then tests a rule the product no longer has. The cost is one import for each value.
-
-DRAW_RANDOM_FROM_CONSTRAINTS — Draw a random value between business edges with a `utils` function called on the constraint edges.
-An example is `utils.getRandomNumber(PRICE.MIN, PRICE.MAX)`, and `PRICE.MAX + 1` for the first value outside. A literal edge in the call stays when the product changes the rule, so a valid value can become invalid. The cost is a longer call.
-
-NAME_SITE_VALUES_CLEARLY — Keep a value configured for one test company or site only in the example file, as a module-scope `const` whose name states the item and what it bounds.
-A constraint would claim a business rule the product does not have, and a bare number hides that it changes with the test data setup. The same applies to an edge the test chooses. Add a comment naming the company or site. The cost is a longer name.
-
-GENERATE_RANDOM_WITH_UTILS — Generate random names, dates, and numbers with `utils`.
-A local generator produces collisions or formats that cleanup cannot match.
+HOLD_SITE_VALUES_IN_CONSTS — Hold a value set for one test company or site, or chosen by the test, in a module-scope `const` named after its item and bound.
+Add a comment naming the company or site. If you put it in a constraint, it claims a business rule the product does not have. A bare number hides that it changes with the test data. The cost is a longer name.
 
 # Validation
 
-NAMING_CHECK — Verify every instance key matches `^[a-z][a-zA-Z0-9]*$` and the export name ends with `_examples`.
-GROUPING_CHECK — Confirm instances are grouped by entity plus type, validity, role, or lifecycle before individual case names.
-MIRROR_CHECK — Verify property keys match the API or UI field names exactly.
-GETTER_CHECK — Confirm getters appear only for runtime identifiers, server-generated values, or an envelope factory `body` that reads them.
-GETTER_SCOPE_CHECK — Verify each getter sits on one dynamic field and no getter body contains `this`.
-HIDDEN_COMPOSITION_CHECK — Confirm no factory, builder, default, base object, or broad spread hides case-differentiating data.
-REQUEST_CHECK — Verify every request the spec sends resolves to a named instance grouped by operation with the full command-argument object.
-COMPACT_CHECK — Confirm sibling requests that share an envelope factor it once and expose only their differing fields.
-DERIVE_CHECK — Verify every aggregate and one-off invalid value is derived from its source and none is hardcoded.
-IMPORT_BUSINESS_VALUES_CHECK — Verify no example holds a literal status id, access level, or other enum that a constraint owns.
-DRAW_RANDOM_FROM_CONSTRAINTS_CHECK — Verify every random value between business edges calls `utils` on the constraint edges, with no literal edge.
-NAME_SITE_VALUES_CLEARLY_CHECK — Confirm every value of one test company or site, or chosen by the test, is a module-scope `const` named after its item and bound.
-COMPLETENESS_CHECK — Verify every instance includes all fields needed for its spec context.
-CLEANUP_CHECK — Confirm a root `namePrefix` is present and used by spec cleanup.
+PLACE_BY_SPEC_PATH_CHECK — Confirm the file mirrors its spec's path and the export name ends with `_examples`.
+SET_ROOT_NAME_PREFIX_CHECK — Confirm a root `namePrefix` exists and the spec's cleanup uses it.
+NAME_INSTANCE_BY_INTENT_CHECK — Confirm every instance key matches `^[a-z][a-zA-Z0-9]*$` and names its case.
+COMPOSE_INSTANCES_INLINE_CHECK — Confirm no factory, builder, `base`, `default`, or broad spread hides a field that differs between siblings.
+GROUP_REQUESTS_BY_OPERATION_CHECK — Confirm every request the spec sends is a named instance grouped by operation.
+HOLD_RUNTIME_ID_IN_SOURCE_CHECK — Confirm getters appear only on runtime IDs, server values, or an envelope `body` that reads them.
+READ_WITHOUT_THIS_CHECK — Confirm no getter body contains `this`.
+DERIVE_VALUES_FROM_SOURCE_CHECK — Confirm no aggregate or one-off invalid value is a hardcoded literal.
+DRAW_RANDOM_FROM_CONSTRAINTS_CHECK — Confirm every random value between business edges calls `utils` on the constraint edges.
+HOLD_SITE_VALUES_IN_CONSTS_CHECK — Confirm every value of one test company or site is a module-scope `const` named after its item and bound.

@@ -1,0 +1,61 @@
+name: Static Checks
+
+# Fast checks with no browser or live app: formatting, lint, the lint-rule and script tests, the locale and theme
+# files, and the paths that docs and guidance cite. They run on every pull request, so a style or rule failure reports
+# in seconds instead of waiting for the weekly Cypress run, and is not mistaken for a product failure.
+#
+# The CLI copies this workflow into scaffolded projects, which may lack some modules, so every step is skipped when
+# its script or config is absent (`--if-present`, `hashFiles`).
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  static-checks:
+    name: Static checks (format, lint, rule and script tests, docs)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: 'npm'
+
+      - name: Install dependencies
+        env:
+          # No step here runs Cypress, so skip downloading its binary.
+          CYPRESS_INSTALL_BINARY: '0'
+        run: npm ci
+
+      - name: Check formatting
+        run: npm run format:check --if-present
+
+      - name: Lint
+        if: ${{ hashFiles('eslint.config.mjs') != '' }}
+        run: npx eslint . --max-warnings 0
+
+      - name: Test custom lint rules
+        run: npm run test:rules --if-present
+
+      - name: Check bug references
+        run: npm run check:references --if-present
+
+      - name: Test report scripts and dashboard
+        run: npm run test:scripts --if-present
+
+      - name: Validate locale and theme files
+        run: |
+          npm run l10n:validate --if-present
+          npm run colours:validate --if-present
+
+      - name: Validate guidance references
+        run: npm run validate --if-present

@@ -27,16 +27,15 @@
  *                  "excl. non-main" vs "incl. non-main"; also RESULTS_MAIN_BRANCH env)
  *
  * Flags:
- *   --no-suppress  Ignore flaky-suppressions.json and show all failures unsuppressed
+ *   --no-suppress  Ignore suppressions (req({ suppressed }) in specs and the excluded runs of
+ *                  excluded-runs.json) and show all failures unsuppressed
  */
 
 const fs = require('fs');
 const path = require('path');
-const { gitExecFileSync } = require('./git-exec-lib');
+const { readLedger: readLedgerRuns, RESULTS_BRANCH, LEDGER_FILENAME } = require('./ledger-lib');
 
 const WORKSPACE = process.cwd();
-const RESULTS_BRANCH = 'test-results';
-const LEDGER_FILENAME = 'test-run-history.jsonl';
 
 const args = process.argv.slice(2);
 
@@ -61,62 +60,22 @@ const STREAK_THRESHOLD = parseInt(argValue('--streak', '3'), 10);
 // and every rate is reported twice: excluding them (trunk-only signal) and
 // including them (gross signal across all branches).
 const MAIN_BRANCH = argValue('--main-branch', process.env.RESULTS_MAIN_BRANCH || 'main');
-// Suppression: known/reviewed failures are moved to a separate section.
-const SUPPRESSIONS_PATH = path.resolve(__dirname, 'flaky-suppressions.json');
+// Suppression: known/reviewed failures are moved to a separate section. Test suppressions live in the specs;
+// excluded-runs.json holds the whole CI runs excluded from the statistics.
+const EXCLUDED_RUNS_PATH = path.resolve(__dirname, 'excluded-runs.json');
 const NO_SUPPRESS = args.includes('--no-suppress');
 
 /**
- * Read and parse the JSONL ledger from the orphan branch.
+ * Read the ledger from the orphan branch, exiting with the reader's explanation when it is unavailable.
  * @returns {Array<object>}
  */
 function readLedger() {
   try {
-    gitExecFileSync(['fetch', 'origin', RESULTS_BRANCH], { cwd: WORKSPACE, stdio: 'pipe' });
-  } catch (err) {
-    // Distinguish an authentication/transport failure from a genuinely missing
-    // branch: the catch-all previously reported every fetch failure as "branch
-    // not found", which masks the common case of unconfigured git credentials.
-    const stderr = `${err.stderr || ''}${err.stdout || ''}`;
-    const isAuthFailure = /could not read Username|Authentication failed|Device not configured|terminal prompts disabled|Permission denied|fatal: could not read Password/i.test(stderr);
-
-    if (isAuthFailure) {
-      console.error(`Could not authenticate to the remote to fetch '${RESULTS_BRANCH}'.`);
-      console.error('Configure git credentials for origin (SSH remote, a PAT, or `gh auth login`) and retry.');
-    } else {
-      console.error(`Branch '${RESULTS_BRANCH}' not found on remote.`);
-      console.error('The ledger is populated by CI runs. No data collected yet.');
-    }
+    return readLedgerRuns({ cwd: WORKSPACE });
+  } catch (error) {
+    console.error(error.message);
     process.exit(1);
   }
-
-  let content;
-  try {
-    content = gitExecFileSync(['show', `origin/${RESULTS_BRANCH}:${LEDGER_FILENAME}`], {
-      cwd: WORKSPACE,
-      encoding: 'utf8',
-    });
-  } catch {
-    console.error(`Ledger file not found on '${RESULTS_BRANCH}' branch.`);
-    process.exit(1);
-  }
-
-  const lines = content.split('\n').filter(Boolean);
-  const entries = [];
-
-  for (const line of lines) {
-    try {
-      entries.push(JSON.parse(line));
-    } catch {
-      // skip malformed lines
-    }
-  }
-
-  if (entries.length === 0) {
-    console.error('Ledger is empty. Wait for CI runs to populate it.');
-    process.exit(1);
-  }
-
-  return entries;
 }
 
 /**
@@ -129,28 +88,28 @@ function failureKey(failure) {
 }
 
 /**
- * Load suppression rules from flaky-suppressions.json.
+ * Load suppression rules: test suppressions from the specs' `req({ suppressed })` (spec-suppressions-lib.js) and run
+ * suppressions from excluded-runs.json.
  *
  * All test-level suppressions are returned regardless of `expiresAt`. Expiry is
  * NOT resolved here against today's clock; it is resolved per failure in
  * `ruleStillMasks()` against the failure's own most-recent occurrence, so an
  * expired-but-not-recurring known issue keeps its historical failures masked.
- * @returns {{ testSuppressions: Array, runSuppressions: Array, runCommits: Set<string> }}
+ * @returns {{ testSuppressions: Array, excludedRuns: Array, runCommits: Set<string> }}
  */
 function loadSuppressions() {
-  if (NO_SUPPRESS || !fs.existsSync(SUPPRESSIONS_PATH)) return { testSuppressions: [], runSuppressions: [], runCommits: new Set() };
-
-  try {
-    const data = JSON.parse(fs.readFileSync(SUPPRESSIONS_PATH, 'utf8'));
-
-    const testSuppressions = data.suppressions || [];
-    const runSuppressions = data.runSuppressions || [];
-    const runCommits = new Set(runSuppressions.map((r) => r.commit));
-
-    return { testSuppressions, runSuppressions, runCommits };
-  } catch {
-    return { testSuppressions: [], runSuppressions: [], runCommits: new Set() };
-  }
+  if (NO_SUPPRESS) return { testSuppressions: [], excludedRuns: [], runCommits: new Set() };
+  // Required here: spec-suppressions-lib parses the specs through the sign-off report, which this module must not load eagerly.
+  const { loadSpecSuppressions } = require('./spec-suppressions-lib');
+  const testSuppressions = loadSpecSuppressions();
+  const excludedRuns = (() => {
+    try {
+      return fs.existsSync(EXCLUDED_RUNS_PATH) ? JSON.parse(fs.readFileSync(EXCLUDED_RUNS_PATH, 'utf8')).excludedRuns || [] : [];
+    } catch {
+      return [];
+    }
+  })();
+  return { testSuppressions, excludedRuns, runCommits: new Set(excludedRuns.map((rule) => rule.commit)) };
 }
 
 /**
@@ -347,20 +306,6 @@ function clean(text) {
  */
 function truncate(str, maxLen) {
   return str.length > maxLen ? str.slice(0, maxLen - 1) + '\u2026' : str;
-}
-
-/**
- * Does a single failure entry match any active suppression rule?
- * Mirrors matchesSuppression() but tolerates the `it`/`title` field variance
- * present in raw ledger failures (matchesSuppression assumes a normalised
- * aggregate). Used to drop suppressed failures from run-level counts.
- */
-function isFailureSuppressed(failure, suppressions) {
-  if (!suppressions || suppressions.length === 0) return false;
-  const file = failure.file || '';
-  const it = failure.it || failure.title || '';
-  const context = Array.isArray(failure.context) ? failure.context : [];
-  return suppressions.some((rule) => file.includes(rule.file) && it === rule.it && (!rule.context || context.join(' > ').includes(rule.context)));
 }
 
 /**
@@ -735,7 +680,13 @@ function buildErrorPatternsSection(groupedErrors) {
 function buildSuppressedSection(suppressedMap, totalRuns, excludedRuns) {
   if (suppressedMap.size === 0 && excludedRuns.length === 0) return [];
 
-  const lines = ['<details>', '<summary>Suppressed — Known Issues and Runs</summary>', '', 'Reviewed and linked to a tracked ticket or incident. Edit `scripts/flaky-suppressions.json` to change them.', ''];
+  const lines = [
+    '<details>',
+    '<summary>Suppressed — Known Issues and Runs</summary>',
+    '',
+    'Reviewed and linked to a tracked ticket or incident. Test suppressions are `req({ suppressed })` in the specs; excluded runs are in `scripts/excluded-runs.json`. Change them with `npm run dashboard` or `npm run report:flaky:review`.',
+    '',
+  ];
 
   for (const { run, rule } of excludedRuns) {
     const ticketSuffix = rule.ticket ? ` — ${clean(rule.ticket)}` : '';
@@ -817,6 +768,34 @@ function computeBranchStats(runs, suppressedKeys, flakyKeys, flakyKeysAll) {
  * Generate the markdown report.
  * @param {string} [generatedAt] ISO timestamp shown in the header — passed in so the report stays pure.
  */
+/**
+ * Tests that failed and then passed on a retry within one run (the ledger's `retried`, absent from older runs). Such a
+ * test never reaches `failures`, so this section is where its flakiness shows if retries are ever enabled.
+ */
+function buildRetriedSection(runs) {
+  const recorded = runs.filter((run) => Array.isArray(run.retried));
+  if (recorded.length === 0) return [];
+  const tests = new Map();
+  for (const run of recorded) {
+    for (const entry of run.retried.filter((item) => item.state === 'passed')) {
+      const key = failureKey(entry);
+      const test = tests.get(key) || { entry, count: 0, last: '' };
+      test.count++;
+      if ((run.timestamp || '') > test.last) test.last = run.timestamp || '';
+      tests.set(key, test);
+    }
+  }
+  // Retries are off by default, so the section appears only when some run actually needed one.
+  if (tests.size === 0) return [];
+  const lines = ['## Passed Only on a Retry', '', `Tests that failed and then passed on a retry, in ${recorded.length} run(s) that record retries.`, ''];
+  lines.push('| Test | File | Runs | Last seen |', '| --- | --- | --- | --- |');
+  for (const { entry, count, last } of [...tests.values()].toSorted((a, b) => b.count - a.count || b.last.localeCompare(a.last))) {
+    const cell = (text) => clean(text).replaceAll('|', '\\|');
+    lines.push(`| ${cell(entry.it)} | ${cell(entry.file)} | ${count}/${recorded.length} | ${dateOnly(last) || '—'} |`);
+  }
+  return [...lines, ''];
+}
+
 function generateReport(runs, failMap, suppressedMap = new Map(), excludedRuns = [], generatedAt = 'N/A') {
   const totalRuns = runs.length;
   // The effectively-suppressed key set — lapsed suppressions are already absent.
@@ -868,6 +847,7 @@ function generateReport(runs, failMap, suppressedMap = new Map(), excludedRuns =
     ...buildSummarySection({ failMap, buckets, actionable, stats }),
     ...buildQualityMetricsSection({ runs, buckets, stats, suppressedMap, excludedRuns, branchBreakdown, suppressedKeys }),
     ...buildFailedFlakySection({ failMap, buckets, actionable, recency, totalRuns, groupedErrors, suppressedMap, excludedRuns }),
+    ...buildRetriedSection(runs),
     ...buildRecommendationsSection({ buckets, actionable, groupedErrors, suppressedMap }),
   ];
 
@@ -875,6 +855,13 @@ function generateReport(runs, failMap, suppressedMap = new Map(), excludedRuns =
 }
 
 function main() {
+  // Temporary, with migrate-flaky-suppressions.js: an unmigrated old file would silently drop its suppressions.
+  const legacy = require('./flaky-suppressions-lib').legacySuppressionsProblem();
+  if (legacy && !NO_SUPPRESS) {
+    console.error(`  ERROR: ${legacy}`);
+    process.exitCode = 1;
+    return;
+  }
   console.log('Analyzing flaky tests...');
   console.log(`  Source: origin/${RESULTS_BRANCH}:${LEDGER_FILENAME}`);
   console.log(`  Output: ${OUTPUT_PATH}`);
@@ -897,15 +884,15 @@ function main() {
     runs = runs.slice(-LAST_N);
   }
 
-  const { testSuppressions, runSuppressions, runCommits } = loadSuppressions();
+  const { testSuppressions, excludedRuns: exclusionRules, runCommits } = loadSuppressions();
   let excludedRuns = [];
 
   if (runCommits.size > 0) {
     const before = runs.length;
-    excludedRuns = runs.filter((r) => runCommits.has(r.commit)).map((run) => ({ run, rule: runSuppressions.find((s) => s.commit === run.commit) || {} }));
+    excludedRuns = runs.filter((r) => runCommits.has(r.commit)).map((run) => ({ run, rule: exclusionRules.find((s) => s.commit === run.commit) || {} }));
     runs = runs.filter((r) => !runCommits.has(r.commit));
     const excluded = before - runs.length;
-    if (excluded > 0) console.log(`  Excluded ${excluded} suppressed run(s)`);
+    if (excluded > 0) console.log(`  Excluded ${excluded} run(s) listed in scripts/excluded-runs.json`);
   }
 
   const fullFailMap = aggregateFailures(runs);
@@ -932,6 +919,7 @@ function main() {
 }
 
 module.exports = {
+  buildRetriedSection,
   analyzeRecency,
   needsAction,
   aggregateFailures,
@@ -941,7 +929,6 @@ module.exports = {
   matchesSuppression,
   partitionBySuppressions,
   failureKey,
-  isFailureSuppressed,
   countActiveFailures,
   countFailures,
   computeSummaryStats,

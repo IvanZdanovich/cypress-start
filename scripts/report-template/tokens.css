@@ -1,4 +1,4 @@
-/* Brand tokens for the sign-off report: colours (Cypress palette, matching logo.png) and typography. */
+/* Brand tokens for the sign-off report and the dashboard: colours (Cypress palette, matching logo.png) and typography. */
 :root {
   --brand-ink: #1b1e2e;
   --brand-primary: #4956e3;
@@ -18,6 +18,9 @@
   --priority-p1: #c62b49;
   --priority-p2: #a85200;
   --priority-p3: #3a46cc;
+  /* The brand colours the dashboard's dark theme uses for links, focus and the active tab: light enough on dark grey. */
+  --brand-primary-on-dark: #9aa2ff;
+  --brand-accent-on-dark: #4fd39e;
   --font-body: 'Helvetica Neue', Helvetica, Arial, sans-serif;
   --font-mono: 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace;
   --font-size-base: 10.5pt;

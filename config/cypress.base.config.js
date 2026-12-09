@@ -4,6 +4,15 @@ const fs = require('fs');
 const { defineConfig } = require('cypress');
 const { TIMEOUTS } = require('../cypress/constants/timeouts');
 
+// Optional: a project set up without the Test Reports module has no local-runs-lib, and then saves no local runs.
+const localRuns = (() => {
+  try {
+    return require('../scripts/local-runs-lib');
+  } catch {
+    return null;
+  }
+})();
+
 /**
  * Tracks screenshot order per spec file and prepends the order index to the
  * screenshot filename so that the first failure in a file is clearly
@@ -76,12 +85,50 @@ function setupScreenshotOrdering(on, config) {
   });
 }
 
+// Tests that needed more than one attempt, one JSON file per spec. mochawesome reports a test that passed on a retry
+// as a plain pass, so this is the only record that it failed first; collect-test-results.js reads it into the ledger.
+const RETRIES_DIR = 'cypress/reports/retries';
+
+/**
+ * Records every test that needed a retry, from Cypress's own per-attempt results (`after:spec`, run mode only).
+ * Writes nothing for a spec whose tests all passed or failed at the first attempt.
+ */
+function setupRetryRecording(on) {
+  on('after:spec', async (spec, results) => {
+    const tests = (results?.tests || []).filter((test) => (test.attempts || []).length > 1).map((test) => ({ context: test.title.slice(0, -1), it: test.title.at(-1), attempts: test.attempts.length, state: test.state }));
+    if (tests.length === 0) return;
+    const file = spec.relative.replace(/\\/g, '/');
+    await fs.promises.mkdir(RETRIES_DIR, { recursive: true });
+    await fs.promises.writeFile(path.join(RETRIES_DIR, `${file.replaceAll('/', '__')}.json`), JSON.stringify({ file, tests }, null, 2));
+  });
+}
+
+/**
+ * Saves each local run's reports and screenshots for the dashboard's Local runs tab (scripts/local-runs-lib.js).
+ * Nothing is saved in CI, or when the parallel runner, which saves its whole run at the end, switches it off.
+ */
+function setupLocalRunArchive(on, config) {
+  if (!localRuns?.archivingEnabled()) return;
+  let startedAt = Date.now();
+  on('before:run', () => {
+    startedAt = Date.now();
+  });
+  on('after:run', (results) => {
+    const stats = results?.totalTests === undefined ? null : { passed: results.totalPassed, failed: results.totalFailed, pending: results.totalPending + results.totalSkipped };
+    const id = localRuns.archiveLocalRun({ startedAt, env: config.expose?.envName || '', browser: results?.browserName || '', stats });
+    if (id) console.log(`Local run saved for the dashboard: ${id}`);
+  });
+}
+
 /**
  * Base Cypress Configuration
  * Shared settings across all environments
  */
 const baseConfig = {
   watchForFileChanges: false,
+  // No retries: a passing retry would turn the run green and keep its failure out of the results. Flakiness is measured
+  // across runs instead. If retries are ever enabled, setupRetryRecording still records the tests that needed one.
+  retries: 0,
   e2e: {
     // testIsolation: false,
     trashAssetsBeforeRuns: false,
@@ -143,4 +190,6 @@ module.exports = {
   baseConfig,
   getSpecPattern,
   setupScreenshotOrdering,
+  setupRetryRecording,
+  setupLocalRunArchive,
 };

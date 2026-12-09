@@ -3,13 +3,25 @@
  * Parallel Cypress Test Runner
  *
  * Discovers Cypress test files by naming patterns and executes them in parallel chunks
- * within a single Docker container.
+ * within a single Docker container. Chunks are balanced by estimated duration: each spec
+ * file is weighed by its `it` count and its test type (integration/e2e × ui/api).
  */
 
 const { spawn, exec } = require('child_process');
+const fs = require('fs');
 const path = require('path');
 const { finished } = require('stream');
 const { glob } = require('glob');
+const espree = require('espree');
+
+// Saves the whole run for the dashboard's Local runs tab once it ends.
+const localRuns = (() => {
+  try {
+    return require('./local-runs-lib');
+  } catch {
+    return null;
+  }
+})();
 
 // Configuration
 const WORKSPACE_ROOT = process.env.WORKSPACE_ROOT || process.cwd();
@@ -17,6 +29,21 @@ const PARALLEL_STREAMS = Math.max(1, parseInt(process.env.PARALLEL_STREAMS || '3
 const SPEC_PATTERN = process.env.SPEC_PATTERN || '';
 const IS_CI = process.env.CI === 'true';
 const CHUNK_STRATEGY = process.env.CHUNK_STRATEGY || 'unified'; // 'unified' or 'domain'
+const DRY_RUN = process.env.DRY_RUN === 'true'; // print the chunk plan without running Cypress
+
+// Estimated cost model, in seconds. A spec file costs SPEC_OVERHEAD_SECONDS (Cypress
+// loads the spec and its support files) plus its `it` count times the per-test cost of
+// its type. Defaults come from mochawesome reports of this project's suite: API tests
+// wait on the network, e2e tests walk whole user flows, integration UI tests are short.
+// Override with SPEC_OVERHEAD_SECONDS=4 or SECONDS_PER_TEST='{"e2eUi":1.2}'.
+const DEFAULT_SPEC_OVERHEAD_SECONDS = 3;
+const DEFAULT_SECONDS_PER_TEST = {
+  integrationApi: 0.2,
+  integrationUi: 0.1,
+  e2eApi: 0.3,
+  e2eUi: 0.5,
+  custom: 0.3,
+};
 
 // Pre-setup tests that must run first
 const PRE_SETUP_PATTERN = '';
@@ -30,6 +57,10 @@ const TEST_DOMAINS = {
   integrationUi: {
     name: 'Integration UI Tests',
     pattern: 'cypress/integration/ui/**/*.ui.spec.js',
+  },
+  e2eApi: {
+    name: 'E2E API Tests',
+    pattern: 'cypress/e2e/**/*.api.spec.js',
   },
   e2eUi: {
     name: 'E2E UI Tests',
@@ -150,26 +181,146 @@ async function discoverTestFiles(pattern) {
 }
 
 /**
- * Split files into chunks using round-robin distribution
- * @param {string[]} files - Array of file paths
- * @param {number} numChunks - Number of chunks to create
- * @returns {string[][]} Array of file chunks
+ * Read the cost model from environment values, falling back to the defaults on bad input.
+ * @param {{ SPEC_OVERHEAD_SECONDS?: string, SECONDS_PER_TEST?: string }} env
+ * @returns {{ specOverhead: number, secondsPerTest: Object<string, number>, warnings: string[] }}
  */
-function splitIntoChunks(files, numChunks) {
-  const chunks = Array.from({ length: numChunks }, () => []);
-
-  for (const [index, file] of files.entries()) {
-    chunks[index % numChunks].push(file);
+function readCostModel(env) {
+  const warnings = [];
+  let specOverhead = DEFAULT_SPEC_OVERHEAD_SECONDS;
+  if (env.SPEC_OVERHEAD_SECONDS !== undefined && env.SPEC_OVERHEAD_SECONDS !== '') {
+    const value = Number(env.SPEC_OVERHEAD_SECONDS);
+    if (Number.isFinite(value) && value >= 0) specOverhead = value;
+    else warnings.push(`SPEC_OVERHEAD_SECONDS="${env.SPEC_OVERHEAD_SECONDS}" is not a non-negative number; using ${DEFAULT_SPEC_OVERHEAD_SECONDS}`);
   }
 
-  // Filter out empty chunks
-  return chunks.filter((chunk) => chunk.length > 0);
+  let overrides = {};
+  if (env.SECONDS_PER_TEST) {
+    try {
+      overrides = JSON.parse(env.SECONDS_PER_TEST);
+    } catch (error) {
+      warnings.push(`SECONDS_PER_TEST is not valid JSON (${error.message}); using defaults`);
+    }
+  }
+  const validOverrides = Object.entries(overrides).filter(([key, value]) => {
+    const valid = key in DEFAULT_SECONDS_PER_TEST && Number.isFinite(value) && value >= 0;
+    if (!valid) warnings.push(`SECONDS_PER_TEST: ignoring "${key}": ${JSON.stringify(value)} (known types: ${Object.keys(DEFAULT_SECONDS_PER_TEST).join(', ')})`);
+    return valid;
+  });
+
+  return { specOverhead, secondsPerTest: { ...DEFAULT_SECONDS_PER_TEST, ...Object.fromEntries(validOverrides) }, warnings };
+}
+
+const TEST_CALLS = new Set(['it', 'specify']);
+const SUITE_CALLS = new Set(['describe', 'context']);
+const SKIPPED_TEST_CALLS = new Set(['xit', 'xspecify']);
+const SKIPPED_SUITE_CALLS = new Set(['xdescribe', 'xcontext']);
+
+/**
+ * Name a Mocha call: `it(...)` → { name: 'it', skip: false }, `it.skip(...)` → { name: 'it', skip: true }.
+ * @param {object} callee - CallExpression callee
+ * @returns {{ name: string, skip: boolean }|null}
+ */
+function describeCall(callee) {
+  if (callee.type === 'Identifier') {
+    if (SKIPPED_TEST_CALLS.has(callee.name)) return { name: 'it', skip: true };
+    if (SKIPPED_SUITE_CALLS.has(callee.name)) return { name: 'describe', skip: true };
+    return { name: callee.name, skip: false };
+  }
+  if (callee.type === 'MemberExpression' && callee.object.type === 'Identifier' && callee.property.type === 'Identifier') {
+    return { name: callee.object.name, skip: callee.property.name === 'skip' };
+  }
+  return null;
+}
+
+/**
+ * Count the `it`/`specify` blocks that will run in a spec source. Skipped tests and tests
+ * inside skipped suites are not counted. Tests generated in a loop count once.
+ * Falls back to a line regex when the source does not parse.
+ * @param {string} source - Spec file source
+ * @returns {number}
+ */
+function countTests(source) {
+  let ast;
+  try {
+    ast = espree.parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
+  } catch {
+    return (source.match(/^\s*(?:it|specify)(?:\.only)?\s*\(/gm) || []).length;
+  }
+
+  const visit = (node) => {
+    if (!node || typeof node.type !== 'string') return 0;
+    if (node.type === 'CallExpression') {
+      const call = describeCall(node.callee);
+      if (call && TEST_CALLS.has(call.name)) return call.skip ? 0 : 1;
+      if (call && SUITE_CALLS.has(call.name) && call.skip) return 0;
+    }
+    let count = 0;
+    for (const [key, value] of Object.entries(node)) {
+      if (key === 'parent') continue;
+      if (Array.isArray(value)) for (const child of value) count += visit(child);
+      else if (value && typeof value === 'object') count += visit(value);
+    }
+    return count;
+  };
+  return visit(ast);
+}
+
+/**
+ * Estimate how long a spec file takes to run.
+ * @param {{ file: string, domain: string, tests: number }} spec
+ * @param {{ specOverhead: number, secondsPerTest: Object<string, number> }} costModel
+ * @returns {{ file: string, domain: string, tests: number, cost: number }}
+ */
+function weighSpec(spec, costModel) {
+  const perTest = costModel.secondsPerTest[spec.domain] ?? costModel.secondsPerTest.custom;
+  return { ...spec, cost: costModel.specOverhead + spec.tests * perTest };
+}
+
+/**
+ * Pack weighted spec files into at most numChunks chunks of near-equal estimated duration,
+ * using longest-processing-time-first: heaviest file first, each into the lightest chunk.
+ * Deterministic: ties break on file path and chunk order. Files inside a chunk are grouped
+ * by type, then sorted by path.
+ * @param {Array<{ file: string, domain: string, tests: number, cost: number }>} specs
+ * @param {number} numChunks
+ * @returns {Array<{ specs: Array<{ file: string, domain: string, tests: number, cost: number }>, cost: number, tests: number }>}
+ */
+function balanceIntoChunks(specs, numChunks) {
+  const chunkCount = Math.min(Math.max(1, numChunks), specs.length);
+  const chunks = Array.from({ length: chunkCount }, () => ({ specs: [], cost: 0, tests: 0 }));
+  const heaviestFirst = specs.toSorted((a, b) => b.cost - a.cost || a.file.localeCompare(b.file));
+
+  for (const spec of heaviestFirst) {
+    const lightest = chunks.reduce((min, chunk) => (chunk.cost < min.cost ? chunk : min));
+    lightest.specs.push(spec);
+    lightest.cost += spec.cost;
+    lightest.tests += spec.tests;
+  }
+
+  return chunks.map((chunk) => ({
+    ...chunk,
+    specs: chunk.specs.toSorted((a, b) => a.domain.localeCompare(b.domain) || a.file.localeCompare(b.file)),
+  }));
+}
+
+/**
+ * One-line summary of a chunk's estimated load, e.g. "~24.5s, 87 tests, 3 files (integrationUi: 2, e2eUi: 1)".
+ * @param {{ specs: Array<{ domain: string }>, cost: number, tests: number }} chunk
+ * @returns {string}
+ */
+function describeChunk(chunk) {
+  const byDomain = Object.entries(Object.groupBy(chunk.specs, (spec) => spec.domain))
+    .map(([domain, specs]) => `${domain}: ${specs.length}`)
+    .join(', ');
+  return `~${chunk.cost.toFixed(1)}s, ${chunk.tests} tests, ${chunk.specs.length} file(s) (${byDomain})`;
 }
 
 // Domain key → spec path pattern (matched against forward-slash paths).
 const DOMAIN_PATTERNS = [
   ['integrationApi', /^cypress\/integration\/api\/.*\.api\.spec\.js$/],
   ['integrationUi', /^cypress\/integration\/ui\/.*\.ui\.spec\.js$/],
+  ['e2eApi', /^cypress\/e2e\/.*\.api\.spec\.js$/],
   ['e2eUi', /^cypress\/e2e\/.*\.ui\.spec\.js$/],
 ];
 
@@ -202,6 +353,7 @@ function warnUnmatchedFiles(unmatchedFiles) {
   console.warn('  Expected patterns:');
   console.warn('    - cypress/integration/api/**/*.api.spec.js');
   console.warn('    - cypress/integration/ui/**/*.ui.spec.js');
+  console.warn('    - cypress/e2e/**/*.api.spec.js');
   console.warn('    - cypress/e2e/**/*.ui.spec.js');
   console.warn('');
 }
@@ -391,6 +543,10 @@ async function executePreSetupTests() {
  * Main execution function
  */
 async function runParallelTests() {
+  // Each Cypress process would save its own share of the run; save the whole run once at the end instead.
+  const runStartedAt = Date.now();
+  const saveRun = Boolean(localRuns?.archivingEnabled()) && !DRY_RUN;
+  process.env.LOCAL_RUN_ARCHIVE = 'off';
   console.log('='.repeat(80));
   console.log('Cypress Parallel Test Runner');
   console.log('='.repeat(80));
@@ -487,43 +643,54 @@ async function runParallelTests() {
 
   console.log('');
 
+  // Weigh every spec file by its `it` count and test type
+  const costModel = readCostModel(process.env);
+  costModel.warnings.forEach((warning) => console.warn(`Warning: ${warning}`));
+  const weightedDomains = Object.fromEntries(
+    Object.entries(domainFiles).map(([domainKey, files]) => [domainKey, files.map((file) => weighSpec({ file, domain: domainKey, tests: countTests(fs.readFileSync(path.join(WORKSPACE_ROOT, file), 'utf8')) }, costModel))]),
+  );
+
+  console.log(
+    `Cost model: ${costModel.specOverhead}s per spec file + per test ${Object.entries(costModel.secondsPerTest)
+      .map(([domain, seconds]) => `${domain} ${seconds}s`)
+      .join(', ')}`,
+  );
+  console.log('');
+
   // Create execution tasks
   const executionTasks = [];
+  const toTasks = (chunks, nameOf, domain) => chunks.map((chunk, index) => ({ name: nameOf(index), domain, files: chunk.specs.map((spec) => spec.file), chunk }));
 
   if (CHUNK_STRATEGY === 'domain') {
-    // Domain-separated strategy: split each domain independently into chunks
-    console.log('Domain-Separated Chunking Strategy:');
+    // Domain-separated strategy: balance each domain independently into chunks
+    console.log('Domain-Separated Chunking Strategy (balanced by estimated duration):');
 
-    for (const [domainKey, files] of Object.entries(domainFiles)) {
-      if (files.length === 0) continue;
+    for (const [domainKey, specs] of Object.entries(weightedDomains)) {
+      if (specs.length === 0) continue;
 
       const domainName = TEST_DOMAINS[domainKey]?.name || `${domainKey} tests`;
-      const chunks = splitIntoChunks(files, PARALLEL_STREAMS);
+      const tasks = toTasks(balanceIntoChunks(specs, PARALLEL_STREAMS), (index) => `${domainKey}-${index + 1}`, domainKey);
 
-      console.log(`  ${domainName}:`);
-      console.log(`    Total files: ${files.length}`);
-      console.log(`    Chunks: ${chunks.length}`);
-      console.log(`    Files per chunk: ${chunks.map((c) => c.length).join(', ')}`);
-
-      executionTasks.push(...chunks.map((chunk, index) => ({ name: `${domainKey}-${index + 1}`, domain: domainKey, files: chunk })));
+      console.log(`  ${domainName}: ${specs.length} file(s), ${tasks.length} chunk(s)`);
+      tasks.forEach((task) => console.log(`    ${task.name}: ${describeChunk(task.chunk)}`));
+      executionTasks.push(...tasks);
     }
 
-    console.log(`  Total tasks: ${executionTasks.length}`);
+    // More tasks than streams queue up: start the longest first so the tail stays short
+    executionTasks.sort((a, b) => b.chunk.cost - a.chunk.cost);
+    console.log(`  Total tasks: ${executionTasks.length} (queued longest first)`);
   } else {
-    // Unified strategy: collect all files from all domains into a single array
-    const allFiles = Object.values(domainFiles).flat();
+    // Unified strategy: balance all files from all domains together
+    const allSpecs = Object.values(weightedDomains).flat();
 
-    if (allFiles.length > 0) {
-      // Split all files into chunks without domain separation
-      const chunks = splitIntoChunks(allFiles, PARALLEL_STREAMS);
-
-      console.log('Unified Chunking Strategy (no domain separation):');
-      console.log(`  Total files: ${allFiles.length}`);
-      console.log(`  Chunks created: ${chunks.length}`);
-      console.log(`  Files per chunk: ${chunks.map((c) => c.length).join(', ')}`);
-
+    if (allSpecs.length > 0) {
       // 'mixed' indicates mixed domain content
-      executionTasks.push(...chunks.map((chunk, index) => ({ name: `stream-${index + 1}`, domain: 'mixed', files: chunk })));
+      const tasks = toTasks(balanceIntoChunks(allSpecs, PARALLEL_STREAMS), (index) => `stream-${index + 1}`, 'mixed');
+
+      console.log('Unified Chunking Strategy (balanced by estimated duration):');
+      console.log(`  Total files: ${allSpecs.length}, total tests: ${allSpecs.reduce((sum, spec) => sum + spec.tests, 0)}`);
+      tasks.forEach((task) => console.log(`  ${task.name}: ${describeChunk(task.chunk)}`));
+      executionTasks.push(...tasks);
     }
   }
 
@@ -535,6 +702,11 @@ async function runParallelTests() {
   if (executionTasks.length === 0) {
     console.log('No test files found. Exiting.');
     process.exitCode = 0;
+    return;
+  }
+
+  if (DRY_RUN) {
+    console.log('DRY_RUN=true: chunk plan only, Cypress not started.');
     return;
   }
 
@@ -635,12 +807,21 @@ async function runParallelTests() {
   console.log(`Success Rate (spec files): ${totalSpecFiles > 0 ? (((totalSpecFiles - failedSpecFiles) / totalSpecFiles) * 100).toFixed(1) : '0.0'}%`);
   console.log('='.repeat(80));
 
+  if (saveRun) {
+    const id = localRuns.archiveLocalRun({ startedAt: runStartedAt, env: process.env.TARGET_ENV || 'qa' });
+    if (id) console.log(`Local run saved for the dashboard: ${id}`);
+  }
+
   // Set exit code instead of exiting so stdout/stderr are fully flushed before Node exits
   process.exitCode = failedTasks > 0 ? 1 : 0;
 }
 
-// Execute main function
-runParallelTests().catch((error) => {
-  console.error('Fatal error:', error);
-  process.exit(1);
-});
+module.exports = { readCostModel, countTests, weighSpec, balanceIntoChunks, describeChunk, classifyFilesIntoDomains, DEFAULT_SECONDS_PER_TEST, DEFAULT_SPEC_OVERHEAD_SECONDS };
+
+// Run only when executed directly, so tests can require the pure helpers
+if (require.main === module) {
+  runParallelTests().catch((error) => {
+    console.error('Fatal error:', error);
+    process.exit(1);
+  });
+}

@@ -1031,5 +1031,6 @@ function main() {
   }
 }
 
-// Run
-main();
+module.exports = { CONFIG, analyzeTestType };
+
+if (require.main === module) main();

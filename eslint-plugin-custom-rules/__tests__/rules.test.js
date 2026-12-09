@@ -99,8 +99,15 @@ run('prevent-examples-loops', {
 });
 
 run('verify-req-config', {
-  valid: [{ code: "it('A.B.R: Then x', { req: { p: 'P1', bugs: ['BUG-CART-001'] } }, () => { a(); });" }],
+  valid: [
+    { code: "it('A.B.R: Then x', { req: { p: 'P1', bugs: ['BUG-CART-001'] } }, () => { a(); });" },
+    { code: "it('A.B.R: Then x', { req: { bugs: ['BUG-CART-001'], suppressed: { since: '2026-12-07', until: '2027-01-06', reason: 'known' } } }, () => { a(); });" },
+  ],
   invalid: [
+    { code: "it('A.B.R: Then x', { req: { suppressed: { since: '2026-12-07' } } }, () => { a(); });", errors: 1 },
+    { code: "it('A.B.R: Then x', { req: { bugs: ['BUG-CART-001'], suppressed: { until: '2027-01-06' } } }, () => { a(); });", errors: 1 },
+    { code: "it('A.B.R: Then x', { req: { bugs: ['BUG-CART-001'], suppressed: { since: '2026-12-07', until: '2026-12-01' } } }, () => { a(); });", errors: 1 },
+    { code: "it('A.B.R: Then x', { req: { bugs: ['BUG-CART-001'], suppressed: { since: '7 Dec', owner: 'me' } } }, () => { a(); });", errors: 2 },
     { code: "it('A.B.R: Then x', { req: { p: 'P4' } }, () => { a(); });", errors: 1 },
     { code: "it('A.B.R: Then x', { req: { owner: 'me' } }, () => { a(); });", errors: 1 },
     { code: "it('A.B.R: Then x', { req: { bugs: ['bug-1'] } }, () => { a(); });", errors: 1 },

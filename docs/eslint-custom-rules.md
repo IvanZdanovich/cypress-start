@@ -70,6 +70,8 @@ The `req` object allows only these fields:
 - `refs` — non-empty array of valid HTTP/HTTPS URLs.
 - `bugs` — non-empty array of bug IDs or valid URLs. Bug IDs use `BUG-[A-Z0-9]+-NNN`, for example `BUG-LOGIN-001`.
 - `note` — non-empty string explaining the checks.
+- `suppressed` — a known failure masked in the flaky-test report: an object with `since` (required), `until`, both
+  `'YYYY-MM-DD'` with `until` not before `since`, and an optional non-empty `reason`. It needs `bugs` in the same `req`.
 
 Unknown keys, empty arrays, and empty notes are errors. The rule validates field shape only; the spec-writing docs and
 skills define what belongs in each field.

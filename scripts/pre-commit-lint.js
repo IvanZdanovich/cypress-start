@@ -282,7 +282,7 @@ async function run() {
     console.log('\nAuto-fix was already applied — remaining issues need manual attention:');
     console.log('   1. Fix the issue(s) shown above in the file(s) listed.');
     console.log('   2. Run:  npm run lint      → re-apply auto-fix and review');
-    console.log('   3. Run:  git add .  &&  git commit -m "your message"');
+    console.log('   3. Run:  git add <fixed files>  &&  git commit -m "your message"   (not `git add .`, which stages hunks left out on purpose)');
     console.log('\n   Emergency bypass (fix afterward): git commit --no-verify -m "your message"\n');
     process.exit(1);
   }
