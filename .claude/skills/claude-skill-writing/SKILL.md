@@ -86,7 +86,7 @@ KEEP_EVERYTHING_INSIDE_SKILL — Keep the trigger, the steps, the output shape, 
 The skill is read alone, long after its source material is gone. If part of it lives elsewhere, correct use becomes a memory test. The cost is a longer file, so long tables still go to `references/` inside the skill folder.
 
 WRITE_AMOUNTS_AS_TESTS — Write every amount as a test the output plainly passes or fails.
-"At most 60 entries" can be checked. If you write "concise", each reader applies their own taste. The cost is that a fixed number is sometimes wrong for an unusual case, which `# Intent` then settles.
+"At most 25 words a sentence" can be checked. If you write "concise", each reader applies their own taste. The cost is that a fixed number is sometimes wrong for an unusual case, which `# Intent` then settles.
 
 KEEP_SKILL_INDEPENDENT — Keep a skill usable with no other skill installed, repeating shared guidance rather than pointing to it.
 A skill is often installed alone into another repo. If it points to a skill that is not installed there, the agent works without the detail. The one exception is the shared style rule `.claude/rules/guidance-files.md`, which every guidance file follows. The cost is the same guidance kept in several skills.

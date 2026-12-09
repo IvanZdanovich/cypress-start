@@ -19,7 +19,7 @@ OPEN_TITLE_WITH_ACTION — Open the title with the action to take, and put any "
 "Prefer a rule to a skill" reads as an instruction. If you open with "Never put detail in a skill", the first move the reader sees is the wrong one. That is the move that gets copied. The cost is that a plain ban must be rewritten as the action that replaces it.
 
 KEEP_ONE_INSTRUCTION — Keep one instruction per entry.
-If a title needs "and" to stay true, it is two entries. Two merged instructions cannot be cited, checked, or removed one at a time. The cost is more entries counted against the budget.
+If a title needs "and" to stay true, it is two entries. Two merged instructions cannot be cited, checked, or removed one at a time. The cost is more entries to read.
 
 WRITE_SIMPLE_ENGLISH — Write in simple English that a junior developer, who may read English as a second language, understands on the first read.
 Use common words, sentences of at most 25 words, and no idioms, slang, or wordplay. Start no sentence with a bare participle such as "Skipped," or "Written first,". Write "If you skip this," instead, because the short form hides who does what. The cost is longer text.
@@ -53,9 +53,6 @@ Name the fact in the question, and lead each answer to a different action: "Can 
 WRITE_CHECKS_AS_ONE_LINE — Write each check as one line tagged `<NAME>_CHECK`, opening with Confirm, Verify, or Run and ending in a condition that passes or fails.
 Use the tested entry's tag as the name when a check tests one entry, so a rename carries the check with it. If a check is written as a trait, nobody runs it. The cost is that a judgment with no pass or fail condition stays a principle.
 
-HOLD_ENTRY_BUDGET — Hold a rule to 15 entries and a skill or an agent to 60, counting everything outside `# Validation`.
-Both kinds of file load in full on every match. If a file grows past that count, it takes the room the task needs. The cost is that true guidance past the count must be dropped, split into another unit, or moved to a reference file.
-
 ADD_EXAMPLE_ONLY_IF_AMBIGUOUS — Add a fenced example only where the sentences leave a real ambiguity, such as the shape of a new kind of entry.
 If an example repeats what the body already says, it spends the reader's attention on agreement. The cost is fewer examples for a reader who learns best from them.
 
@@ -75,7 +72,6 @@ KEEP_SECTION_ORDER_CHECK — Confirm the sections appear in `KEEP_SECTION_ORDER`
 STATE_RESULT_IN_INTENT_CHECK — Confirm `# Intent` holds one to three untagged sentences, at most 60 words, naming the result and the way to lean in a conflict.
 LEAVE_PROSE_UNMARKED_CHECK — Confirm the file carries no bold, italic, bullet, or table markup outside a fenced example.
 SPACING_CHECK — Confirm a blank line follows every entry that carries a body.
-HOLD_ENTRY_BUDGET_CHECK — Confirm the file holds at most 15 entries as a rule, or 60 as a skill or an agent, outside `# Validation`.
 WRITE_SIMPLE_ENGLISH_CHECK — Confirm every sentence holds at most 25 words, opens with no bare participle, and carries no idiom, slang, or wordplay.
 REPLACE_SPECIALIST_TERMS_CHECK — Confirm every term beyond what a junior developer knows is replaced, or explained in plain words where it first appears.
 BUILD_CHECK — Run `npm run validate` in a repo that defines it, and confirm it reports no problem for this file.

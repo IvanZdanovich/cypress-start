@@ -22,15 +22,15 @@ Gray-box adds shipped code and source maps, an OpenAPI document, and accounts pe
 
 ## Order of checks
 
-01. Read the scope. With no scope, run steps 2 to 4 only.
-02. Discovery, passive: pages, forms, overlays, scripts, source maps, and the API document if public.
-03. Headers on a page, a 404, and a malformed-body 400; cookies and web storage after a real sign-in.
-04. Shipped code: keys, source maps, admin routes.
-05. With scope: object and function authorization with two tenants and two roles, mass assignment, workflow steps.
-06. With scope: session rotation, logout, throttling on a name with no account, enumeration, `alg: none`.
-07. With scope: CORS with a foreign origin and `null`, CSRF with a foreign Origin, redirects.
-08. With scope: debug, metrics, VCS, and listing paths; API fields compared with the UI; malformed parameters per route.
-09. With scope: XSS and injection with markers and boolean differences; SSRF at the app's own address; upload size and name.
+1.  Read the scope. With no scope, run steps 2 to 4 only.
+2.  Discovery, passive: pages, forms, overlays, scripts, source maps, and the API document if public.
+3.  Headers on a page, a 404, and a malformed-body 400; cookies and web storage after a real sign-in.
+4.  Shipped code: keys, source maps, admin routes.
+5.  With scope: object and function authorization with two tenants and two roles, mass assignment, workflow steps.
+6.  With scope: session rotation, logout, throttling on a name with no account, enumeration, `alg: none`.
+7.  With scope: CORS with a foreign origin and `null`, CSRF with a foreign Origin, redirects.
+8.  With scope: debug, metrics, VCS, and listing paths; API fields compared with the UI; malformed parameters per route.
+9.  With scope: XSS and injection with markers and boolean differences; SSRF at the app's own address; upload size and name.
 10. With scope and gray-box access: schemathesis with two peers; one allowlisted CVE scan at a set rate.
 11. Diff scanner output by rule against the noise baseline, and keep only findings with checked evidence.
 

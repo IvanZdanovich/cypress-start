@@ -75,7 +75,7 @@ MAKE_STEP_ONLY_IF_ORDERED — Make an edit a step only when doing it out of orde
 Building an index before the transactions it waits on have ended is such an order. If you turn order-free conventions into steps, the list looks like a procedure, and it hides the steps whose order matters. The cost is that order-free work gets no suggested order.
 
 DELETE_PRINCIPLE_STEP_CARRIES — Delete each principle once a step carries it, rather than keep both.
-Steps count against the same 15 entries as principles. If you keep both, the rule runs over its budget, and the two copies drift apart at the first edit. The cost is that the reason behind an ordered edit must fit in the step body.
+A step and a principle that say the same thing load twice on every match. If you keep both, the two copies drift apart at the first edit, and the agent follows whichever it read last. The cost is that the reason behind an ordered edit must fit in the step body.
 
 NAME_ACTION_IN_FILE — Name in each title an action the agent takes in the matched file: a value to set, a line to write, or a construct to replace.
 "Set `timeout-minutes` on every job" can be done and checked in the open file. If a title states a fact about a tool or a goal such as "keep builds fast", the agent reads it and edits nothing. The cost is that a true fact with no edit behind it leaves the rule.
