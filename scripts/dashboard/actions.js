@@ -44,10 +44,25 @@ function requireDays(value, { required }) {
   return days;
 }
 
-/** Runs that count for analysis: excluded runs removed, as in the flaky report. */
-function analysedRuns(fileData, runs) {
+/**
+ * Runs that count for analysis: excluded runs removed, as in the flaky report, and only those of `env` when the
+ * request names an environment (the dashboard's selected scope; `all` or none means every environment).
+ */
+function analysedRuns(fileData, runs, env = '') {
   const runCommits = new Set(fileData.excludedRuns.map((rule) => rule.commit));
-  return runs.filter((run) => !runCommits.has(run.commit));
+  const scope = String(env || '').toLowerCase();
+  const inScope = (run) => !scope || scope === 'all' || String(run.env || '').toLowerCase() === scope;
+  return runs.filter((run) => !runCommits.has(run.commit) && inScope(run));
+}
+
+/** Refuse to suppress a test failing in more than 25% of the analysed runs: it needs a fix or a skip instead. */
+function refuseOverCap(failures, totalRuns, env) {
+  const over = failures.filter((data) => flaky.isOverSuppressionCap(data, totalRuns));
+  if (over.length === 0) return;
+  const scope = env && env !== 'all' ? ` ${env}` : '';
+  const list = over.map((data) => `"${data.it}" (${data.count}/${totalRuns}${scope} runs, ${Math.round((data.count / totalRuns) * 100)}%)`).join(', ');
+  const cap = Math.round(flaky.MAX_SUPPRESSION_FAIL_RATE * 100);
+  throw new ActionError(409, `Not suppressed: ${list} failed in more than ${cap}% of runs. A suppression covers an occasional known failure; fix the test, or skip it (.skip) with req({ bugs }).`);
 }
 
 const sameContext = (a, b) => [a].flat().join(' > ') === [b].flat().join(' > ');
@@ -75,19 +90,27 @@ function editing(edit) {
 }
 
 const actions = {
-  /** Suppress failing tests, picked by failure key, in their specs: one bug list, reason and optional expiry. */
+  /**
+   * Suppress failing tests, picked by failure key, in their specs: one bug list, reason and expiry, which is required.
+   * The fail rate is measured over the runs of the environment the request names (`env`), and a test over the 25% cap
+   * is refused.
+   */
   suppressTests(fileData, body, { runs, today, specs }) {
     const keys = requireList(body, 'keys');
     const bugs = editing(() => parseBugIds(requireText(body, 'bugs', { required: false })));
     const reason = requireText(body, 'reason', { required: false });
-    const days = requireDays(body.days, { required: false });
-    const failMap = flaky.aggregateFailures(analysedRuns(fileData, runs));
+    const days = requireDays(body.days, { required: true });
+    const env = typeof body.env === 'string' ? body.env.trim().toLowerCase() : '';
+    const scopedRuns = analysedRuns(fileData, runs, env);
+    const failMap = flaky.aggregateFailures(scopedRuns);
+    const where = env && env !== 'all' ? env + ' ' : '';
     const failures = keys.map((key) => {
       const data = failMap.get(key);
-      if (!data) throw new ActionError(404, `No failure in the ledger matches ${key}.`);
+      if (!data) throw new ActionError(404, `No failure in the ${where}ledger runs matches ${key}.`);
       return data;
     });
-    const changed = editing(() => specs.suppress(failures, { bugs, reason, expiresAt: days ? expiryFromDays(today, days) : null, today }));
+    refuseOverCap(failures, scopedRuns.length, env);
+    const changed = editing(() => specs.suppress(failures, { bugs, reason, expiresAt: expiryFromDays(today, days), today }));
     return { changed, message: `Suppressed ${failures.length} test(s).` };
   },
 

@@ -46,7 +46,7 @@ describe('RestfulBooker.Booking: Given no preconditions', { testIsolation: false
       cy.restfulBooker__createBooking__POST(examples.createRequests.withoutAdditionalNeeds).then((response) => {
         expect(response.status).to.eq(HTTP_STATUS.OK);
         examples.validBookings.withoutAdditionalNeeds.bookingId = response.body.bookingid;
-        expect(response.body.booking.additionalneeds).to.eq(undefined);
+        expect(response.body.booking).to.not.have.property('additionalneeds');
       });
     });
   });
@@ -249,7 +249,7 @@ describe('RestfulBooker.Booking: Given no preconditions', { testIsolation: false
       cy.restfulBooker__getBookingIds__GET(examples.listRequests.byNonExistingName).then((response) => {
         expect(response.status).to.eq(HTTP_STATUS.OK);
         expect(response.body).to.be.an('array');
-        expect(response.body.length).to.eq(0);
+        expect(response.body).to.have.lengthOf(0);
       });
     });
   });

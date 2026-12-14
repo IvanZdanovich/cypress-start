@@ -471,7 +471,7 @@ test('local requires/imports of each optional module resolve to files the module
 
   for (const [key, module] of Object.entries(OPTIONAL_MODULES)) {
     const shipped = new Set(module.files.flatMap(listFiles));
-    for (const file of [...shipped].filter((f) => /\.(c|m)?js$/.test(f))) {
+    for (const file of [...shipped].filter((f) => /\.[cm]?js$/.test(f))) {
       const source = fs.readFileSync(path.join(root, file), 'utf8');
       const specs = [...source.matchAll(/(?:require\(\s*|from\s+)['"](\.{1,2}\/[^'"]+)['"]/g)].map((match) => match[1]);
       for (const spec of specs) {

@@ -69,75 +69,57 @@ function buildFileIndex(filePath) {
 
 // ---------------------------------------------------------------------------
 
+/** The key a line of a selector object declares (`key: value`, `key: {`, `key: (args) => …`), or null. */
+function declaredKey(trimmedLine) {
+  if (trimmedLine.startsWith('//')) return null;
+  const keyMatch = trimmedLine.match(/^(\w+):\s*(?:[['"{\w]|\.|\()/);
+  return keyMatch ? keyMatch[1] : null;
+}
+
+/** Record the key a line of a selector object declares, and follow the nested objects it opens and closes. */
+function readSelectorLine(state, line, index) {
+  const trimmedLine = line.trim();
+  // Count braces to track nesting, ignoring braces inside template literals such as `${...}`.
+  const lineForBraceCounting = line.replace(/`[^`]*`/g, '');
+  const openBraces = (lineForBraceCounting.match(/\{/g) || []).length;
+  const closeBraces = (lineForBraceCounting.match(/}/g) || []).length;
+  const opensObject = /^(\w+):\s*\{/.test(trimmedLine);
+  const isArrowFunction = trimmedLine.includes('=>');
+
+  const key = declaredKey(trimmedLine);
+  if (key) {
+    const fullPath = [...state.objectStack, key].join('.');
+    state.selectorKeys.set(fullPath, { line: index + 1, key, isParent: opensObject, path: fullPath });
+  }
+  // Track nested objects (but not arrow functions)
+  if (opensObject && !isArrowFunction) state.objectStack.push(key);
+  state.nestedLevel += openBraces - closeBraces;
+  // Leave the nested objects the line closes, never the top-level one; inline braces of an arrow function close none.
+  if (!isArrowFunction) {
+    for (let i = 0; i < closeBraces && state.objectStack.length > 1; i++) state.objectStack.pop();
+  }
+  if (state.nestedLevel === 0) {
+    state.currentObject = null;
+    state.objectStack = [];
+  }
+}
+
 /**
  * Extract all selector keys from selectors.js
  */
 function extractSelectorKeys(sourceCode) {
-  const selectorKeys = new Map();
-  const lines = sourceCode.split('\n');
-  let currentObject = null;
-  let nestedLevel = 0;
-  let objectStack = [];
-
-  lines.forEach((line, index) => {
-    const trimmedLine = line.trim();
-
-    const objectMatch = trimmedLine.match(/^const\s+(\w+)\s*=\s*\{/);
+  const state = { selectorKeys: new Map(), currentObject: null, nestedLevel: 0, objectStack: [] };
+  sourceCode.split('\n').forEach((line, index) => {
+    const objectMatch = line.trim().match(/^const\s+(\w+)\s*=\s*\{/);
     if (objectMatch) {
-      currentObject = objectMatch[1];
-      objectStack = [currentObject];
-      nestedLevel = 1;
+      state.currentObject = objectMatch[1];
+      state.objectStack = [objectMatch[1]];
+      state.nestedLevel = 1;
       return;
     }
-
-    if (currentObject && nestedLevel > 0) {
-      // Count braces to track nesting (but ignore braces inside template literals)
-      let lineForBraceCounting = line;
-      // Remove content inside template literals to avoid counting braces in ${...}
-      lineForBraceCounting = lineForBraceCounting.replace(/`[^`]*`/g, '');
-      const openBraces = (lineForBraceCounting.match(/\{/g) || []).length;
-      const closeBraces = (lineForBraceCounting.match(/}/g) || []).length;
-
-      // Extract property keys (key: value or key: {)
-      // Also match functions: key: (args) => ...
-      const keyMatch = trimmedLine.match(/^(\w+):\s*(?:[['"{\w]|\.|\()/);
-      if (keyMatch && !trimmedLine.startsWith('//')) {
-        const key = keyMatch[1];
-        const fullPath = [...objectStack, key].join('.');
-        const isParentObject = trimmedLine.match(/^(\w+):\s*\{/);
-
-        selectorKeys.set(fullPath, {
-          line: index + 1,
-          key: key,
-          isParent: !!isParentObject,
-          path: fullPath,
-        });
-      }
-
-      // Track nested objects (but not arrow functions)
-      if (trimmedLine.match(/^(\w+):\s*\{/) && !trimmedLine.includes('=>')) {
-        const nestedKey = trimmedLine.match(/^(\w+):/)[1];
-        objectStack.push(nestedKey);
-      }
-
-      nestedLevel += openBraces - closeBraces;
-
-      // Pop from stack when closing nested object
-      // Only pop if we're actually closing an object (not inline braces)
-      if (closeBraces > 0 && objectStack.length > 1 && !trimmedLine.includes('=>')) {
-        for (let i = 0; i < closeBraces; i++) {
-          if (objectStack.length > 1) objectStack.pop();
-        }
-      }
-
-      if (nestedLevel === 0) {
-        currentObject = null;
-        objectStack = [];
-      }
-    }
+    if (state.currentObject && state.nestedLevel > 0) readSelectorLine(state, line, index);
   });
-
-  return selectorKeys;
+  return state.selectorKeys;
 }
 
 /**

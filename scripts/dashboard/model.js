@@ -57,10 +57,22 @@ function gitValue(args) {
   }
 }
 
-/** `owner/name` and host of a GitHub remote URL, or null for any other host. */
+/**
+ * `owner/name` of a GitHub remote URL (`git@github.com:owner/name.git`, `https://github.com/owner/name`), or null for
+ * any other host. Split on separators rather than matched with a backtracking pattern.
+ */
 function parseGitHubRemote(remote) {
-  const match = /github\.com[/:]([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(remote || '');
-  return match ? `${match[1]}/${match[2]}` : null;
+  const text = String(remote || '');
+  const at = text.indexOf('github.com');
+  const separator = text[at + 'github.com'.length];
+  if (at === -1 || (separator !== '/' && separator !== ':')) return null;
+  const parts = text
+    .slice(at + 'github.com'.length + 1)
+    .split('/')
+    .filter(Boolean);
+  if (parts.length !== 2) return null;
+  const name = parts[1].endsWith('.git') ? parts[1].slice(0, -'.git'.length) : parts[1];
+  return name ? `${parts[0]}/${name}` : null;
 }
 
 /** Links to CI builds and commits; only GitHub URLs can be derived from the ledger's ids. */
@@ -83,13 +95,19 @@ function linkBuilder(repository) {
 
 const contextOf = (failure) => (Array.isArray(failure.context) ? failure.context : []);
 
-/** Live status of a test suppression against the failures it matches in the ledger. */
-function suppressionStatus(rule, failMap, today) {
+/**
+ * Live status of a test suppression against the failures it matches in the ledger, worst first: `invalid` (no end
+ * date, so it masks nothing), `lapsed` (failed again after its end date), `over-cap` (fails in more than 25% of runs:
+ * fix or skip), `expired`, `no-failures`, `active`.
+ */
+function suppressionStatus(rule, failMap, today, totalRuns = 0) {
   const matches = [...failMap.values()].filter((data) => flaky.matchesSuppression(data, rule));
   const lastFailed = matches.reduce((latest, data) => ((data.lastFailed || '') > latest ? data.lastFailed : latest), '');
   const lastFailedDate = lastFailed.slice(0, 10);
-  if (rule.expiresAt && lastFailedDate > rule.expiresAt) return { status: 'lapsed', lastFailed };
-  if (rule.expiresAt && rule.expiresAt < today) return { status: 'expired', lastFailed };
+  if (!rule.expiresAt) return { status: 'invalid', lastFailed };
+  if (lastFailedDate > rule.expiresAt) return { status: 'lapsed', lastFailed };
+  if (matches.some((data) => flaky.isOverSuppressionCap(data, totalRuns))) return { status: 'over-cap', lastFailed };
+  if (rule.expiresAt < today) return { status: 'expired', lastFailed };
   if (matches.length === 0) return { status: 'no-failures', lastFailed };
   return { status: 'active', lastFailed };
 }
@@ -164,7 +182,9 @@ function analyzeScope(allRuns, suppressionSources, links, today) {
       recentTotal: rec.recentTotal,
       failingNow: rec.failingNow,
       isNew: rec.isNew,
-      actionable: !suppressed && flaky.needsAction(rec),
+      // A suppressed test over the 25% cap needs a fix or a skip all the same.
+      overCap: flaky.isOverSuppressionCap(data, totalRuns),
+      actionable: flaky.isOverSuppressionCap(data, totalRuns) || (!suppressed && flaky.needsAction(rec, data, totalRuns)),
       lastFailed: data.lastFailed,
       lastBranch: data.lastBranch,
       lastCommit: data.lastCommit,
@@ -187,7 +207,7 @@ function analyzeScope(allRuns, suppressionSources, links, today) {
       all: flaky.computeBranchStats(runs, suppressedKeys, flakyKeys, flakyKeysAll),
     },
     tests: tests.toSorted((a, b) => Number(b.actionable) - Number(a.actionable) || (b.lastFailed || '').localeCompare(a.lastFailed || '') || b.count - a.count),
-    suppressions: suppressionSources.suppressions.map((rule, index) => ({ index, ...rule, ...suppressionStatus(rule, fullMap, today) })),
+    suppressions: suppressionSources.suppressions.map((rule, index) => ({ index, ...rule, ...suppressionStatus(rule, fullMap, today, totalRuns) })),
     errorGroups: insights.errorGroups(runs, suppressedKeys),
     retried: retried.map((test) => ({ ...test, suppressed: suppressedKeys.has(test.key) })),
     retriesRecorded: runs.filter((run) => Array.isArray(run.retried)).length,
@@ -367,65 +387,93 @@ function earliestReference(ids, references) {
  * An open bug takes the highest `req()` priority of the blocks that reference it, and its severity only when no spec
  * references it. Within one priority and kind, the item whose bug reference was added to the code first comes first.
  */
-function buildPlan({ staticChecks, coverage, bugs, scope, references = {} }) {
-  const items = [];
-  for (const test of scope.tests.filter((entry) => entry.actionable)) {
-    items.push({ kind: 'failing', priority: 'P1', title: test.it, file: test.file, detail: `${test.streak} failing run(s) in a row; ${test.count}/${scope.totalRuns} runs failed`, bugs: [] });
-  }
-  for (const rule of scope.suppressions.filter((entry) => entry.status === 'lapsed' || entry.status === 'expired')) {
-    items.push({
-      kind: 'suppression',
-      priority: rule.status === 'lapsed' ? 'P1' : 'P2',
-      title: rule.it,
-      file: rule.file,
-      detail: rule.status === 'lapsed' ? `failed again after its expiry ${rule.expiresAt} (${rule.ticket})` : `expired ${rule.expiresAt}; remove or extend (${rule.ticket})`,
-      bugs: [],
+// Suppression statuses that need a decision: the plan priority and what to do.
+const SUPPRESSION_PLAN = {
+  invalid: ['P1', (rule) => `missing until date: it masks nothing until one is set (${rule.ticket})`],
+  lapsed: ['P1', (rule) => `failed again after its expiry ${rule.expiresAt} (${rule.ticket})`],
+  'over-cap': ['P1', (rule) => `over the 25% fail-rate cap: fix or skip the test (${rule.ticket})`],
+  expired: ['P2', (rule) => `expired ${rule.expiresAt}; remove or extend (${rule.ticket})`],
+};
+
+/** How many checks reference a bug, and whether some are skipped: `2 check(s) reference it, some skipped`. */
+function referenceCount(checks) {
+  const skipped = checks.some((check) => check.skipped) ? ', some skipped' : '';
+  return `${checks.length} check(s) reference it${skipped}`;
+}
+
+/** Failing tests that need action, and suppressions that need a decision: test-suite health comes first. */
+function healthItems(scope) {
+  // A suppressed test over the cap is planned once, as its suppression.
+  const failing = scope.tests
+    .filter((entry) => entry.actionable && !entry.suppressedBy)
+    .map((test) => ({ kind: 'failing', priority: 'P1', title: test.it, file: test.file, detail: `${test.streak} failing run(s) in a row; ${test.count}/${scope.totalRuns} runs failed`, bugs: [] }));
+  const suppressions = scope.suppressions
+    .filter((entry) => SUPPRESSION_PLAN[entry.status])
+    .map((rule) => {
+      const [priority, detail] = SUPPRESSION_PLAN[rule.status];
+      return { kind: 'suppression', priority, title: rule.it, file: rule.file, detail: detail(rule), bugs: [] };
     });
-  }
-  for (const result of coverage) {
-    for (const missingPath of result.missing) items.push({ kind: 'missing', priority: 'P2', title: missingPath, file: '', detail: `${result.name}: no active test covers this path`, bugs: [] });
-  }
-  for (const check of staticChecks.filter((entry) => entry.skipped)) {
-    const added = earliestReference(check.req.bugs || [], references);
-    items.push({ kind: 'skipped', priority: priorityOf(check.req), title: check.title, file: check.file, detail: check.req.note || 'Skipped, and no req() note says why', bugs: check.req.bugs || [], path: check.path, added });
-  }
+  return [...failing, ...suppressions];
+}
+
+/** Structure paths no active test covers, and checks written but skipped. */
+function testWorkItems(coverage, staticChecks, references) {
+  const missing = coverage.flatMap((result) => result.missing.map((missingPath) => ({ kind: 'missing', priority: 'P2', title: missingPath, file: '', detail: `${result.name}: no active test covers this path`, bugs: [] })));
+  const skipped = staticChecks
+    .filter((entry) => entry.skipped)
+    .map((check) => ({
+      kind: 'skipped',
+      priority: priorityOf(check.req),
+      title: check.title,
+      file: check.file,
+      detail: check.req.note || 'Skipped, and no req() note says why',
+      bugs: check.req.bugs || [],
+      path: check.path,
+      added: earliestReference(check.req.bugs || [], references),
+    }));
+  return [...missing, ...skipped];
+}
+
+/** One open bug-log entry: the highest priority of the blocks referencing it, else its severity. */
+function loggedBugItem(bug, checks, references) {
+  const severityPriority = SEVERITY_PRIORITY[String(bug.severity).toLowerCase()] || DEFAULT_PRIORITY;
+  const blockPriority = checks.length ? highestPriority(checks.map((check) => priorityOf(check.req))) : null;
+  const usage = checks.length ? `${referenceCount(checks)}; block priority ${blockPriority}` : 'no check references it; priority from severity';
+  return {
+    kind: 'bug',
+    priority: blockPriority || severityPriority,
+    title: `${bug.id}: ${bug.description || ''}`,
+    file: '',
+    files: [...new Set(checks.map((check) => check.file))],
+    detail: [[bug.module, bug.submodule].filter(Boolean).join(' / '), usage, bug.severity ? `severity ${bug.severity}` : ''].filter(Boolean).join('; '),
+    bugs: [bug.id],
+    added: earliestReference([bug.id], references),
+  };
+}
+
+/** Open bugs: bug-log entries, and tracker tickets, which are open while a spec references them. */
+function bugItems(bugs, staticChecks, references) {
   const linked = new Map();
   for (const check of staticChecks) for (const id of check.req.bugs || []) linked.set(id, [...(linked.get(id) || []), check]);
-  for (const bug of bugs.filter((entry) => OPEN_BUG.test(entry.status || ''))) {
-    const checks = linked.get(bug.id) || [];
-    const severityPriority = SEVERITY_PRIORITY[String(bug.severity).toLowerCase()] || DEFAULT_PRIORITY;
-    const blockPriority = checks.length ? highestPriority(checks.map((check) => priorityOf(check.req))) : null;
-    items.push({
-      kind: 'bug',
-      priority: blockPriority || severityPriority,
-      title: `${bug.id}: ${bug.description || ''}`,
-      file: '',
-      files: [...new Set(checks.map((check) => check.file))],
-      detail: [
-        [bug.module, bug.submodule].filter(Boolean).join(' / '),
-        checks.length ? `${checks.length} check(s) reference it${checks.some((check) => check.skipped) ? ', some skipped' : ''}; block priority ${blockPriority}` : 'no check references it; priority from severity',
-        bug.severity ? `severity ${bug.severity}` : '',
-      ]
-        .filter(Boolean)
-        .join('; '),
-      bugs: [bug.id],
-      added: earliestReference([bug.id], references),
-    });
-  }
-  // Tracker tickets: open while a spec references them, since their status is not read from the tracker.
-  for (const ticket of trackerTickets(staticChecks)) {
+  const logged = bugs.filter((entry) => OPEN_BUG.test(entry.status || '')).map((bug) => loggedBugItem(bug, linked.get(bug.id) || [], references));
+  const tickets = trackerTickets(staticChecks).map((ticket) => {
     const blockPriority = highestPriority(ticket.checks.map((check) => priorityOf(check.req)));
-    items.push({
+    return {
       kind: 'bug',
       priority: blockPriority,
       title: ticket.label,
       file: '',
       files: [...new Set(ticket.checks.map((check) => check.file))],
-      detail: `tracker ticket; ${ticket.checks.length} check(s) reference it${ticket.checks.some((check) => check.skipped) ? ', some skipped' : ''}; block priority ${blockPriority}`,
+      detail: `tracker ticket; ${referenceCount(ticket.checks)}; block priority ${blockPriority}`,
       bugs: [ticket.url],
       added: earliestReference([ticket.url], references),
-    });
-  }
+    };
+  });
+  return [...logged, ...tickets];
+}
+
+function buildPlan({ staticChecks, coverage, bugs, scope, references = {} }) {
+  const items = [...healthItems(scope), ...testWorkItems(coverage, staticChecks, references), ...bugItems(bugs, staticChecks, references)];
   return items.toSorted((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || PLAN_KIND_ORDER.indexOf(a.kind) - PLAN_KIND_ORDER.indexOf(b.kind) || addedDate(a).localeCompare(addedDate(b)));
 }
 
@@ -445,7 +493,7 @@ function planByFile(items) {
     groups.set(key, group);
   };
   for (const item of items) {
-    const files = item.files?.length ? item.files : item.file ? [item.file] : [];
+    const files = item.files?.length ? item.files : [item.file].filter(Boolean);
     if (files.length) files.forEach((file) => add(file, file, file, item));
     else if (item.kind === 'missing') add(`missing:${item.detail.split(':')[0]}`, `No spec yet: ${item.detail.split(':')[0]}`, '', item);
     else add('unlinked', 'Not linked to a spec', '', item);

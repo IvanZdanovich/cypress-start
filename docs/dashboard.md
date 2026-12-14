@@ -97,7 +97,12 @@ comes from that environment's data, configuration, or stability, not from the te
 Lists every test that failed in the analysed CI runs, with its class (flaky 10–79% of runs, consistent ≥ 80%, rare
 < 10%), fail rate, a strip of the last 40 runs (red = failed), and when and where it last failed, with links to the
 commit and the GitHub Actions run. **Needs action** marks a test failing right now: 3 or more failures in a row, or
-most of the last 5 runs. Click a row for its distinct errors.
+most of the last 5 runs, or a fail rate over 25%, suppressed or not (fix it or skip it). Click a row for its distinct
+errors.
+
+The overview keeps four numbers apart: **Flaky rate (excl. suppressed)**, the QA efficiency headline, with the rate incl.
+suppressed beneath it; **Need action**, regressions or tests over the 25% cap; and **Total suppressions**, split into
+active ones and ones to review. See [Flaky test analysis](flaky-test-analysis.md#suppressions).
 
 Two more sections:
 
@@ -110,11 +115,14 @@ Two more sections:
 
 In the live dashboard:
 
-- **Suppress:** select failing tests, enter the bug ids from `bug-log/bug-log.json` (or tracker URLs), an optional
-  reason, and an expiry in days, then **Suppress**.
+- **Suppress:** select failing tests, enter the tracker URLs (or bug ids from `bug-log/bug-log.json` until the bug is
+  filed), an optional reason, and the expiry in days (1–365, required), then **Suppress**. A test that failed in more
+  than 25% of the shown environment's runs has no checkbox and is refused: fix it, or skip it with `req.bugs`.
 - **Review:** each suppression shows its status. _Active_ still masks failures. _Expired_ is past its date without
   failing again: remove it or extend it. _Lapsed_ failed again after its date, so its failures count again. _No
-  failures in history_ matches nothing in the ledger any more: usually safe to remove.
+  failures in history_ matches nothing in the ledger any more: usually safe to remove. _Over >25% cap — fix or skip_
+  fails too often to stay suppressed. _Missing until date_ has no valid end date, so it masks nothing: add `until`.
+  These last two, and lapsed ones, are P1 items in the work plan.
 - **Excluded runs:** restore a run excluded from the statistics.
 
 A test suppression lives in the spec itself, next to the test it masks, so it is reviewed with the code and cannot point
@@ -127,7 +135,7 @@ it('Cart.STANDARD: Then the total is shown', { req: { bugs: ['BUG-CART-002'], su
 **Suppress** writes that `req` into the spec and formats the file; **Remove** deletes `suppressed` but keeps the bug
 link, so the test still points at its bug; **Extend** moves `until`. The notice names the spec files changed: review the
 diff and commit it; nothing is pushed for you. `npm run report:flaky:suppress` and the other interactive commands make
-the same edits. A suppression without `bugs` fails lint (`verify-req-config`).
+the same edits. A suppression without `bugs` or `until` fails lint (`verify-req-config`).
 
 ## CI runs tab
 
@@ -178,7 +186,7 @@ off.
 
 ## Planning tab
 
-- **Work plan:** failing tests that need action, lapsed or expired suppressions, paths of the app structure with no
+- **Work plan:** failing tests that need action, lapsed, expired, over-cap, or undated suppressions, paths of the app structure with no
   active test, skipped checks (with their `req()` priority, bugs, and note), and open bugs. An open bug takes the
   highest `req()` priority of the blocks that reference it through `req({ bugs })`.
   - **By spec file** (the default, `planGroupBy: "file"`): one row per spec file with every item that touches it, so
@@ -230,7 +238,7 @@ A bug is linked from a spec in one of two ways:
 - a referenced bug whose status is not open (`open`, `in progress`, `reopened`, `new`): the bug is fixed, so remove the
   link and any suppression from the spec, then delete the entry;
 - one tracker ticket written as two URLs (`http` and `https`, or two host names), which splits its references;
-- a suppression without bugs.
+- a suppression without bugs, or without an `until` date.
 
 Tracker tickets are checked for their form only: their status lives in the tracker. The static-checks workflow runs it on every
 pull request.

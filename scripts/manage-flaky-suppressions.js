@@ -16,6 +16,10 @@
  *   node scripts/manage-flaky-suppressions.js --exclude-runs  (select compromised runs to exclude)
  *   node scripts/manage-flaky-suppressions.js --restore-runs  (remove existing excluded runs)
  *   node scripts/manage-flaky-suppressions.js --review       (review all — add/remove/expire)
+ *   add --env <env> to any mode to measure fail rates over that environment's runs only
+ *
+ * A suppression is time-boxed (an expiry in days is required), and a test failing in more than 25% of the analysed
+ * runs cannot be suppressed: fix it, or skip it with its bug.
  *
  * Non-interactive, for scripts and agents: `--json <command>` takes everything as flags, prints one JSON object
  * to stdout, and exits 1 on an error ({ "ok": false, "error": "…" }). It runs the dashboard's actions, so it accepts
@@ -23,7 +27,7 @@
  * `<spec file>::<context, joined by " > ">::<title>`. Repeat --key and --commit for several.
  *
  *   npm run report:flaky:manage -- --json list [--env dev] [--limit 50] [--no-fetch]
- *   npm run report:flaky:manage -- --json suppress --key <key> --bugs <URL or BUG-id, comma-separated> [--reason …] [--days 30]
+ *   npm run report:flaky:manage -- --json suppress --key <key> --bugs <URL or BUG-id, comma-separated> --days 30 [--reason …] [--env dev]
  *   npm run report:flaky:manage -- --json unsuppress --key <key>
  *   npm run report:flaky:manage -- --json extend --key <key> --days 30
  *   npm run report:flaky:manage -- --json exclude-runs --commit <sha> --ticket <ticket> [--reason …]
@@ -39,7 +43,7 @@
 const path = require('path');
 const readline = require('readline');
 
-const { aggregateFailures, loadSuppressions, partitionBySuppressions, classify } = require('./analyze-flaky-tests');
+const { aggregateFailures, loadSuppressions, partitionBySuppressions, classify, isOverSuppressionCap } = require('./analyze-flaky-tests');
 const { readLedger } = require('./ledger-lib');
 const { loadExcludedRunsFile, saveExcludedRunsFile, todayIso, expiryFromDays, withoutIndices, parseBugIds, suppressTests, unsuppressTests, addExcludedRuns: appendRunSuppressions, withLiveFailure } = require('./flaky-suppressions-lib');
 
@@ -98,13 +102,14 @@ function isInteractiveTTY() {
 
 function formatFailure(data, totalRuns) {
   const rate = ((data.count / totalRuns) * 100).toFixed(1);
+  const cap = isOverSuppressionCap(data, totalRuns) ? `  ${RED}over 25%: fix or skip${RESET}` : '';
   const file = path.basename(data.file);
   const lastFailed = data.lastFailed ? data.lastFailed.slice(0, 10) : 'N/A';
   const env = data.lastEnv || 'N/A';
   const branch = data.lastBranch || 'N/A';
   const commit = data.lastCommit || 'N/A';
   const build = data.lastBuild ? `, build ${data.lastBuild}` : '';
-  return `${file}  ${DIM}${truncate(data.it, 60)}${RESET}  ${YELLOW}${rate}%${RESET} (${data.count}/${totalRuns})  ${DIM}last ${lastFailed} (${branch}, ${env}, ${commit}${build})${RESET}`;
+  return `${file}  ${DIM}${truncate(data.it, 60)}${RESET}  ${YELLOW}${rate}%${RESET} (${data.count}/${totalRuns})${cap}  ${DIM}last ${lastFailed} (${branch}, ${env}, ${commit}${build})${RESET}`;
 }
 
 function formatSuppression(entry) {
@@ -319,19 +324,26 @@ function interactiveSelect(items, renderItem, { title, hint = 'select items that
 
 // --- Commands ---
 
+/** Days until a suppression expires: a whole number from 1 to 365, as the dashboard accepts. Throws otherwise. */
+function parseExpiryDays(text) {
+  const days = Number(String(text).trim());
+  if (!Number.isInteger(days) || days < 1 || days > 365) throw new Error('Expiry must be a whole number of days from 1 to 365: a suppression is time-boxed.');
+  return days;
+}
+
 /**
  * Prompt for the bug ids, reason and expiry shared by every selected suppression. The bug ids go into the tests'
- * req({ bugs }); a test that already names its bug needs none.
+ * req({ bugs }); a test that already names its bug needs none. The expiry is required.
  * @param {string} today ISO date used as the expiry base.
- * @returns {Promise<{bugs: string[], reason: string, expiresAt: string|null}>}
+ * @returns {Promise<{bugs: string[], reason: string, expiresAt: string}>}
  */
 async function promptSuppressionDetails(today) {
   for (;;) {
     try {
-      const bugs = parseBugIds(await prompt("Bug id(s) the failure is caused by (e.g. BUG-CART-001; empty = the test's own req bugs)", ''));
+      const bugs = parseBugIds(await prompt("Tracker URL or bug id(s) the failure is caused by (empty = the test's own req bugs)", ''));
       const reason = await prompt('Reason (empty = the bug description says it)', '');
-      const expiresIn = await prompt('Expires in days (empty = no expiry)', '30');
-      return { bugs, reason, expiresAt: expiryFromDays(today, expiresIn) };
+      const days = parseExpiryDays(await prompt('Expires in days (1–365)', '30'));
+      return { bugs, reason, expiresAt: expiryFromDays(today, days) };
     } catch (error) {
       console.log(`  ${RED}✕${RESET} ${error.message}`);
     }
@@ -355,10 +367,18 @@ async function addSuppressions(runs) {
 
   console.log(`\n  ${BOLD}Add Suppressions${RESET} — select failures to suppress\n`);
 
-  const indices = await interactiveSelect(failures, (item) => formatFailure(item.data, totalRuns), { title: 'Unsuppressed failures', hint: 'select tests that share a common reason and ticket', emptyMessage: 'No active failures to suppress.' });
+  const picked = await interactiveSelect(failures, (item) => formatFailure(item.data, totalRuns), { title: 'Unsuppressed failures', hint: 'select tests that share a common reason and ticket', emptyMessage: 'No active failures to suppress.' });
+
+  // The same cap the dashboard applies: a test failing in more than 25% of runs needs a fix or a skip.
+  const overCap = picked.filter((idx) => isOverSuppressionCap(failures[idx].data, totalRuns));
+  for (const idx of overCap) {
+    const { data } = failures[idx];
+    console.log(`  ${RED}✕${RESET} Not suppressed: ${data.it} failed in ${data.count}/${totalRuns} runs, over the 25% cap. Fix it, or skip it (.skip) with req({ bugs }).`);
+  }
+  const indices = picked.filter((idx) => !overCap.includes(idx));
 
   if (indices.length === 0) {
-    console.log(`  ${DIM}No selections made.${RESET}`);
+    console.log(`  ${DIM}No selections to suppress.${RESET}`);
     return;
   }
 
@@ -545,7 +565,7 @@ function compactTest(test) {
 
 // Command → [dashboard action, the request body it takes from the flags, whether it needs the CI ledger].
 const JSON_ACTIONS = {
-  suppress: ['suppressTests', (argv) => ({ keys: optionValues(argv, 'key'), bugs: optionValue(argv, 'bugs'), reason: optionValue(argv, 'reason'), days: optionValue(argv, 'days') }), true],
+  suppress: ['suppressTests', (argv) => ({ keys: optionValues(argv, 'key'), bugs: optionValue(argv, 'bugs'), reason: optionValue(argv, 'reason'), days: optionValue(argv, 'days'), env: optionValue(argv, 'env') }), true],
   unsuppress: ['unsuppressTests', (argv) => ({ entries: optionValues(argv, 'key').map(parseTestKey) }), false],
   extend: ['extendSuppressions', (argv) => ({ entries: optionValues(argv, 'key').map(parseTestKey), days: optionValue(argv, 'days') }), false],
   'exclude-runs': ['excludeRuns', (argv) => ({ commits: optionValues(argv, 'commit'), ticket: optionValue(argv, 'ticket'), reason: optionValue(argv, 'reason') }), true],
@@ -650,8 +670,11 @@ async function main() {
   }
 
   console.log(`  ${DIM}Loading ledger from test-results branch...${RESET}`);
-  const runs = loadLedger();
-  console.log(`  ${DIM}${runs.length} runs loaded.${RESET}`);
+  const env = String(optionValue(argv, 'env') || '').toLowerCase();
+  const loaded = loadLedger();
+  const runs = env ? loaded.filter((run) => String(run.env || '').toLowerCase() === env) : loaded;
+  const envNote = env ? ' for env ' + env : '';
+  console.log(`  ${DIM}${runs.length} runs loaded${envNote}.${RESET}`);
 
   if (mode === 'add') {
     await addSuppressions(runs);
@@ -669,4 +692,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { runJsonCommand, parseTestKey };
+module.exports = { runJsonCommand, parseTestKey, parseExpiryDays };

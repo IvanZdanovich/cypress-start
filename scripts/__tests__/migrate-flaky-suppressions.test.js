@@ -55,6 +55,18 @@ describe('migration of flaky-suppressions.json', () => {
     );
   });
 
+  test('gives a rule with no valid expiry one 30 days after the later of its start and today', () => {
+    const { defaultUntil } = require('../migrate-flaky-suppressions');
+    const [file] = staticSpecs.keys();
+    const rule = (fields) => ({ file, context: 'When empty', it: 'Cart: Then x', ticket: 'BUG-CART-001', ...fields });
+    const until = (fields) => planMigration({ suppressions: [rule(fields)] }, { staticSpecs, today: '2026-12-07' }).tests[0].fields.until;
+    assert.equal(until({ suppressedAt: '2026-09-01' }), '2027-01-06', 'none: 30 days from today');
+    assert.equal(until({ suppressedAt: '2026-09-01', expiresAt: 'soon' }), '2027-01-06', 'invalid');
+    assert.equal(until({ suppressedAt: '2026-09-01', expiresAt: '2026-08-01' }), '2027-01-06', 'before its start');
+    assert.equal(until({ suppressedAt: '2026-12-20' }), '2027-01-19', 'from a start after today');
+    assert.equal(defaultUntil('2026-12-07', '2026-12-07'), '2027-01-06');
+  });
+
   test('removes its own files and npm script, and keeps the other scripts', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'migration-'));
     try {

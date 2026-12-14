@@ -31,9 +31,9 @@ describe('spec suppressions: Playwright req() calls', () => {
 
   test('adds to an existing req, keeps its bugs, and replaces an earlier suppression', () => {
     const source = `import { describe, context, it, req } from ${SUPPORT};\n${block("req({ p: 'P1', bugs: ['BUG-CART-001'] }), async () => {}")}`;
-    const once = specs.setSuppression(source, TARGET, { since: '2026-12-07', bugs: [] }, 'call');
-    const twice = specs.setSuppression(once, TARGET, { since: '2026-12-08', bugs: ['BUG-CART-002'] }, 'call');
-    assert.match(twice, /req\(\{ p: 'P1', bugs: \['BUG-CART-001', 'BUG-CART-002'\], suppressed: \{ since: '2026-12-08' \} \}\)/);
+    const once = specs.setSuppression(source, TARGET, { since: '2026-12-07', until: '2027-01-06', bugs: [] }, 'call');
+    const twice = specs.setSuppression(once, TARGET, { since: '2026-12-08', until: '2027-01-07', bugs: ['BUG-CART-002'] }, 'call');
+    assert.match(twice, /req\(\{ p: 'P1', bugs: \['BUG-CART-001', 'BUG-CART-002'\], suppressed: \{ since: '2026-12-08', until: '2027-01-07' \} \}\)/);
   });
 
   test('extends and removes a suppression, dropping a req left empty', () => {
@@ -57,15 +57,24 @@ describe('spec suppressions: Cypress config objects', () => {
 
 describe('spec suppressions: refusals', () => {
   test('refuses a suppression without a bug, a test that is not there, and a test that is not suppressed', () => {
-    assert.throws(() => specs.setSuppression(block('() => {}'), TARGET, { since: '2026-12-07', bugs: [] }, 'config'), /needs a bug id/);
+    assert.throws(() => specs.setSuppression(block('() => {}'), TARGET, { since: '2026-12-07', until: '2027-01-06', bugs: [] }, 'config'), /needs a bug id/);
     assert.throws(() => specs.setSuppression(block('() => {}'), { ...TARGET, it: 'A: Then z' }, FIELDS, 'config'), /No test titled/);
     assert.throws(() => specs.removeSuppression(block('() => {}'), TARGET), /not suppressed/);
   });
 
-  test('specPath accepts only spec files inside the repository', () => {
+  test('refuses a suppression without an end date, or ending before it starts', () => {
+    assert.throws(() => specs.setSuppression(block('() => {}'), TARGET, { since: '2026-12-07', bugs: ['BUG-CART-001'] }, 'config'), /needs an end date \(until\)/);
+    assert.throws(() => specs.setSuppression(block('() => {}'), TARGET, { since: '2026-12-07', until: '2026-12-01', bugs: ['BUG-CART-001'] }, 'config'), /before the start date/);
+    assert.throws(() => specs.setSuppression(block('() => {}'), TARGET, { since: '2026-12-07', until: 'soon', bugs: ['BUG-CART-001'] }, 'config'), /must be YYYY-MM-DD/);
+    assert.match(specs.setSuppression(block('() => {}'), TARGET, { since: '2026-12-07', until: '2026-12-07', bugs: ['BUG-CART-001'] }, 'config'), /until: '2026-12-07'/, 'one day is enough');
+  });
+
+  test('specPath accepts only spec files inside the repository, reading a leading slash from its root', () => {
     assert.throws(() => specs.specPath('../outside.spec.js', '/repo'), /Not a spec file/);
     assert.throws(() => specs.specPath('package.json', '/repo'), /Not a spec file/);
     assert.equal(specs.specPath('dir/a.spec.js', '/repo'), '/repo/dir/a.spec.js');
+    assert.equal(specs.specPath('/cypress/e2e/a.spec.js', '/repo'), '/repo/cypress/e2e/a.spec.js', 'Mochawesome ledger paths start with a slash');
+    assert.throws(() => specs.specPath('/../outside.spec.js', '/repo'), /Not a spec file/);
   });
 
   test('suppressionsFromSpecs reads the effective req, with the bugs as the ticket', () => {
@@ -93,11 +102,14 @@ describe('bug references', () => {
     assert.deepEqual(referenceProblems({ bugs: [bug('BUG-A-001')], checks: [check('x', ['BUG-A-001', 'https://jira.example.com/browse/A-1'])] }), []);
   });
 
-  test('report unreferenced, missing and closed bugs, and a suppression without a bug', () => {
+  test('report unreferenced, missing and closed bugs, and a suppression without a bug or an end date', () => {
     const problems = referenceProblems({
       bugs: [bug('BUG-A-001'), bug('BUG-B-001', 'Closed'), bug('BUG-C-001', 'Closed')],
       checks: [check('x', ['BUG-B-001', 'BUG-D-001'])],
-      suppressions: [{ file: 'a.spec.js', it: 'y', bugs: [] }],
+      suppressions: [
+        { file: 'a.spec.js', it: 'y', bugs: [], expiresAt: '2027-01-06' },
+        { file: 'a.spec.js', it: 'z', bugs: ['BUG-B-001'] },
+      ],
     });
     assert.deepEqual(
       problems.map((problem) => [problem.kind, problem.id || problem.title]),
@@ -107,8 +119,10 @@ describe('bug references', () => {
         ['missing', 'BUG-D-001'],
         ['closed', 'BUG-B-001'],
         ['suppression', 'y'],
+        ['suppression', 'z'],
       ],
     );
+    assert.match(problems.at(-1).message, /has no end date/);
   });
   test('report one tracker ticket written as two URLs', () => {
     const problems = referenceProblems({ bugs: [], checks: [check('x', ['https://jira.example.com/browse/A-1']), check('y', ['http://jira.example.com/browse/A-1'])] });
@@ -226,6 +240,12 @@ describe('manage-flaky-suppressions --json', () => {
     return deps;
   }
 
+  test('an expiry is a whole number of days from 1 to 365, and empty is refused', () => {
+    const { parseExpiryDays } = require('../manage-flaky-suppressions');
+    assert.equal(parseExpiryDays('30'), 30);
+    for (const value of ['', ' ', '0', '366', '1.5', 'never']) assert.throws(() => parseExpiryDays(value), /time-boxed/, value);
+  });
+
   test('a test key splits into file, context and title, and anything else is refused', () => {
     assert.deepEqual(parseTestKey(key), { file: 'a.spec.js', context: 'Given > When', it: 'Then x' });
     assert.throws(() => parseTestKey('a.spec.js'), /Not a test key/);
@@ -234,7 +254,7 @@ describe('manage-flaky-suppressions --json', () => {
   test('each command runs its dashboard action with the flags as the request body', () => {
     const deps = fakeDeps();
     assert.equal(runJsonCommand(['--json', 'list'], deps).tests[0].error, 'boom');
-    runJsonCommand(['--json', 'suppress', '--key', key, '--key', key, '--bugs', 'BUG-CART-001', '--days', '7'], deps);
+    runJsonCommand(['--json', 'suppress', '--key', key, '--key', key, '--bugs', 'BUG-CART-001', '--days', '7', '--env', 'qa'], deps);
     runJsonCommand(['--json', 'unsuppress', '--key', key], deps);
     const excluded = runJsonCommand(['--json', 'exclude-runs', '--commit', 'c1', '--ticket', 'OPS-1'], deps);
     assert.deepEqual(
@@ -245,7 +265,7 @@ describe('manage-flaky-suppressions --json', () => {
         ['excludeRuns', 1],
       ],
     );
-    assert.deepEqual(deps.calls[0].body, { keys: [key, key], bugs: 'BUG-CART-001', reason: undefined, days: '7' });
+    assert.deepEqual(deps.calls[0].body, { keys: [key, key], bugs: 'BUG-CART-001', reason: undefined, days: '7', env: 'qa' });
     assert.deepEqual(deps.calls[1].body.entries, [{ file: 'a.spec.js', context: 'Given > When', it: 'Then x' }]);
     assert.deepEqual(excluded, { ok: true, message: 'excludeRuns', changed: ['scripts/excluded-runs.json'] });
     assert.deepEqual(deps.saved.excludedRuns, [{ commit: 'c1' }]);

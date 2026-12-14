@@ -104,10 +104,11 @@ run('verify-req-config', {
     { code: "it('A.B.R: Then x', { req: { bugs: ['BUG-CART-001'], suppressed: { since: '2026-12-07', until: '2027-01-06', reason: 'known' } } }, () => { a(); });" },
   ],
   invalid: [
-    { code: "it('A.B.R: Then x', { req: { suppressed: { since: '2026-12-07' } } }, () => { a(); });", errors: 1 },
+    { code: "it('A.B.R: Then x', { req: { suppressed: { since: '2026-12-07', until: '2027-01-06' } } }, () => { a(); });", errors: 1 },
+    { code: "it('A.B.R: Then x', { req: { bugs: ['BUG-CART-001'], suppressed: { since: '2026-12-07' } } }, () => { a(); });", errors: [{ message: /req\.suppressed\.until is required/ }] },
     { code: "it('A.B.R: Then x', { req: { bugs: ['BUG-CART-001'], suppressed: { until: '2027-01-06' } } }, () => { a(); });", errors: 1 },
     { code: "it('A.B.R: Then x', { req: { bugs: ['BUG-CART-001'], suppressed: { since: '2026-12-07', until: '2026-12-01' } } }, () => { a(); });", errors: 1 },
-    { code: "it('A.B.R: Then x', { req: { bugs: ['BUG-CART-001'], suppressed: { since: '7 Dec', owner: 'me' } } }, () => { a(); });", errors: 2 },
+    { code: "it('A.B.R: Then x', { req: { bugs: ['BUG-CART-001'], suppressed: { since: '7 Dec', owner: 'me' } } }, () => { a(); });", errors: 3 },
     { code: "it('A.B.R: Then x', { req: { p: 'P4' } }, () => { a(); });", errors: 1 },
     { code: "it('A.B.R: Then x', { req: { owner: 'me' } }, () => { a(); });", errors: 1 },
     { code: "it('A.B.R: Then x', { req: { bugs: ['bug-1'] } }, () => { a(); });", errors: 1 },
@@ -136,7 +137,14 @@ run('verify-todos-have-links', {
 });
 
 run('find-unused-examples', {
-  valid: [{ code: 'export const cartPage__examples = {\n  indicesOfProducts: [],\n};', filename: at('cypress/integration-examples/ui/cart-page.ui.examples.js') }],
+  valid: [
+    { code: 'export const cartPage__examples = {\n  indicesOfProducts: [],\n};', filename: at('cypress/integration-examples/ui/cart-page.ui.examples.js') },
+    // Keys inside getter, setter and method bodies are code, not example data.
+    {
+      code: 'export const cartPage__examples = {\n  indicesOfProducts: [],\n  get computed() {\n    const built = {\n      neverReferencedAnywhere: 1,\n    };\n    return built;\n  },\n  set computed(value) {\n    this.store = {\n      neverReferencedAnywhere: value,\n    };\n  },\n  build(overrides) {\n    return {\n      neverReferencedAnywhere: 2,\n      ...overrides,\n    };\n  },\n};',
+      filename: at('cypress/integration-examples/ui/cart-page.ui.examples.js'),
+    },
+  ],
   invalid: [
     {
       code: 'export const cartPage__examples = {\n  neverReferencedAnywhere: 1,\n};',

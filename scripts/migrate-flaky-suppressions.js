@@ -13,7 +13,8 @@
  * This script moves both and deletes the old file and its schema. `check:references`, the flaky report and the
  * dashboard fail while the old file exists, because nothing reads it any more.
  *
- * Each test suppression is matched to its test by file, title and context, as the old report matched it. Its ticket
+ * Each test suppression is matched to its test by file, title and context, as the old report matched it. A rule with
+ * no valid expiry gets one 30 days after the later of its start and today, since a suppression needs an end date. Its ticket
  * becomes the test's `bugs` when it is a tracker URL or a BUG-CONTEXT-NNN id, or a URL built from `ticketUrl` in
  * scripts/dashboard/config.json. An entry that cannot be placed stays in the old file, with the reason printed: fix it
  * in the spec by hand, delete it from the file, and run the script again.
@@ -57,6 +58,16 @@ function bugsFromTicket(ticket, ticketUrl) {
   });
 }
 
+// A suppression is time-boxed now: a legacy rule without a valid expiry gets this many days from its start or today.
+const DEFAULT_EXPIRY_DAYS = 30;
+
+/** An ISO date `days` after the later of `since` and `today`, so a migrated suppression never starts out expired. */
+function defaultUntil(since, today) {
+  const date = new Date(`${since > today ? since : today}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + DEFAULT_EXPIRY_DAYS);
+  return date.toISOString().slice(0, 10);
+}
+
 /** The one test a legacy rule meant, matched as the old report did: file by suffix, context by substring. */
 function findTest(rule, staticSpecs) {
   const files = [...staticSpecs.keys()].filter((file) => file === rule.file || file.endsWith(`/${rule.file}`));
@@ -87,7 +98,7 @@ function planMigration(legacy, { staticSpecs, ticketUrl = '', today, excludedRun
     else if (bugs.length === 0) unresolved.push({ rule, reason: `ticket "${rule.ticket || ''}" is not a tracker URL or BUG id, and config.json has no ticketUrl to build one` });
     else {
       const since = DATE.test(rule.suppressedAt || '') ? rule.suppressedAt : today;
-      const until = DATE.test(rule.expiresAt || '') && rule.expiresAt >= since ? rule.expiresAt : undefined;
+      const until = DATE.test(rule.expiresAt || '') && rule.expiresAt >= since ? rule.expiresAt : defaultUntil(since, today);
       tests.push({ target: found.target, fields: { since, until, reason: rule.reason || undefined, bugs } });
     }
   }
@@ -123,7 +134,7 @@ function main() {
   const excludedFile = loadExcludedRunsFile();
   const plan = planMigration(legacy, { staticSpecs: signoff.parseStaticSpecs(), ticketUrl: readTicketUrl(), today: todayIso(), excludedRuns: excludedFile.excludedRuns });
 
-  for (const { target, fields } of plan.tests) console.log(`  test  ${target.file}: ${target.it}  →  bugs ${fields.bugs.join(', ')}, since ${fields.since}${fields.until ? ` until ${fields.until}` : ''}`);
+  for (const { target, fields } of plan.tests) console.log(`  test  ${target.file}: ${target.it}  →  bugs ${fields.bugs.join(', ')}, since ${fields.since} until ${fields.until}`);
   for (const run of plan.runs) console.log(`  run   ${run.commit}  →  scripts/excluded-runs.json`);
   for (const { rule, reason } of plan.unresolved) console.log(`  KEPT  ${rule.file}: ${rule.it}  (${reason})`);
   if (dryRun) {
@@ -170,4 +181,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { planMigration, bugsFromTicket, findTest, removeMigration, NPM_SCRIPT, OWN_FILES };
+module.exports = { planMigration, bugsFromTicket, findTest, removeMigration, defaultUntil, NPM_SCRIPT, OWN_FILES };

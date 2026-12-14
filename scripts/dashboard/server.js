@@ -110,49 +110,54 @@ function createHandler({ port, fetch = true, excludedRunsPath = EXCLUDED_RUNS_PA
   };
   const model = (localRunId = null) => buildModel({ ...currentLedger(), excludedRunsPath, localRunId });
 
+  /** GET routes: the page, the model (of a saved local run when `localRun` names one), and the local results version. */
+  function handleGet(res, url) {
+    if (url.pathname === '/') return send(res, 200, renderPage({ mode: 'live' }), 'text/html; charset=utf-8');
+    if (url.pathname === '/api/local-version') return send(res, 200, { version: localVersion() });
+    if (url.pathname !== '/api/model') return send(res, 404, { error: 'Not found.' });
+    try {
+      return send(res, 200, model(url.searchParams.get('localRun')));
+    } catch (error) {
+      if (error.code === 'not-found') return send(res, 404, { error: error.message });
+      throw error;
+    }
+  }
+
+  function removeSavedRuns(res, body) {
+    const ids = Array.isArray(body.ids) ? body.ids : [];
+    if (ids.length === 0) return send(res, 400, { error: '"ids" must be a non-empty list.' });
+    let deleted;
+    try {
+      deleted = removeLocalRuns(ids);
+    } catch (error) {
+      return send(res, 409, { error: `${error.message} Refresh and try again.` });
+    }
+    return send(res, 200, { message: `Deleted ${deleted.length} saved local run(s).`, model: model() });
+  }
+
+  /** POST routes: refresh the ledger, delete saved local runs, or run a suppression action and save what it changed. */
+  function handlePost(res, pathname, body) {
+    if (pathname === '/api/refresh') {
+      currentLedger(true);
+      return send(res, 200, model());
+    }
+    if (pathname === '/api/local-runs/remove') return removeSavedRuns(res, body);
+    const action = actions[ROUTES[pathname]];
+    if (!action) return send(res, 404, { error: 'Not found.' });
+    const result = action(loadExcludedRunsFile(excludedRunsPath), body, { runs: currentLedger().runs, today: todayIso(), specs });
+    if (result.fileData) saveExcludedRunsFile(result.fileData, excludedRunsPath);
+    const changed = result.fileData ? [path.relative(WORKSPACE, excludedRunsPath)] : result.changed || [];
+    return send(res, 200, { message: `${result.message} Review and commit ${changed.join(', ')}.`, model: model() });
+  }
+
   return async function handle(req, res) {
     try {
       if (!allowedHosts.has(req.headers.host)) return send(res, 403, { error: 'Unexpected Host header.' });
-      const { pathname } = new URL(req.url, `http://${HOST}:${port}`);
-
-      if (req.method === 'GET' && pathname === '/') return send(res, 200, renderPage({ mode: 'live' }), 'text/html; charset=utf-8');
-      if (req.method === 'GET' && pathname === '/api/model') {
-        try {
-          return send(res, 200, model(new URL(req.url, `http://${HOST}:${port}`).searchParams.get('localRun')));
-        } catch (error) {
-          if (error.code === 'not-found') return send(res, 404, { error: error.message });
-          throw error;
-        }
-      }
-      if (req.method === 'GET' && pathname === '/api/local-version') return send(res, 200, { version: localVersion() });
+      const url = new URL(req.url, `http://${HOST}:${port}`);
+      if (req.method === 'GET') return handleGet(res, url);
       if (req.method !== 'POST') return send(res, 404, { error: 'Not found.' });
-
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) return send(res, 415, { error: 'Send JSON.' });
-      const body = await readBody(req);
-
-      if (pathname === '/api/refresh') {
-        currentLedger(true);
-        return send(res, 200, model());
-      }
-
-      if (pathname === '/api/local-runs/remove') {
-        const ids = Array.isArray(body.ids) ? body.ids : [];
-        if (ids.length === 0) return send(res, 400, { error: '"ids" must be a non-empty list.' });
-        let deleted;
-        try {
-          deleted = removeLocalRuns(ids);
-        } catch (error) {
-          return send(res, 409, { error: `${error.message} Refresh and try again.` });
-        }
-        return send(res, 200, { message: `Deleted ${deleted.length} saved local run(s).`, model: model() });
-      }
-
-      const action = actions[ROUTES[pathname]];
-      if (!action) return send(res, 404, { error: 'Not found.' });
-      const result = action(loadExcludedRunsFile(excludedRunsPath), body, { runs: currentLedger().runs, today: todayIso(), specs });
-      if (result.fileData) saveExcludedRunsFile(result.fileData, excludedRunsPath);
-      const changed = result.fileData ? [path.relative(WORKSPACE, excludedRunsPath)] : result.changed || [];
-      return send(res, 200, { message: `${result.message} Review and commit ${changed.join(', ')}.`, model: model() });
+      return handlePost(res, url.pathname, await readBody(req));
     } catch (error) {
       if (error instanceof ActionError) return send(res, error.status, { error: error.message });
       console.error(error);

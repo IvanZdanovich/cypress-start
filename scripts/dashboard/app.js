@@ -29,7 +29,10 @@
   ];
   const CLASS_LABELS = { flaky: 'Flaky', consistent: 'Consistent', rare: 'Rare' };
   const STATUS_LABELS = { passed: 'Passed', failed: 'Failed', skipped: 'Skipped', notExecuted: 'Not executed' };
-  const SUPPRESSION_LABELS = { active: 'Active', expired: 'Expired', lapsed: 'Lapsed: failing again', 'no-failures': 'No failures in history' };
+  const SUPPRESSION_LABELS = { active: 'Active', expired: 'Expired', lapsed: 'Lapsed: failing again', 'no-failures': 'No failures in history', 'over-cap': 'Over >25% cap — fix or skip', invalid: 'Missing until date' };
+  const SUPPRESSION_TONES = { active: 'good', expired: 'warn', lapsed: 'bad', 'no-failures': 'muted', 'over-cap': 'bad', invalid: 'bad' };
+  // Statuses of a suppression that still holds: everything else needs a decision.
+  const SUPPRESSION_OK = new Set(['active', 'no-failures']);
   const PLAN_LABELS = { failing: 'Failing now', suppression: 'Suppression review', missing: 'No test yet', skipped: 'Skipped check', bug: 'Open bug' };
   // "2 skipped checks", "1 open bug": the plan's per-file counts.
   const PLAN_COUNTS = {
@@ -39,6 +42,7 @@
     skipped: ['skipped check', 'skipped checks'],
     bug: ['open bug', 'open bugs'],
   };
+  const PLAN_KIND_TONES = { failing: 'bad', bug: 'warn', suppression: 'warn' };
   const planCount = (kind, count) => `${count} ${(PLAN_COUNTS[kind] || [kind, kind])[count === 1 ? 0 : 1]}`;
 
   const state = {
@@ -68,23 +72,28 @@
   // DOM helpers
   // -------------------------------------------------------------------------
 
+  const isAbsent = (value) => value === null || value === undefined || value === false;
+  const BOOLEAN_PROPS = new Set(['checked', 'disabled', 'open']);
+
+  /** Set one prop: the class, an on<event> handler, a boolean or value property, or an attribute. */
+  function setProp(element, key, value) {
+    if (key === 'class') element.className = value;
+    else if (key.startsWith('on')) element.addEventListener(key.slice(2), value);
+    else if (BOOLEAN_PROPS.has(key)) element[key] = Boolean(value);
+    else if (key === 'value') element.value = value;
+    else element.setAttribute(key, value === true ? '' : value);
+  }
+
   /** Create an element. `props`: class, on<event> handlers, and attributes; children: nodes or text. */
   function h(tag, props, ...children) {
     const element = document.createElement(tag);
-    for (const [key, value] of Object.entries(props || {})) {
-      if (value === null || value === undefined || value === false) continue;
-      if (key === 'class') element.className = value;
-      else if (key.startsWith('on')) element.addEventListener(key.slice(2), value);
-      else if (key === 'checked' || key === 'disabled' || key === 'open') element[key] = Boolean(value);
-      else if (key === 'value') element.value = value;
-      else element.setAttribute(key, value === true ? '' : value);
-    }
-    for (const child of children.flat(Infinity)) {
-      if (child === null || child === undefined || child === false) continue;
-      element.append(child instanceof Node ? child : String(child));
-    }
+    for (const [key, value] of Object.entries(props || {})) if (!isAbsent(value)) setProp(element, key, value);
+    for (const child of children.flat(Infinity)) if (!isAbsent(child)) element.append(child instanceof Node ? child : String(child));
     return element;
   }
+
+  /** `text` when `condition` holds, else the empty string: keeps optional parts out of nested template literals. */
+  const when = (condition, text) => (condition ? text : '');
 
   /** A link only to an https URL built by the model; anything else renders as plain text. */
   function link(url, text) {
@@ -277,7 +286,7 @@
           h(
             'td',
             null,
-            Object.entries(group.counts).map(([kind, count]) => badge(planCount(kind, count), kind === 'failing' ? 'bad' : kind === 'bug' || kind === 'suppression' ? 'warn' : 'muted')),
+            Object.entries(group.counts).map(([kind, count]) => badge(planCount(kind, count), PLAN_KIND_TONES[kind] || 'muted')),
           ),
           addedCell(group),
         );
@@ -299,7 +308,7 @@
   // Built in the CI job that ran the tests: the "local" results are that CI run's.
   const localLabel = () => (state.model.local.ciRun ? 'This CI run' : 'Local runs');
   const runStats = (run) => (run.stats ? `${run.stats.passed ?? '?'} passed, ${run.stats.failed ?? '?'} failed` : 'no counts');
-  const runLabel = (run) => `${fmtDate(run.startedAt)} · ${run.branch || '?'}@${run.commit || '?'}${run.env ? ` · ${run.env}` : ''} · ${runStats(run)}`;
+  const runLabel = (run) => `${fmtDate(run.startedAt)} · ${run.branch || '?'}@${run.commit || '?'}${when(run.env, ' · ' + run.env)} · ${runStats(run)}`;
   const localScreenshots = (key) => state.model.local.failures.find((failure) => failure.key === key)?.screenshots || [];
 
   async function api(path, body) {
@@ -344,6 +353,29 @@
     });
   }
 
+  function savedRunBadge(entry) {
+    if (!entry.stats) return badge('no counts', 'muted');
+    return badge(runStats(entry), entry.stats.failed ? 'bad' : 'good');
+  }
+
+  /** A saved local run's Show button, or a badge on the one shown; the newest run is shown by default. */
+  function showRunCell(local, entry) {
+    if (entry.id === local.run?.id) return badge('Shown', 'muted');
+    const id = entry.id === local.runs[0].id ? null : entry.id;
+    return h('button', { type: 'button', disabled: state.busy, onclick: () => showLocalRun(id) }, 'Show');
+  }
+
+  function failureReferences(failure) {
+    if (!failure.refs.length && !failure.bugs.length) return null;
+    return h('p', null, when(failure.refs.length, 'Refs: ' + failure.refs.join(', ') + ' '), failure.bugs.length ? ['Bugs: ', tickets(failure.bugs)] : null);
+  }
+
+  /** `Known failure: suppressed since … until … (reason).` for a test its spec suppresses. */
+  function knownFailureNote(suppressed) {
+    if (!suppressed) return null;
+    return h('p', { class: 'muted' }, `Known failure: suppressed since ${suppressed.since}${when(suppressed.until, ' until ' + suppressed.until)}${when(suppressed.reason, ' (' + suppressed.reason + ')')}.`);
+  }
+
   function deleteLocalRuns(ids) {
     if (ids.length === 0) return null;
     if (!window.confirm(`Delete ${ids.length} saved local run(s) with their reports and screenshots?`)) return null;
@@ -363,13 +395,13 @@
   }
 
   /**
-   * Inline form for a ticket (or bug ids), a reason and, optionally, an expiry in days.
+   * Inline form for a ticket (or bug ids), a reason and, optionally, a required expiry in days.
    * @param {{ ticketLabel: string, ticketPlaceholder: string, ticketRequired: boolean, submitLabel: string, reasonPlaceholder: string, withDays: boolean, onSubmit: Function }} options
    */
   function ticketForm({ ticketLabel, ticketPlaceholder, ticketRequired, submitLabel, reasonPlaceholder, withDays, onSubmit }) {
     const ticket = h('input', { type: 'text', required: ticketRequired, maxlength: '200', placeholder: ticketPlaceholder, 'data-key': `form:${submitLabel}:ticket` });
     const reason = h('input', { type: 'text', maxlength: '500', placeholder: reasonPlaceholder });
-    const days = withDays ? h('input', { type: 'number', min: '1', max: '365', value: '30' }) : null;
+    const days = withDays ? h('input', { type: 'number', min: '1', max: '365', value: '30', required: true }) : null;
     return h(
       'form',
       {
@@ -381,7 +413,7 @@
       },
       h('label', { class: 'field' }, h('span', null, ticketLabel), ticket),
       h('label', { class: 'field grow' }, h('span', null, 'Reason (optional)'), reason),
-      days ? h('label', { class: 'field' }, h('span', null, 'Expires in days (empty: never)'), days) : null,
+      days ? h('label', { class: 'field' }, h('span', null, 'Expires in days (1–365)'), days) : null,
       h('button', { type: 'submit', class: 'primary', disabled: state.busy }, submitLabel),
     );
   }
@@ -389,7 +421,7 @@
   function kpi(label, value, sub, tone, onClick) {
     return h(
       onClick ? 'button' : 'div',
-      { class: `kpi ${tone ? `kpi-${tone}` : ''}`, onclick: onClick, type: onClick ? 'button' : null },
+      { class: `kpi ${when(tone, 'kpi-' + tone)}`, onclick: onClick, type: onClick ? 'button' : null },
       h('span', { class: 'kpi-label' }, label),
       h('strong', null, value),
       sub ? h('span', { class: 'kpi-sub' }, sub) : null,
@@ -426,6 +458,15 @@
     const rows = state.model.ci.environments;
     if (rows.length === 0) return null;
     const pctText = (value) => (value === null || Number.isNaN(value) ? '—' : `${value.toFixed(2)}%`);
+    const envBadges = (row) => {
+      const badges = [row.isDefault && badge('Default', 'muted'), row.cleanest && badge('Cleanest', 'good')].filter(Boolean);
+      return badges.length ? h('div', null, badges) : null;
+    };
+    const lastRunCell = (lastRun) => {
+      if (!lastRun) return '—';
+      const outcome = lastRun.failed ? lastRun.failed + ' failed spec(s)' : 'passed';
+      return [fmtDate(lastRun.timestamp), h('div', { class: 'muted' }, `${lastRun.branch} · ${outcome}`)];
+    };
     const comparison = table(
       ['Environment', 'Runs', `Pass rate, ${state.model.ci.mainBranch}`, 'Pass rate, all', 'Flaky result rate', 'Failing tests', 'Need action', 'Passed on retry', 'Latest run'],
       rows.map((row) =>
@@ -435,7 +476,7 @@
             class: `${rows.length > 1 ? 'clickable' : ''} ${state.scope === row.env ? 'open' : ''}`,
             onclick: rows.length > 1 ? () => ((state.scope = state.scope === row.env ? 'all' : row.env), render()) : null,
           },
-          h('td', null, h('strong', null, row.env), row.isDefault || row.cleanest ? h('div', null, row.isDefault ? badge('Default', 'muted') : null, row.cleanest ? badge('Cleanest', 'good') : null) : null),
+          h('td', null, h('strong', null, row.env), envBadges(row)),
           h('td', { class: 'num' }, row.runs, h('div', { class: 'muted' }, `${row.mainRuns} on ${state.model.ci.mainBranch}`)),
           h('td', { class: 'num' }, pctText(row.passRateMain)),
           h('td', { class: 'num' }, pctText(row.passRateAll)),
@@ -443,91 +484,112 @@
           h('td', { class: 'num' }, row.failingTests),
           h('td', { class: 'num' }, row.actionable ? h('span', { class: 'ko' }, row.actionable) : 0),
           h('td', { class: 'num' }, row.passedOnRetry),
-          h('td', { class: 'nowrap' }, row.lastRun ? [fmtDate(row.lastRun.timestamp), h('div', { class: 'muted' }, `${row.lastRun.branch} · ${row.lastRun.failed ? `${row.lastRun.failed} failed spec(s)` : 'passed'}`)] : '—'),
+          h('td', { class: 'nowrap' }, lastRunCell(row.lastRun)),
         ),
       ),
       'No CI runs recorded yet.',
     );
+    const { defaultEnv, defaultEnvMissing } = state.model.ci;
+    const leads = when(
+      defaultEnv && !defaultEnvMissing,
+      `The dashboard leads with the default environment, ${defaultEnv}: the work plan and the verdicts on local failures use its results, since other environments may be unstable while the product is developed. `,
+    );
     const intro =
       rows.length > 1
-        ? `Each environment on its own. ${state.model.ci.defaultEnv && !state.model.ci.defaultEnvMissing ? `The dashboard leads with the default environment, ${state.model.ci.defaultEnv}: the work plan and the verdicts on local failures use its results, since other environments may be unstable while the product is developed. ` : ''}The cleanest has the highest pass rate over at least 3 runs. A test failing in only one environment points at that environment, its data or its configuration. Click a row to filter the dashboard to it.`
+        ? `Each environment on its own. ${leads}The cleanest has the highest pass rate over at least 3 runs. A test failing in only one environment points at that environment, its data or its configuration. Click a row to filter the dashboard to it.`
         : `Only ${rows[0].env} has CI runs so far. Run the workflow with another target environment to compare them here.`;
     return section('Environments', intro, comparison);
   }
 
-  function renderOverview() {
-    const model = state.model;
-    const current = scope();
+  const inScope = (ciRun) => state.scope === 'all' || String(ciRun.env).toLowerCase() === state.scope;
+
+  /** Pass rates, flakiness, tests that need action, and suppressions, for the selected environment. */
+  function healthCards(model, current) {
     const stats = current.stats.main || current.stats.all;
     const actionable = current.tests.filter((test) => test.actionable).length;
-    const review = current.suppressions.filter((rule) => rule.status === 'expired' || rule.status === 'lapsed').length;
-    const lastRun = model.ci.runs.find((ciRun) => state.scope === 'all' || String(ciRun.env).toLowerCase() === state.scope);
-    const lowestCoverage = model.coverage.length ? Math.min(...model.coverage.map((result) => result.summary.coveragePercent)) : null;
-    const loggedOpen = model.bugs.filter((bug) => /^(open|in progress|reopened|new)$/i.test(bug.status || '')).length;
-    const trackerOpen = (model.trackerBugs || []).length;
-    const local = model.local;
-    const passedOnRetry = current.retried.filter((test) => test.passedOnRetry > 0).length;
-    const slower = current.durations.filter((entry) => entry.slower).length;
-    const durationsCompared = current.durations.some((entry) => entry.median !== null);
-
-    const cards = h(
-      'div',
-      { class: 'kpis' },
+    const review = current.suppressions.filter((rule) => !SUPPRESSION_OK.has(rule.status)).length;
+    const { all } = current.stats;
+    return [
       kpi(
         current.stats.main ? `Pass rate, ${model.ci.mainBranch}` : 'Pass rate',
         stats ? `${stats.averagePassRate}%` : '—',
         `spec files passing per run, ${current.stats.main ? current.mainRuns : current.totalRuns} runs`,
         stats && Number(stats.averagePassRate) < 95 ? 'bad' : 'good',
       ),
-      kpi('Pass rate, all branches', `${current.stats.all.averagePassRate}%`, `${current.totalRuns} runs${current.excludedRuns ? `, ${current.excludedRuns} excluded` : ''}`),
-      kpi('Flaky result rate', `${current.stats.all.flakyResultRate}%`, 'spec runs lost to flaky tests'),
-      kpi('Need action', actionable, 'failing now: streak or recent majority', actionable ? 'bad' : 'good', () => ((state.flaky.status = 'actionable'), goTo('flaky'))),
-      kpi('Suppressions to review', review, 'expired or failing again', review ? 'warn' : 'good', () => goTo('flaky')),
-      kpi('Latest CI run', lastRun ? `${lastRun.stats.failed || 0} failed` : '—', lastRun ? `${fmtDate(lastRun.timestamp)} · ${lastRun.branch}` : 'no CI history', lastRun && lastRun.stats.failed ? 'bad' : 'good', () => goTo('runs')),
-      kpi(
-        'New failures, latest CI run',
-        lastRun ? lastRun.newFailures : '—',
-        lastRun ? `never failed on ${model.ci.mainBranch} before${lastRun.outage ? '; probable outage' : ''}` : 'no CI history',
-        lastRun && lastRun.newFailures ? 'bad' : 'good',
-        () => {
-          if (lastRun) state.expanded.add(`run:${lastRun.runId}`);
-          goTo('runs');
-        },
-      ),
-      // Retries are off, so this card shows only when some run recorded one.
-      current.retried.length ? kpi('Passed only on a retry', passedOnRetry, `tests, in ${current.retriesRecorded} runs that record retries`, passedOnRetry ? 'warn' : null, () => goTo('flaky')) : null,
-      kpi(
-        'Slower specs',
-        durationsCompared ? slower : 'Not yet',
-        durationsCompared ? 'latest run vs the median before it' : current.durations.length ? 'needs a second CI run with spec durations' : 'CI runs record spec durations from this release on',
-        slower ? 'warn' : null,
-        () => goTo('runs'),
-      ),
-      kpi(
-        local.ciRun ? 'This CI run' : state.localRunId ? 'Local run shown' : 'Latest local run',
-        local.available ? `${local.coverage.failed} failed` : '—',
-        local.available ? `${local.coverage.passed}/${local.coverage.checks} passed` : 'no local reports',
-        local.available && local.coverage.failed ? 'bad' : null,
-        () => goTo('local'),
-      ),
-      kpi('Path coverage', lowestCoverage === null ? '—' : `${lowestCoverage}%`, 'lowest of the test types', lowestCoverage !== null && lowestCoverage < 80 ? 'warn' : 'good', () => goTo('coverage')),
-      kpi('Open bugs', trackerOpen + loggedOpen, `${trackerOpen} tracker tickets, ${loggedOpen} in the bug log`, null, () => goTo('bugs')),
-    );
+      kpi('Pass rate, all branches', `${all.averagePassRate}%`, `${current.totalRuns} runs${when(current.excludedRuns, ', ' + current.excludedRuns + ' excluded')}`),
+      kpi('Flaky rate (excl. suppressed)', `${all.flakyResultRate}%`, `incl. suppressed: ${all.flakyResultRateAll}%`, Number(all.flakyResultRate) > 0 ? 'warn' : 'good'),
+      kpi('Need action', actionable, 'regressions or >25% fail rate (fix or skip)', actionable ? 'bad' : 'good', () => ((state.flaky.status = 'actionable'), goTo('flaky'))),
+      kpi('Total suppressions', current.suppressions.length, `${current.suppressions.length - review} active, ${review} to review`, review ? 'warn' : 'good', () => goTo('flaky')),
+    ];
+  }
 
-    const runsShown = model.ci.runs
-      .filter((ciRun) => state.scope === 'all' || String(ciRun.env).toLowerCase() === state.scope)
-      .slice(0, 60)
-      .toReversed();
-    const strip = h(
+  /** The latest CI run of the selected environment: its failures, and those never seen on the main branch. */
+  function latestRunCards(model) {
+    const lastRun = model.ci.runs.find(inScope);
+    if (!lastRun) return [kpi('Latest CI run', '—', 'no CI history', 'good', () => goTo('runs')), kpi('New failures, latest CI run', '—', 'no CI history', 'good', () => goTo('runs'))];
+    const outage = when(lastRun.outage, '; probable outage');
+    return [
+      kpi('Latest CI run', `${lastRun.stats.failed || 0} failed`, `${fmtDate(lastRun.timestamp)} · ${lastRun.branch}`, lastRun.stats.failed ? 'bad' : 'good', () => goTo('runs')),
+      kpi('New failures, latest CI run', lastRun.newFailures, `never failed on ${model.ci.mainBranch} before${outage}`, lastRun.newFailures ? 'bad' : 'good', () => {
+        state.expanded.add(`run:${lastRun.runId}`);
+        goTo('runs');
+      }),
+    ];
+  }
+
+  function slowerSpecsSub(current) {
+    if (current.durations.some((entry) => entry.median !== null)) return 'latest run vs the median before it';
+    return current.durations.length ? 'needs a second CI run with spec durations' : 'CI runs record spec durations from this release on';
+  }
+
+  /** Retries (only when some run recorded one, since retries are off) and spec durations. */
+  function timingCards(current) {
+    const passedOnRetry = current.retried.filter((test) => test.passedOnRetry > 0).length;
+    const slower = current.durations.filter((entry) => entry.slower).length;
+    const compared = current.durations.some((entry) => entry.median !== null);
+    const retryTone = passedOnRetry ? 'warn' : null;
+    return [
+      current.retried.length ? kpi('Passed only on a retry', passedOnRetry, `tests, in ${current.retriesRecorded} runs that record retries`, retryTone, () => goTo('flaky')) : null,
+      kpi('Slower specs', compared ? slower : 'Not yet', slowerSpecsSub(current), slower ? 'warn' : null, () => goTo('runs')),
+    ];
+  }
+
+  function localCardLabel(local) {
+    if (local.ciRun) return 'This CI run';
+    return state.localRunId ? 'Local run shown' : 'Latest local run';
+  }
+
+  /** The local run shown, path coverage, and open bugs. */
+  function workCards(model) {
+    const { local } = model;
+    const lowestCoverage = model.coverage.length ? Math.min(...model.coverage.map((result) => result.summary.coveragePercent)) : null;
+    const loggedOpen = model.bugs.filter((bug) => /^(open|in progress|reopened|new)$/i.test(bug.status || '')).length;
+    const trackerOpen = (model.trackerBugs || []).length;
+    const localTone = local.available && local.coverage.failed ? 'bad' : null;
+    const localCard = local.available
+      ? kpi(localCardLabel(local), `${local.coverage.failed} failed`, `${local.coverage.passed}/${local.coverage.checks} passed`, localTone, () => goTo('local'))
+      : kpi(localCardLabel(local), '—', 'no local reports', null, () => goTo('local'));
+    const coverageTone = lowestCoverage !== null && lowestCoverage < 80 ? 'warn' : 'good';
+    const coverageCard = kpi('Path coverage', lowestCoverage === null ? '—' : `${lowestCoverage}%`, 'lowest of the test types', coverageTone, () => goTo('coverage'));
+    return [localCard, coverageCard, kpi('Open bugs', trackerOpen + loggedOpen, `${trackerOpen} tracker tickets, ${loggedOpen} in the bug log`, null, () => goTo('bugs'))];
+  }
+
+  function runKind(ciRun) {
+    if (ciRun.suppression) return 'excluded';
+    return ciRun.failures.length ? 'fail' : 'pass';
+  }
+
+  /** One square per CI run of the selected environment, oldest on the left. */
+  function runStrip(runsShown) {
+    return h(
       'div',
       { class: 'run-strip' },
       runsShown.map((ciRun) => {
-        const failed = ciRun.failures.length;
-        const kind = ciRun.suppression ? 'excluded' : failed ? 'fail' : 'pass';
-        const text = `${fmtDate(ciRun.timestamp)} · ${ciRun.branch} · ${ciRun.commit}: ${ciRun.stats.passed ?? '?'} passed, ${ciRun.stats.failed ?? '?'} failed${ciRun.suppression ? ', excluded from statistics' : ''}`;
+        const excluded = when(ciRun.suppression, ', excluded from statistics');
+        const text = `${fmtDate(ciRun.timestamp)} · ${ciRun.branch} · ${ciRun.commit}: ${ciRun.stats.passed ?? '?'} passed, ${ciRun.stats.failed ?? '?'} failed${excluded}`;
         return h('button', {
           type: 'button',
-          class: `run-cell run-${kind}`,
+          class: `run-cell run-${runKind(ciRun)}`,
           title: text,
           'aria-label': `CI run ${text}`,
           onclick: () => {
@@ -537,26 +599,35 @@
         });
       }),
     );
+  }
 
+  /** The most urgent plan items, or spec files when the plan is grouped by file. */
+  function nextUpSection(model) {
     const byFile = planGroupBy() === 'file';
     const top = byFile ? model.planByFile.slice(0, 5) : model.plan.slice(0, 6);
     const total = byFile ? model.planByFile.length : model.plan.length;
+    const unit = byFile ? 'files' : 'items';
+    return section(
+      'Next up',
+      byFile ? 'The spec files that need the most urgent work.' : 'The most urgent items from the work plan.',
+      byFile ? planFileTable(top) : planTable(top),
+      total > top.length ? h('button', { type: 'button', class: 'link-button', onclick: () => goTo('plan') }, `See all ${total} ${unit} in Planning`) : null,
+    );
+  }
+
+  function renderOverview() {
+    const model = state.model;
+    const current = scope();
+    const cards = h('div', { class: 'kpis' }, healthCards(model, current), latestRunCards(model), timingCards(current), workCards(model));
+    const runsShown = model.ci.runs.filter(inScope).slice(0, 60).toReversed();
+    const noRuns = h('p', { class: 'empty' }, model.ledger.error ? model.ledger.error.message : 'No CI runs recorded yet.');
     return [
       referenceProblemsSection(),
       h('div', { class: 'toolbar' }, scopeSelect()),
       cards,
       environmentsSection(),
-      section(
-        'CI history',
-        `Each square is a CI run, oldest on the left: green passed, red had failures, grey is excluded from statistics. ${runsShown.length} of ${model.ci.runs.length} runs.`,
-        runsShown.length ? strip : h('p', { class: 'empty' }, model.ledger.error ? model.ledger.error.message : 'No CI runs recorded yet.'),
-      ),
-      section(
-        'Next up',
-        byFile ? 'The spec files that need the most urgent work.' : 'The most urgent items from the work plan.',
-        byFile ? planFileTable(top) : planTable(top),
-        total > top.length ? h('button', { type: 'button', class: 'link-button', onclick: () => goTo('plan') }, `See all ${total} ${byFile ? 'files' : 'items'} in Planning`) : null,
-      ),
+      section('CI history', `Each square is a CI run, oldest on the left: green passed, red had failures, grey is excluded from statistics. ${runsShown.length} of ${model.ci.runs.length} runs.`, runsShown.length ? runStrip(runsShown) : noRuns),
+      nextUpSection(model),
     ];
   }
 
@@ -574,54 +645,62 @@
     return !text || [test.it, test.file, ...test.context, ...test.errors].some((value) => String(value).toLowerCase().includes(text));
   }
 
+  function testBadges(test) {
+    return [
+      test.actionable && badge('Needs action', 'bad'),
+      test.overCap && badge('Over 25% — fix or skip', 'bad'),
+      test.isNew && badge('New', 'warn'),
+      test.passedOnRetry && badge(`Passed on retry ×${test.passedOnRetry}`, 'warn'),
+      test.envOnly && badge(`Only in ${test.envOnly}`, 'warn'),
+      test.streak >= 2 && badge(`${test.streak} in a row`, 'bad'),
+      test.suppressedBy && badge(`Suppressed ${test.suppressedBy.ticket}`, 'muted'),
+    ];
+  }
+
+  /** The row's checkbox on the live page; a suppressed test, or one over the 25% cap, cannot be picked to suppress. */
+  function testSelectCell(test) {
+    if (!LIVE) return null;
+    const pickable = !test.suppressedBy && !test.overCap;
+    return h('td', { class: 'select' }, pickable ? checkbox(state.selectedTests.has(test.key), (on) => toggle(state.selectedTests, test.key, on), `Select ${test.it}`, `select:${test.key}`) : null);
+  }
+
+  /** The expanded detail of a failing test: where it is, its suppression, and its distinct errors. */
+  function testDetailRow(test) {
+    const by = test.suppressedBy;
+    const suppression = by && h('p', null, h('strong', null, 'Suppressed: '), tickets(by.ticket.split(', ')), when(by.reason, ' — ' + by.reason) + when(by.expiresAt, ' (expires ' + by.expiresAt + ')'));
+    const byEnv = test.byEnv?.length > 1 && h('p', null, h('strong', null, 'By environment: '), test.byEnv.map((entry) => `${entry.env} ${entry.count}/${entry.runs}`).join(' · '));
+    return h(
+      'tr',
+      { class: 'detail' },
+      h(
+        'td',
+        { colspan: LIVE ? '7' : '6' },
+        h('p', null, h('strong', null, 'File: '), test.file),
+        h('p', null, h('strong', null, 'Context: '), test.context.join(' › ')),
+        byEnv,
+        suppression,
+        test.passedOnRetry ? h('p', null, h('strong', null, 'Also passed only on a retry: '), `${test.passedOnRetry} run(s)`) : null,
+        h('p', null, h('strong', null, `Distinct errors (${test.errors.length}):`)),
+        test.errors.map((error) => h('pre', { class: 'error' }, error)),
+      ),
+    );
+  }
+
   function testRow(test, total) {
     const { open, rowProps, button } = expandable(`test:${test.key}`);
-    const statusBadges = [
-      test.actionable ? badge('Needs action', 'bad') : null,
-      test.isNew ? badge('New', 'warn') : null,
-      test.passedOnRetry ? badge(`Passed on retry ×${test.passedOnRetry}`, 'warn') : null,
-      test.envOnly ? badge(`Only in ${test.envOnly}`, 'warn') : null,
-      test.streak >= 2 ? badge(`${test.streak} in a row`, 'bad') : null,
-      test.suppressedBy ? badge(`Suppressed ${test.suppressedBy.ticket}`, 'muted') : null,
-    ];
+    const where = h('div', { class: 'muted' }, test.lastBranch, ' · ', test.lastEnv || '—', ' · ', link(test.lastCommitUrl, test.lastCommit || '—'), ' · ', link(test.lastBuildUrl, test.lastBuild ? 'build' : '—'));
     const row = h(
       'tr',
       rowProps,
-      LIVE ? h('td', { class: 'select' }, test.suppressedBy ? null : checkbox(state.selectedTests.has(test.key), (on) => toggle(state.selectedTests, test.key, on), `Select ${test.it}`, `select:${test.key}`)) : null,
+      testSelectCell(test),
       h('td', null, button(h('span', { class: 'title' }, test.it)), h('div', { class: 'muted' }, `${fileName(test.file)} › ${test.context.join(' › ')}`)),
       h('td', null, badge(CLASS_LABELS[test.classification], test.classification)),
       h('td', { class: 'num' }, pct(test.rate), h('div', { class: 'muted' }, `${test.count}/${total}`)),
       h('td', null, timeline(test.timeline)),
-      h('td', null, fmtDay(test.lastFailed), h('div', { class: 'muted' }, test.lastBranch, ' · ', test.lastEnv || '—', ' · ', link(test.lastCommitUrl, test.lastCommit || '—'), ' · ', link(test.lastBuildUrl, test.lastBuild ? 'build' : '—'))),
-      h('td', null, statusBadges),
+      h('td', null, fmtDay(test.lastFailed), where),
+      h('td', null, testBadges(test)),
     );
-    if (!open) return [row];
-    return [
-      row,
-      h(
-        'tr',
-        { class: 'detail' },
-        h(
-          'td',
-          { colspan: LIVE ? '7' : '6' },
-          h('p', null, h('strong', null, 'File: '), test.file),
-          h('p', null, h('strong', null, 'Context: '), test.context.join(' › ')),
-          test.byEnv && test.byEnv.length > 1 ? h('p', null, h('strong', null, 'By environment: '), test.byEnv.map((entry) => `${entry.env} ${entry.count}/${entry.runs}`).join(' · ')) : null,
-          test.suppressedBy
-            ? h(
-                'p',
-                null,
-                h('strong', null, 'Suppressed: '),
-                tickets(test.suppressedBy.ticket.split(', ')),
-                `${test.suppressedBy.reason ? ` — ${test.suppressedBy.reason}` : ''}${test.suppressedBy.expiresAt ? ` (expires ${test.suppressedBy.expiresAt})` : ''}`,
-              )
-            : null,
-          test.passedOnRetry ? h('p', null, h('strong', null, 'Also passed only on a retry: '), `${test.passedOnRetry} run(s)`) : null,
-          h('p', null, h('strong', null, `Distinct errors (${test.errors.length}):`)),
-          test.errors.map((error) => h('pre', { class: 'error' }, error)),
-        ),
-      ),
-    ];
+    return open ? [row, testDetailRow(test)] : [row];
   }
 
   const suppressionKey = (rule) => `${rule.file}::${rule.context}::${rule.it}`;
@@ -642,9 +721,9 @@
         h('td', null, h('div', { class: 'title' }, rule.it), h('div', { class: 'muted' }, rule.file)),
         h('td', null, tickets(rule.bugs || [rule.ticket]), rule.reason ? h('div', { class: 'muted' }, rule.reason) : null),
         h('td', { class: 'nowrap' }, rule.suppressedAt || '—'),
-        h('td', { class: 'nowrap' }, rule.expiresAt || 'never'),
+        h('td', { class: 'nowrap' }, rule.expiresAt || 'missing'),
         h('td', { class: 'nowrap' }, fmtDay(rule.lastFailed)),
-        h('td', null, badge(SUPPRESSION_LABELS[rule.status] || rule.status, { active: 'good', expired: 'warn', lapsed: 'bad', 'no-failures': 'muted' }[rule.status])),
+        h('td', null, badge(SUPPRESSION_LABELS[rule.status] || rule.status, SUPPRESSION_TONES[rule.status])),
       );
     });
   }
@@ -718,7 +797,7 @@
           h(
             'td',
             { colspan: '6' },
-            h('p', null, h('strong', null, `Tests (${group.tests}${group.tests > group.titles.length ? `, first ${group.titles.length}` : ''}):`)),
+            h('p', null, h('strong', null, `Tests (${group.tests}${when(group.tests > group.titles.length, ', first ' + group.titles.length)}):`)),
             h(
               'ul',
               null,
@@ -735,7 +814,7 @@
   function renderFlaky() {
     const current = scope();
     const tests = current.tests.filter(testMatches);
-    const selected = [...state.selectedTests].filter((key) => current.tests.some((test) => test.key === key && !test.suppressedBy));
+    const selected = [...state.selectedTests].filter((key) => current.tests.some((test) => test.key === key && !test.suppressedBy && !test.overCap));
     const toolbar = h(
       'div',
       { class: 'toolbar' },
@@ -782,7 +861,7 @@
               submitLabel: 'Suppress',
               reasonPlaceholder: 'Empty: the bug description says it',
               withDays: true,
-              onSubmit: (form) => post('Suppressing', '/api/suppressions', { keys: selected, bugs: form.ticket, reason: form.reason, days: form.days }),
+              onSubmit: (form) => post('Suppressing', '/api/suppressions', { keys: selected, bugs: form.ticket, reason: form.reason, days: form.days, env: state.scope }),
             }),
           )
         : null;
@@ -791,7 +870,7 @@
       toolbar,
       section(
         `Failing tests (${tests.length} of ${current.tests.length})`,
-        `Every test that failed in the ${current.totalRuns} analysed CI runs. The ledger keeps the first failure of each spec file per run. Click a row for its errors.${LIVE ? ' Select rows to suppress them.' : ''}`,
+        `Every test that failed in the ${current.totalRuns} analysed CI runs. The ledger keeps the first failure of each spec file per run. Click a row for its errors.${LIVE ? ' Select rows to suppress them; a test failing in more than 25% of these runs cannot be suppressed.' : ''}`,
         actions,
         table(
           headers,
@@ -814,7 +893,7 @@
       ),
       section(
         `Test suppressions (${current.suppressions.length})`,
-        `A suppression hides a known failure from the actionable lists until it fails again after its expiry. It is written in the test's spec as req({ suppressed }), next to the bug it points at, so review and commit the spec after a change. Expired ones need a decision: remove or extend.`,
+        `A suppression keeps a known, triaged failure out of the flaky rate (excl. suppressed) until it fails again after its end date, which is required. It is written in the test's spec as req({ suppressed }), next to the bug it points at, so review and commit the spec after a change. A test failing in more than 25% of runs cannot be suppressed and stays in Need action: fix it or skip it. Expired, lapsed, over-cap and undated ones need a decision.`,
         suppressionActions(current),
         table(
           [LIVE ? hiddenLabel('Select') : null, 'Test', 'Bugs and reason', 'Added', 'Expires', 'Last failed', 'Status'].filter((header) => header !== null),
@@ -853,7 +932,61 @@
     if (failed === 0) return [badge('Passed', 'good'), extra];
     const suppressed = ciRun.failures.filter((failure) => failure.suppressed).length;
     if (suppressed === failed) return [badge(`${failed} failed spec(s), all suppressed`, 'muted'), extra];
-    return [badge(`${failed} failed spec(s)${suppressed ? `, ${suppressed} suppressed` : ''}`, 'bad'), extra];
+    return [badge(`${failed} failed spec(s)${when(suppressed, ', ' + suppressed + ' suppressed')}`, 'bad'), extra];
+  }
+
+  function runSelectCell(ciRun) {
+    if (!LIVE) return null;
+    return h('td', { class: 'select' }, ciRun.suppression ? null : checkbox(state.selectedRuns.has(ciRun.commit), (on) => toggle(state.selectedRuns, ciRun.commit, on), `Select run ${ciRun.runId}`, `select:run:${ciRun.runId}`));
+  }
+
+  function outageNotice(ciRun) {
+    if (!ciRun.outage) return null;
+    const hint = when(LIVE && !ciRun.suppression, ' If it was an outage, select the run and exclude it.');
+    return h('p', { class: 'notice notice-warn' }, `${ciRun.outage.specs} of ${ciRun.outage.failedSpecs} failed spec files share one error, which usually means an environment problem rather than separate failures: ${ciRun.outage.signature}.${hint}`);
+  }
+
+  /** Whether the run's failures are new to the main branch, and the last clean main run before it. */
+  function noveltyNote(ciRun, mainBranch) {
+    if (!ciRun.failures.length) return null;
+    const novelty = ciRun.newFailures ? `${ciRun.newFailures} of ${ciRun.failures.length} failure(s) are new: the test never failed on ${mainBranch} before this run.` : `Every failure here had failed on ${mainBranch} before.`;
+    const baseline = ciRun.baseline ? ` Last ${mainBranch} run with no failures before it: ${fmtDate(ciRun.baseline.timestamp)} (${ciRun.baseline.commit}).` : ` No earlier ${mainBranch} run without failures.`;
+    return h('p', { class: 'muted' }, novelty, baseline);
+  }
+
+  function retriedList(ciRun) {
+    if (!ciRun.retried.length) return null;
+    const outcome = (entry) => (entry.state === 'passed' ? 'passed on a retry' : 'failed every attempt');
+    return h(
+      'details',
+      null,
+      h('summary', null, `Needed a retry (${ciRun.retried.length})`),
+      h(
+        'ul',
+        null,
+        ciRun.retried.map((entry) => h('li', null, `${entry.it} — ${fileName(entry.file)}: ${entry.attempts} attempts, ${outcome(entry)}`)),
+      ),
+    );
+  }
+
+  function runFailures(ciRun) {
+    if (!ciRun.failures.length) return h('p', { class: 'muted' }, 'No failures recorded in this run.');
+    return ciRun.failures.map((failure) =>
+      h(
+        'div',
+        { class: 'failure' },
+        h('div', { class: 'title' }, failure.it, failure.isNew ? badge('new', 'bad') : null, failure.suppressed ? badge('suppressed', 'muted') : null),
+        h('div', { class: 'muted' }, `${failure.file} › ${failure.context.join(' › ')} · ${fmtDuration(failure.duration)}`),
+        h('pre', { class: 'error' }, failure.error || 'No error message recorded.'),
+        failure.screenshotsOf ? h('div', { class: 'shots' }, localScreenshots(failure.screenshotsOf).map(screenshot)) : null,
+      ),
+    );
+  }
+
+  function runDetailRow(ciRun) {
+    const excluded = ciRun.suppression ? h('p', null, 'Excluded from statistics: ', ticket(ciRun.suppression.ticket), ` — ${ciRun.suppression.reason}`) : null;
+    const context = [outageNotice(ciRun), noveltyNote(ciRun, state.model.ci.mainBranch), retriedList(ciRun)];
+    return h('tr', { class: 'detail' }, h('td', { colspan: LIVE ? '9' : '8' }, excluded, context, runFailures(ciRun)));
   }
 
   function runRows(ciRun) {
@@ -862,7 +995,7 @@
     const row = h(
       'tr',
       rowProps,
-      LIVE ? h('td', { class: 'select' }, ciRun.suppression ? null : checkbox(state.selectedRuns.has(ciRun.commit), (on) => toggle(state.selectedRuns, ciRun.commit, on), `Select run ${ciRun.runId}`, `select:run:${ciRun.runId}`)) : null,
+      runSelectCell(ciRun),
       h('td', null, button(fmtDate(ciRun.timestamp)), ciRun.current ? h('div', null, badge('This build', 'muted')) : null),
       h('td', null, ciRun.branch || state.model.ci.mainBranch),
       h('td', null, link(ciRun.commitUrl, ciRun.commit || '—')),
@@ -872,50 +1005,7 @@
       h('td', { class: 'num' }, fmtDuration(stats.duration)),
       h('td', null, ciRun.suppression ? badge(`Excluded ${ciRun.suppression.ticket}`, 'muted') : runResultBadge(ciRun)),
     );
-    if (!open) return [row];
-    const mainBranch = state.model.ci.mainBranch;
-    const context = [
-      ciRun.outage
-        ? h(
-            'p',
-            { class: 'notice notice-warn' },
-            `${ciRun.outage.specs} of ${ciRun.outage.failedSpecs} failed spec files share one error, which usually means an environment problem rather than separate failures: ${ciRun.outage.signature}.${LIVE && !ciRun.suppression ? ' If it was an outage, select the run and exclude it.' : ''}`,
-          )
-        : null,
-      ciRun.failures.length
-        ? h(
-            'p',
-            { class: 'muted' },
-            ciRun.newFailures ? `${ciRun.newFailures} of ${ciRun.failures.length} failure(s) are new: the test never failed on ${mainBranch} before this run.` : `Every failure here had failed on ${mainBranch} before.`,
-            ciRun.baseline ? ` Last ${mainBranch} run with no failures before it: ${fmtDate(ciRun.baseline.timestamp)} (${ciRun.baseline.commit}).` : ` No earlier ${mainBranch} run without failures.`,
-          )
-        : null,
-      ciRun.retried.length
-        ? h(
-            'details',
-            null,
-            h('summary', null, `Needed a retry (${ciRun.retried.length})`),
-            h(
-              'ul',
-              null,
-              ciRun.retried.map((entry) => h('li', null, `${entry.it} — ${fileName(entry.file)}: ${entry.attempts} attempts, ${entry.state === 'passed' ? 'passed on a retry' : 'failed every attempt'}`)),
-            ),
-          )
-        : null,
-    ];
-    const detail = ciRun.failures.length
-      ? ciRun.failures.map((failure) =>
-          h(
-            'div',
-            { class: 'failure' },
-            h('div', { class: 'title' }, failure.it, failure.isNew ? badge('new', 'bad') : null, failure.suppressed ? badge('suppressed', 'muted') : null),
-            h('div', { class: 'muted' }, `${failure.file} › ${failure.context.join(' › ')} · ${fmtDuration(failure.duration)}`),
-            h('pre', { class: 'error' }, failure.error || 'No error message recorded.'),
-            failure.screenshotsOf ? h('div', { class: 'shots' }, localScreenshots(failure.screenshotsOf).map(screenshot)) : null,
-          ),
-        )
-      : h('p', { class: 'muted' }, 'No failures recorded in this run.');
-    return [row, h('tr', { class: 'detail' }, h('td', { colspan: LIVE ? '9' : '8' }, ciRun.suppression ? h('p', null, 'Excluded from statistics: ', ticket(ciRun.suppression.ticket), ` — ${ciRun.suppression.reason}`) : null, context, detail))];
+    return open ? [row, runDetailRow(ciRun)] : [row];
   }
 
   /** Bars of the recent durations of one spec, scaled to its slowest. */
@@ -928,6 +1018,13 @@
     );
   }
 
+  /** The latest duration against the median before it: `+40%`, `-5%`, or a dash with no median. */
+  function durationChange(entry) {
+    if (!entry.median) return '—';
+    const sign = entry.latest >= entry.median ? '+' : '';
+    return `${sign}${Math.round(((entry.latest - entry.median) / entry.median) * 100)}%`;
+  }
+
   function durationRows(durations) {
     return durations.map((entry) =>
       h(
@@ -936,7 +1033,7 @@
         h('td', null, entry.file),
         h('td', { class: 'num' }, fmtDuration(entry.latest)),
         h('td', { class: 'num' }, entry.median === null ? '—' : fmtDuration(entry.median)),
-        h('td', { class: 'num' }, entry.median ? `${entry.latest >= entry.median ? '+' : ''}${Math.round(((entry.latest - entry.median) / entry.median) * 100)}%` : '—'),
+        h('td', { class: 'num' }, durationChange(entry)),
         h('td', null, durationBars(entry.recent)),
         h('td', null, entry.slower ? badge('Slower', 'warn') : null),
       ),
@@ -1062,8 +1159,8 @@
             h('td', { class: 'nowrap' }, fmtDate(entry.startedAt)),
             h('td', null, `${entry.branch || '?'}@${entry.commit || '?'}`),
             h('td', null, entry.env || '—'),
-            h('td', null, entry.stats ? badge(runStats(entry), entry.stats.failed ? 'bad' : 'good') : badge('no counts', 'muted')),
-            h('td', null, entry.id === local.run?.id ? badge('Shown', 'muted') : h('button', { type: 'button', disabled: state.busy, onclick: () => showLocalRun(entry.id === local.runs[0].id ? null : entry.id) }, 'Show')),
+            h('td', null, savedRunBadge(entry)),
+            h('td', null, showRunCell(local, entry)),
           ),
         ),
         'No saved runs.',
@@ -1134,10 +1231,8 @@
                 h('h3', null, failure.title),
                 h('p', { class: 'muted' }, `${failure.file} › ${failure.path.join(' › ')} · ${failure.duration} · ${fmtDate(failure.timestamp)}`),
                 h('p', { class: 'verdict' }, ciVerdict(failure, totalRuns)),
-                failure.refs.length || failure.bugs.length ? h('p', null, failure.refs.length ? `Refs: ${failure.refs.join(', ')} ` : '', failure.bugs.length ? ['Bugs: ', tickets(failure.bugs)] : null) : null,
-                failure.suppressed
-                  ? h('p', { class: 'muted' }, `Known failure: suppressed since ${failure.suppressed.since}${failure.suppressed.until ? ` until ${failure.suppressed.until}` : ''}${failure.suppressed.reason ? ` (${failure.suppressed.reason})` : ''}.`)
-                  : null,
+                failureReferences(failure),
+                knownFailureNote(failure.suppressed),
                 h('pre', { class: 'error' }, failure.message),
                 failure.stack ? h('details', null, h('summary', null, 'Stack trace'), h('pre', null, failure.stack)) : null,
                 failure.screenshots.length ? h('div', { class: 'shots' }, failure.screenshots.map(screenshot)) : h('p', { class: 'muted' }, 'No screenshot found for this failure.'),
@@ -1261,28 +1356,27 @@
     render();
   }
 
+  /** Copy the plan shown, grouped or not, as a Markdown table. */
+  async function copyPlan(rows, count) {
+    try {
+      await navigator.clipboard.writeText(planMarkdown(rows));
+      state.notice = { kind: 'success', text: `Copied ${count} plan item(s) as a Markdown table.` };
+    } catch {
+      state.notice = { kind: 'error', text: 'The browser refused clipboard access.' };
+    }
+    render();
+  }
+
   function renderPlan() {
     const model = state.model;
     const byFile = planGroupBy() === 'file';
     const kinds = [...new Set(model.plan.map((item) => item.kind))];
     const items = model.plan.filter((item) => state.planKind === 'all' || item.kind === state.planKind);
     const groups = model.planByFile.map((group) => (state.planKind === 'all' ? group : { ...group, items: group.items.filter((item) => item.kind === state.planKind) })).filter((group) => group.items.length);
-    const copy = h(
-      'button',
-      {
-        type: 'button',
-        onclick: async () => {
-          try {
-            await navigator.clipboard.writeText(planMarkdown(byFile ? groups.flatMap((group) => group.items.map((item) => ({ ...item, file: group.file || group.label }))) : items));
-            state.notice = { kind: 'success', text: `Copied ${items.length} plan item(s) as a Markdown table.` };
-          } catch {
-            state.notice = { kind: 'error', text: 'The browser refused clipboard access.' };
-          }
-          render();
-        },
-      },
-      'Copy as Markdown',
-    );
+    // Grouped by file, each item is copied under its group's file, so a bug shared by several files is listed under each.
+    const withGroupFile = (group) => group.items.map((item) => ({ ...item, file: group.file || group.label }));
+    const copyRows = byFile ? groups.flatMap(withGroupFile) : items;
+    const copy = h('button', { type: 'button', onclick: () => copyPlan(copyRows, items.length) }, 'Copy as Markdown');
     return [
       section(
         byFile ? `Work plan by spec file (${groups.length} files, ${items.length} items)` : `Work plan (${items.length})`,

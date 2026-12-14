@@ -9,7 +9,7 @@ const { parseLedger } = require('../ledger-lib');
 const lib = require('../flaky-suppressions-lib');
 const { assembleModel, planByFile, parseGitHubRemote, linkBuilder, ticketTemplate, currentBuildId } = require('../dashboard/model');
 const insights = require('../dashboard/insights');
-const { firstAdded } = require('../dashboard/references');
+const { firstAdded, idPattern } = require('../dashboard/references');
 const { renderSummary, md } = require('../dashboard/summary');
 const { actions, ActionError } = require('../dashboard/actions');
 const { createHandler } = require('../dashboard/server');
@@ -101,7 +101,9 @@ describe('dashboard model', () => {
     assert.equal(broken.streak, 4);
     assert.equal(broken.actionable, true);
     assert.equal(broken.timeline, '0000001111');
-    assert.equal(tests.get('CartPage.STANDARD: Then Flaky').actionable, false);
+    assert.equal(tests.get('CartPage.STANDARD: Then Flaky').actionable, true, '3 of 10 runs is over the 25% cap');
+    assert.equal(tests.get('CartPage.STANDARD: Then Flaky').overCap, true);
+    assert.equal(tests.get('CartPage.STANDARD: Then Old').actionable, false, 'no streak and 10% of runs');
     assert.equal(tests.get('CartPage.STANDARD: Then Old').classification, 'flaky', '1 of 10 runs is the 10% boundary');
     assert.equal(model().ci.scopes.all.tests[0].it, 'CartPage.STANDARD: Then Broken', 'actionable tests come first');
   });
@@ -117,28 +119,56 @@ describe('dashboard model', () => {
     const suppressionSources = {
       ...emptyFile(),
       suppressions: [
-        { file: SPEC, it: 'CartPage.STANDARD: Then Flaky', reason: 'r', ticket: 'ACTIVE' },
+        { file: SPEC, it: 'CartPage.STANDARD: Then Old', reason: 'r', ticket: 'ACTIVE', expiresAt: '2026-12-31' },
         { file: SPEC, it: 'CartPage.STANDARD: Then Old', reason: 'r', ticket: 'EXPIRED', expiresAt: '2026-11-15' },
         { file: SPEC, it: 'CartPage.STANDARD: Then Broken', reason: 'r', ticket: 'LAPSED', expiresAt: '2026-11-16' },
-        { file: SPEC, it: 'CartPage.STANDARD: Then Gone', reason: 'r', ticket: 'NONE' },
+        { file: SPEC, it: 'CartPage.STANDARD: Then Flaky', reason: 'r', ticket: 'OVER-CAP', expiresAt: '2026-12-31' },
+        { file: SPEC, it: 'CartPage.STANDARD: Then Gone', reason: 'r', ticket: 'NONE', expiresAt: '2026-12-31' },
+        { file: SPEC, it: 'CartPage.STANDARD: Then Gone', reason: 'r', ticket: 'UNDATED' },
       ],
     };
     const statuses = Object.fromEntries(model({ suppressionSources }).ci.scopes.all.suppressions.map((rule) => [rule.ticket, rule.status]));
-    assert.deepEqual(statuses, { ACTIVE: 'active', EXPIRED: 'expired', LAPSED: 'lapsed', NONE: 'no-failures' });
+    assert.deepEqual(statuses, { ACTIVE: 'active', EXPIRED: 'expired', LAPSED: 'lapsed', 'OVER-CAP': 'over-cap', NONE: 'no-failures', UNDATED: 'invalid' });
   });
 
-  test('a lapsed suppression no longer hides the test, an active one does', () => {
+  test('a lapsed or undated suppression no longer hides the test, an active one does', () => {
     const suppressionSources = {
       ...emptyFile(),
       suppressions: [
-        { file: SPEC, it: 'CartPage.STANDARD: Then Flaky', reason: 'r', ticket: 'ACTIVE' },
+        { file: SPEC, it: 'CartPage.STANDARD: Then Old', reason: 'r', ticket: 'ACTIVE', expiresAt: '2026-12-31' },
         { file: SPEC, it: 'CartPage.STANDARD: Then Broken', reason: 'r', ticket: 'LAPSED', expiresAt: '2026-11-16' },
+        { file: SPEC, it: 'CartPage.STANDARD: Then Flaky', reason: 'r', ticket: 'UNDATED' },
       ],
     };
-    const tests = new Map(model({ suppressionSources }).ci.scopes.all.tests.map((entry) => [entry.it, entry]));
-    assert.equal(tests.get('CartPage.STANDARD: Then Flaky').suppressedBy.ticket, 'ACTIVE');
+    const result = model({ suppressionSources });
+    const tests = new Map(result.ci.scopes.all.tests.map((entry) => [entry.it, entry]));
+    assert.equal(tests.get('CartPage.STANDARD: Then Old').suppressedBy.ticket, 'ACTIVE');
     assert.equal(tests.get('CartPage.STANDARD: Then Broken').suppressedBy, null);
     assert.equal(tests.get('CartPage.STANDARD: Then Broken').actionable, true);
+    assert.equal(tests.get('CartPage.STANDARD: Then Flaky').suppressedBy, null, 'a suppression without until masks nothing');
+    const suppressionPlan = result.plan.filter((item) => item.kind === 'suppression').map((item) => [item.priority, item.detail]);
+    assert.deepEqual(suppressionPlan, [
+      ['P1', 'failed again after its expiry 2026-11-16 (LAPSED)'],
+      ['P1', 'missing until date: it masks nothing until one is set (UNDATED)'],
+    ]);
+  });
+
+  test('a suppressed test over the 25% cap stays in Need action but leaves the flaky rate excl. suppressed', () => {
+    const suppressionSources = { ...emptyFile(), suppressions: [{ file: SPEC, it: 'CartPage.STANDARD: Then Flaky', reason: 'r', ticket: 'BUG-CART-001', expiresAt: '2026-12-31' }] };
+    const unsuppressed = model().ci.scopes.all;
+    const result = model({ suppressionSources });
+    const scope = result.ci.scopes.all;
+    const flakyTest = scope.tests.find((entry) => entry.it === 'CartPage.STANDARD: Then Flaky');
+    assert.equal(flakyTest.suppressedBy.ticket, 'BUG-CART-001');
+    assert.equal(flakyTest.actionable, true);
+    assert.ok(Number(scope.stats.all.flakyResultRate) < Number(unsuppressed.stats.all.flakyResultRate), 'excl. suppressed drops');
+    assert.equal(scope.stats.all.flakyResultRateAll, unsuppressed.stats.all.flakyResultRateAll, 'incl. suppressed keeps it');
+    const items = result.plan.filter((item) => item.title === 'CartPage.STANDARD: Then Flaky');
+    assert.deepEqual(
+      items.map((item) => [item.priority, item.kind, item.detail]),
+      [['P1', 'suppression', 'over the 25% fail-rate cap: fix or skip the test (BUG-CART-001)']],
+      'planned once, as its suppression',
+    );
   });
 
   test('a excluded run drops the run from the analysis and marks it in the run list', () => {
@@ -178,18 +208,23 @@ describe('dashboard model', () => {
       plan.map((item) => [item.priority, item.kind]),
       [
         ['P1', 'failing'],
+        ['P1', 'failing'],
         ['P2', 'missing'],
         ['P3', 'skipped'],
         ['P3', 'bug'],
       ],
     );
-    assert.equal(plan[3].detail, 'Cart; 1 check(s) reference it, some skipped; block priority P3; severity High');
+    assert.equal(plan[4].detail, 'Cart; 1 check(s) reference it, some skipped; block priority P3; severity High');
   });
 
   test('parseGitHubRemote reads SSH and HTTPS remotes and ignores other hosts', () => {
     assert.equal(parseGitHubRemote('git@github.com:owner/repo.git'), 'owner/repo');
     assert.equal(parseGitHubRemote('https://github.com/owner/repo'), 'owner/repo');
+    assert.equal(parseGitHubRemote('https://github.com/owner/repo.git/'), 'owner/repo');
+    assert.equal(parseGitHubRemote('https://github.com/owner'), null);
+    assert.equal(parseGitHubRemote('https://github.com/owner/repo/tree/main'), null);
     assert.equal(parseGitHubRemote('https://dev.azure.com/org/project/_git/repo'), null);
+    assert.equal(parseGitHubRemote(`https://github.com/${'/'.repeat(50000)}x`), null, 'a long path is split, not backtracked');
     assert.equal(linkBuilder(null).build('1-1'), null);
   });
 });
@@ -212,17 +247,35 @@ describe('dashboard actions', () => {
 
   test('suppressTests edits the spec of each picked failure with the bug ids, reason and expiry', () => {
     const specs = fakeSpecs();
-    const result = actions.suppressTests(emptyFile(), { keys: [KEY('CartPage.STANDARD: Then Broken')], bugs: 'BUG-CART-001', reason: 'Known', days: 14 }, { ...context, specs });
+    const result = actions.suppressTests(emptyFile(), { keys: [KEY('CartPage.STANDARD: Then Old')], bugs: 'BUG-CART-001', reason: 'Known', days: 14 }, { ...context, specs });
     assert.deepEqual(result.changed, [SPEC]);
-    assert.deepEqual(specs.calls, [['suppress', ['CartPage.STANDARD: Then Broken'], { bugs: ['BUG-CART-001'], reason: 'Known', expiresAt: '2026-12-04', today: '2026-11-20' }]]);
+    assert.deepEqual(specs.calls, [['suppress', ['CartPage.STANDARD: Then Old'], { bugs: ['BUG-CART-001'], reason: 'Known', expiresAt: '2026-12-04', today: '2026-11-20' }]]);
   });
 
-  test('suppressTests refuses an invalid bug id, an unknown failure and an invalid expiry', () => {
+  test('suppressTests refuses an invalid bug id, an unknown failure, and a missing or invalid expiry', () => {
     const specs = fakeSpecs();
-    assert.throws(() => actions.suppressTests(emptyFile(), { keys: [KEY('CartPage.STANDARD: Then Broken')], bugs: 'BUG-1' }, { ...context, specs }), { status: 409 });
-    assert.throws(() => actions.suppressTests(emptyFile(), { keys: ['nope'], bugs: 'BUG-CART-001' }, { ...context, specs }), { status: 404 });
-    assert.throws(() => actions.suppressTests(emptyFile(), { keys: [KEY('CartPage.STANDARD: Then Broken')], bugs: 'BUG-CART-001', days: 0 }, { ...context, specs }), { status: 400 });
+    const old = KEY('CartPage.STANDARD: Then Old');
+    assert.throws(() => actions.suppressTests(emptyFile(), { keys: [old], bugs: 'BUG-1', days: 7 }, { ...context, specs }), { status: 409 });
+    assert.throws(() => actions.suppressTests(emptyFile(), { keys: ['nope'], bugs: 'BUG-CART-001', days: 7 }, { ...context, specs }), { status: 404 });
+    assert.throws(() => actions.suppressTests(emptyFile(), { keys: [old], bugs: 'BUG-CART-001', days: 0 }, { ...context, specs }), { status: 400 });
+    assert.throws(() => actions.suppressTests(emptyFile(), { keys: [old], bugs: 'BUG-CART-001' }, { ...context, specs }), { status: 400, message: '"days" is required.' });
+    assert.throws(() => actions.suppressTests(emptyFile(), { keys: [old], bugs: 'BUG-CART-001', days: '' }, { ...context, specs }), { status: 400 });
     assert.equal(specs.calls.length, 0);
+  });
+
+  test('suppressTests allows a test failing in exactly 25% of runs and refuses one above, in the selected environment', () => {
+    const specs = fakeSpecs();
+    // Eight runs, four per environment; "Then Edge" fails in two qa runs: 2/8 overall, 2/4 in qa.
+    const runs = Array.from({ length: 8 }, (_, index) => ({ commit: `e${index}`, env: index < 4 ? 'qa' : 'dev', timestamp: `2026-11-1${index}T00:00:00Z`, failures: index < 2 ? [failure('CartPage.STANDARD: Then Edge')] : [] }));
+    const body = (env) => ({ keys: [KEY('CartPage.STANDARD: Then Edge')], bugs: 'BUG-CART-001', days: 7, env });
+    assert.deepEqual(actions.suppressTests(emptyFile(), body('all'), { runs, today: '2026-11-20', specs }).changed, [SPEC], '2/8 is exactly 25%');
+    assert.throws(() => actions.suppressTests(emptyFile(), body('qa'), { runs, today: '2026-11-20', specs }), {
+      status: 409,
+      message: /"CartPage\.STANDARD: Then Edge" \(2\/4 qa runs, 50%\) failed in more than 25% of runs.*fix the test, or skip it/,
+    });
+    assert.throws(() => actions.suppressTests(emptyFile(), body('dev'), { runs, today: '2026-11-20', specs }), { status: 404, message: /No failure in the dev ledger runs/ });
+    assert.throws(() => actions.suppressTests(emptyFile(), { keys: [KEY('CartPage.STANDARD: Then Broken')], bugs: 'BUG-CART-001', days: 7 }, { ...context, specs }), { status: 409, message: /4\/10 runs, 40%/ });
+    assert.equal(specs.calls.length, 1);
   });
 
   test('unsuppressTests and extendSuppressions refuse a suppression the specs no longer have', () => {
@@ -323,11 +376,13 @@ describe('dashboard server', () => {
   test('a suppress request edits the spec and an exclude request writes the suppressions file', async () => {
     const server = await startServer();
     try {
-      const body = JSON.stringify({ keys: [KEY('CartPage.STANDARD: Then Broken')], bugs: 'BUG-CART-009' });
+      const body = JSON.stringify({ keys: [KEY('CartPage.STANDARD: Then Old')], bugs: 'BUG-CART-009', days: 30, env: 'dev' });
       const response = await server.request('POST', '/api/suppressions', { body, headers: { 'Content-Type': 'application/json' } });
       assert.equal(response.status, 200, response.text);
       assert.match(JSON.parse(response.text).message, /Review and commit .*cart-page\.ui\.spec\.js/);
-      assert.deepEqual(server.edits, [['CartPage.STANDARD: Then Broken', ['BUG-CART-009']]]);
+      assert.deepEqual(server.edits, [['CartPage.STANDARD: Then Old', ['BUG-CART-009']]]);
+      const overCap = await server.request('POST', '/api/suppressions', { body: JSON.stringify({ keys: [KEY('CartPage.STANDARD: Then Broken')], bugs: 'BUG-CART-009', days: 30, env: 'dev' }), headers: { 'Content-Type': 'application/json' } });
+      assert.equal(overCap.status, 409, 'a test failing in 4/10 dev runs is refused');
       const exclude = await server.request('POST', '/api/excluded-runs', { body: JSON.stringify({ commits: ['c9'], ticket: 'OPS-1' }), headers: { 'Content-Type': 'application/json' } });
       assert.equal(exclude.status, 200, exclude.text);
       assert.equal(lib.loadExcludedRunsFile(server.excludedRunsPath).excludedRuns[0].commit, 'c9');
@@ -415,6 +470,15 @@ describe('dashboard insights', () => {
     const found = firstAdded(log, ['BUG-1', 'BUG-12']);
     assert.deepEqual(found.get('BUG-12'), { commit: 'aaa1111', date: '2025-01-02' });
     assert.deepEqual(found.get('BUG-1'), { commit: 'bbb2222', date: '2025-03-04' });
+  });
+
+  test('idPattern matches an id only as a whole word', () => {
+    const matcher = idPattern('BUG-1');
+    assert.deepEqual(
+      ["req({ bugs: ['BUG-1'] })", 'BUG-12', 'XBUG-1', 'BUG-1-2', 'BUG-12 then BUG-1.', 'BUG-1'].map((text) => matcher.test(text)),
+      [true, false, false, false, true, true],
+    );
+    assert.equal(idPattern('https://x.example/a?id=(1)').test('see https://x.example/a?id=(1) here'), true, 'no escaping needed');
   });
 
   test('ticketTemplate accepts only an https URL with an {id} placeholder', () => {

@@ -34,10 +34,10 @@ function errorSignature(message) {
       .map((line) => line.trim())
       .find(Boolean) || 'No error message recorded';
   return firstLine
-    .replace(/https?:\/\/\S+/g, '<url>')
-    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<uuid>')
-    .replace(/\b[0-9a-f]{12,}\b/gi, '<id>')
-    .replace(/\d+/g, 'N')
+    .replaceAll(/https?:\/\/\S+/g, '<url>')
+    .replaceAll(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<uuid>')
+    .replaceAll(/\b[0-9a-f]{12,}\b/gi, '<id>')
+    .replaceAll(/\d+/g, 'N')
     .slice(0, 200);
 }
 
