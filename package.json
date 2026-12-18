@@ -69,8 +69,6 @@
     "dashboard": "node scripts/dashboard/server.js",
     "dashboard:build": "node scripts/dashboard/build.js",
     "dashboard:summary": "node scripts/dashboard/summary.js",
-    "dashboard:multi:build": "node scripts/dashboard/multi/build.js",
-    "dashboard:multi:summary": "node scripts/dashboard/multi/summary.js",
     "test:scripts": "node --test scripts/__tests__"
   },
   "private": false,

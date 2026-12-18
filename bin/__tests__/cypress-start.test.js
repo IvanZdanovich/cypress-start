@@ -13,10 +13,10 @@ const {
   FULL_SETUP_DEV_DEPENDENCIES,
   MANIFEST_FILE,
   validateProjectName,
-  copyDirectory,
   copySpecificFiles,
   copyOrUpdatePackageJson,
   isExcludedFromUpdate,
+  copyModuleEntry,
   isSeedOnlyFile,
   buildTemplateFileList,
   readManifest,
@@ -96,20 +96,27 @@ test('validateProjectName still rejects an existing file when existing directori
   });
 });
 
-// --- copyDirectory ---------------------------------------------------------
+// --- copyModuleEntry -------------------------------------------------------
 
-test('copyDirectory recursively copies files and nested folders', async () => {
+test("copyModuleEntry copies a directory, keeps the project's own settings and skips the template's own files", async () => {
   await withTmpCwd((tmp) => {
-    const src = path.join(tmp, 'src');
-    const dest = path.join(tmp, 'dest');
-    fs.mkdirSync(path.join(src, 'nested'), { recursive: true });
-    fs.writeFileSync(path.join(src, 'a.txt'), 'a');
-    fs.writeFileSync(path.join(src, 'nested', 'b.txt'), 'b');
+    const write = (file, content) => {
+      fs.mkdirSync(path.dirname(path.join(tmp, file)), { recursive: true });
+      fs.writeFileSync(path.join(tmp, file), content);
+    };
+    const read = (file) => fs.readFileSync(path.join(tmp, 'project', file), 'utf8');
+    write('template/scripts/dashboard/config.json', 'template');
+    write('template/scripts/dashboard/multi/view.js', 'new');
+    write('template/.github/workflows/cli-tests.yml', 'template only');
+    write('template/.github/workflows/tests.yml', 'new');
+    write('project/scripts/dashboard/config.json', 'mine');
+    const copy = (entry) => copyModuleEntry(path.join(tmp, 'project'), path.join(tmp, 'template'), entry);
 
-    copyDirectory(src, dest);
-
-    assert.equal(fs.readFileSync(path.join(dest, 'a.txt'), 'utf8'), 'a');
-    assert.equal(fs.readFileSync(path.join(dest, 'nested', 'b.txt'), 'utf8'), 'b');
+    assert.deepEqual(copy('scripts/dashboard/').toSorted(), ['scripts/dashboard/config.json', 'scripts/dashboard/multi/view.js']);
+    assert.equal(read('scripts/dashboard/config.json'), 'mine');
+    assert.equal(read('scripts/dashboard/multi/view.js'), 'new');
+    assert.deepEqual(copy('.github/workflows/'), ['.github/workflows/tests.yml']);
+    assert.deepEqual(copy('missing/'), []);
   });
 });
 
@@ -381,6 +388,7 @@ test('isSeedOnlyFile identifies the project-owned data files and nothing else', 
   assert.equal(isSeedOnlyFile('bug-log/bug-log.json'), true);
   assert.equal(isSeedOnlyFile('scripts/excluded-runs.json'), true);
   assert.equal(isSeedOnlyFile('scripts/thresholds.json'), true);
+  assert.equal(isSeedOnlyFile('scripts/dashboard/config.json'), true);
   // normalises back-slashes on Windows-style paths
   assert.equal(isSeedOnlyFile('scripts' + path.sep + 'thresholds.json'), true);
   // unrelated files must return false

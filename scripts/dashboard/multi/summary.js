@@ -1,20 +1,10 @@
-#!/usr/bin/env node
 /**
- * Consolidated multi-project dashboard Markdown summary: `npm run dashboard:multi:summary`.
- *
- * Prints a cross-project Markdown summary (per-project pass/flaky rates, total actionable items,
- * and worst offenders) to `$GITHUB_STEP_SUMMARY` when set, or to stdout / `--output <path>`.
- *
- * Usage:
- *   npm run dashboard:multi:summary
- *   npm run dashboard:multi:summary -- --offline --model other-project=/path/to/dashboard-model.json
+ * The "All projects" part of the CI job summary: pass and flaky rates per project, and the tests that most need action.
+ * `npm run dashboard:summary` adds it when config.json lists other `projects`.
  */
 
-const fs = require('node:fs');
 const path = require('node:path');
-const { WORKSPACE } = require('../model');
-const { md } = require('../summary');
-const { buildMultiDashboardModel, parseModelOverrides, DEFAULT_CONFIG_PATH } = require('./aggregate');
+const { md } = require('../markdown');
 
 const WORST_OFFENDERS_LIMIT = 10;
 
@@ -34,7 +24,7 @@ function latestStatus(project) {
  */
 function renderMultiSummary(model) {
   const lines = [
-    `## ${md(model.title || 'Consolidated Test Dashboard')} summary`,
+    '## All projects',
     '',
     `**${model.totals.loadedProjects}/${model.totals.projects} projects loaded** · ` +
       `${model.totals.actionableCount} actionable test(s) · ` +
@@ -73,40 +63,7 @@ function renderMultiSummary(model) {
     lines.push('No actionable failing tests across loaded projects.', '');
   }
 
-  lines.push('_Download the `multi-dashboard` artifact and open `multi-dashboard.html` for the full interactive view._', '');
   return lines.join('\n');
 }
 
-function flagValue(argv, flag) {
-  const index = argv.indexOf(flag);
-  return index !== -1 && argv[index + 1] ? argv[index + 1] : null;
-}
-
-function main() {
-  const argv = process.argv.slice(2);
-  const modelJson = flagValue(argv, '--from-json');
-  const model = modelJson
-    ? JSON.parse(fs.readFileSync(path.resolve(WORKSPACE, modelJson), 'utf8'))
-    : buildMultiDashboardModel({
-        configPath: flagValue(argv, '--config') || DEFAULT_CONFIG_PATH,
-        overrides: parseModelOverrides(argv),
-        noFetch: argv.includes('--no-fetch'),
-        offline: argv.includes('--offline'),
-      });
-
-  const markdown = renderMultiSummary(model);
-  const outputArg = flagValue(argv, '--output');
-  const target = outputArg ? path.resolve(WORKSPACE, outputArg) : process.env.GITHUB_STEP_SUMMARY;
-
-  if (!target) {
-    process.stdout.write(`${markdown}\n`);
-    return;
-  }
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.appendFileSync(target, `${markdown}\n`);
-  console.log(`Multi-dashboard summary written to ${path.relative(process.cwd(), target) || target}`);
-}
-
 module.exports = { renderMultiSummary };
-
-if (require.main === module) main();

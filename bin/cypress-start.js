@@ -120,8 +120,6 @@ const OPTIONAL_MODULES = {
       dashboard: 'node scripts/dashboard/server.js',
       'dashboard:build': 'node scripts/dashboard/build.js',
       'dashboard:summary': 'node scripts/dashboard/summary.js',
-      'dashboard:multi:build': 'node scripts/dashboard/multi/build.js',
-      'dashboard:multi:summary': 'node scripts/dashboard/multi/summary.js',
       'check:references': 'node scripts/check-references.js',
       'local-runs': 'node scripts/local-runs.js',
       'test:scripts': 'node --test scripts/__tests__',
@@ -242,25 +240,6 @@ ${COLORS.bright}${COLORS.blue}╔═══════════════�
   `);
 }
 
-function copyDirectory(source, destination) {
-  if (!fs.existsSync(destination)) {
-    fs.mkdirSync(destination, { recursive: true });
-  }
-
-  const entries = fs.readdirSync(source, { withFileTypes: true });
-
-  for (const entry of entries) {
-    const sourcePath = path.join(source, entry.name);
-    const destPath = path.join(destination, entry.name);
-
-    if (entry.isDirectory()) {
-      copyDirectory(sourcePath, destPath);
-    } else {
-      fs.copyFileSync(sourcePath, destPath);
-    }
-  }
-}
-
 // --- Update / manifest helpers --------------------------------------------
 
 // Files that must never be overwritten or deleted by an update because they are
@@ -288,10 +267,10 @@ function isExcludedFromUpdate(relPath) {
   return /^cypress\/sensitive-data\//.test(normalized) && !normalized.endsWith('env-users.example.json');
 }
 
-// Data files the project edits over time (logged bugs, flaky suppressions,
-// auto-tightened lint thresholds). An update creates them when missing but never
+// Files the project edits over time (logged bugs, excluded runs, auto-tightened
+// lint thresholds, dashboard settings). An update creates them when missing but never
 // overwrites an existing copy.
-const SEED_ONLY_FILES = new Set(['bug-log/bug-log.json', 'scripts/excluded-runs.json', 'scripts/thresholds.json']);
+const SEED_ONLY_FILES = new Set(['bug-log/bug-log.json', 'scripts/excluded-runs.json', 'scripts/thresholds.json', 'scripts/dashboard/config.json']);
 
 function isSeedOnlyFile(relPath) {
   return SEED_ONLY_FILES.has(relPath.split(path.sep).join('/'));
@@ -584,15 +563,17 @@ async function copyOrUpdatePackageJson(projectPath, selectedModules, tempPath, {
 // project already has. Returns the files it covers, to record in the manifest.
 function copyModuleEntry(projectPath, tempPath, filePath) {
   const sourcePath = path.join(tempPath, filePath);
-  const destPath = path.join(projectPath, filePath);
   if (!fs.existsSync(sourcePath)) return [];
-  fs.mkdirSync(path.dirname(destPath), { recursive: true });
-  if (fs.statSync(sourcePath).isDirectory()) {
-    copyDirectory(sourcePath, destPath);
-    return buildTemplateFileList(sourcePath).map((rel) => filePath.replace(/\/$/, '') + '/' + rel);
+  const isDirectory = fs.statSync(sourcePath).isDirectory();
+  const files = isDirectory ? buildTemplateFileList(sourcePath).map((rel) => path.posix.join(filePath, rel)) : [filePath];
+  const managed = files.filter((rel) => !isExcludedFromUpdate(rel));
+  for (const rel of managed) {
+    const destPath = path.join(projectPath, rel);
+    if (isSeedOnlyFile(rel) && fs.existsSync(destPath)) continue;
+    fs.mkdirSync(path.dirname(destPath), { recursive: true });
+    fs.copyFileSync(path.join(tempPath, rel), destPath);
   }
-  if (!(isSeedOnlyFile(filePath) && fs.existsSync(destPath))) fs.copyFileSync(sourcePath, destPath);
-  return [filePath];
+  return managed;
 }
 
 // Copies the files of the selected modules. Returns every file copied.
@@ -1197,10 +1178,10 @@ module.exports = {
   pruneCliTooling,
   MANIFEST_FILE,
   validateProjectName,
-  copyDirectory,
   copySpecificFiles,
   copyOrUpdatePackageJson,
   isExcludedFromUpdate,
+  copyModuleEntry,
   isSeedOnlyFile,
   buildTemplateFileList,
   readManifest,

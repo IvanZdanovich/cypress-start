@@ -615,7 +615,18 @@ function readJson(filePath, fallback) {
 /** scripts/dashboard/config.json; DASHBOARD_TICKET_URL and DASHBOARD_DEFAULT_ENV take precedence over its keys. */
 function loadConfig() {
   const file = readJson(CONFIG_PATH, {});
-  return { ...file, ticketUrl: process.env.DASHBOARD_TICKET_URL || file.ticketUrl || '', defaultEnv: process.env.DASHBOARD_DEFAULT_ENV || file.defaultEnv || '' };
+  return { ...file, projects: Array.isArray(file.projects) ? file.projects : [], ticketUrl: process.env.DASHBOARD_TICKET_URL || file.ticketUrl || '', defaultEnv: process.env.DASHBOARD_DEFAULT_ENV || file.defaultEnv || '' };
+}
+
+/** This checkout: its package name, GitHub repository (`owner/repo`, when the remote is GitHub), branch and commit. */
+function localProject() {
+  const pkg = readJson(path.join(WORKSPACE, 'package.json'), {});
+  return {
+    name: pkg.name || path.basename(WORKSPACE),
+    repository: parseGitHubRemote(gitValue(['config', '--get', 'remote.origin.url'])),
+    branch: gitValue(['rev-parse', '--abbrev-ref', 'HEAD']),
+    commit: gitValue(['rev-parse', '--short', 'HEAD']),
+  };
 }
 
 /** Where and when each bug id referenced by a spec was added. */
@@ -668,8 +679,6 @@ function buildDashboardModel({ runs, ledgerError = null, excludedRunsPath = EXCL
   // Loaded lazily: these modules parse every spec when called and are not needed to build a model from fixtures.
   const coverageGaps = require('../analyze-coverage-gaps');
   const signoff = require('../generate-signoff-report');
-  const remote = gitValue(['config', '--get', 'remote.origin.url']);
-  const pkg = readJson(path.join(WORKSPACE, 'package.json'), {});
   const staticSpecs = attempt('spec parsing', () => quietly(() => signoff.parseStaticSpecs()), new Map());
   const today = todayIso();
   const saved = attempt('saved local runs', () => localRuns.listLocalRuns(), []);
@@ -697,7 +706,7 @@ function buildDashboardModel({ runs, ledgerError = null, excludedRunsPath = EXCL
     config: loadConfig(),
     currentBuildId: currentBuildId(),
     bugs: readJson(BUG_LOG_PATH, []),
-    project: { name: pkg.name || path.basename(WORKSPACE), repository: parseGitHubRemote(remote), branch: gitValue(['rev-parse', '--abbrev-ref', 'HEAD']), commit: gitValue(['rev-parse', '--short', 'HEAD']) },
+    project: localProject(),
     generatedAt: new Date().toISOString(),
     today,
   });
@@ -712,4 +721,4 @@ function loadRuns({ fetch = true } = {}) {
   }
 }
 
-module.exports = { assembleModel, buildDashboardModel, planByFile, loadRuns, parseGitHubRemote, linkBuilder, suppressionStatus, ticketTemplate, currentBuildId, LOCAL_RUN, WORKSPACE };
+module.exports = { assembleModel, buildDashboardModel, planByFile, loadConfig, loadRuns, localProject, parseGitHubRemote, linkBuilder, suppressionStatus, ticketTemplate, currentBuildId, LOCAL_RUN, WORKSPACE };

@@ -7,26 +7,25 @@
  * probable outage, specs that got slower, and what needs action across the history. The full detail stays in the
  * dashboard artifact.
  *
+ * When config.json lists other `projects`, a comparison of all of them follows.
+ *
  * The run is the ledger entry of this workflow run (GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT), or the newest one.
  *
  * Usage:
  *   npm run dashboard:summary
  *   npm run dashboard:summary -- --no-fetch --output reports/summary.md
+ *   npm run dashboard:summary -- --model <owner/repo>=<dashboard-model.json>
  */
 
 const fs = require('fs');
 const path = require('path');
 const { buildDashboardModel, loadRuns, currentBuildId, WORKSPACE } = require('./model');
+const { buildMultiDashboardModel, configuredProjects, parseModelOverrides } = require('./multi/aggregate');
+const { renderMultiSummary } = require('./multi/summary');
+const { md } = require('./markdown');
+const { redactDeep } = require('./redact');
 
 const LIST_LIMIT = 10;
-
-/** Text safe inside a Markdown table cell or list item: no markup, no line breaks. */
-function md(value) {
-  return String(value ?? '')
-    .replaceAll(/\s+/g, ' ')
-    .replaceAll(/[\\`*_[\]<>|#]/g, (char) => `\\${char}`)
-    .trim();
-}
 
 /** Inline code: Markdown escapes do not apply inside backticks, so only backticks and line breaks are removed. */
 const code = (value) =>
@@ -126,8 +125,12 @@ function argValue(argv, flag) {
 
 function main() {
   const argv = process.argv.slice(2);
-  const model = buildDashboardModel(loadRuns({ fetch: !argv.includes('--no-fetch') }));
-  const markdown = renderSummary(model, { buildId: currentBuildId() || undefined });
+  const fetch = !argv.includes('--no-fetch');
+  const model = redactDeep(buildDashboardModel(loadRuns({ fetch })));
+  const projects = configuredProjects();
+  const parts = [renderSummary(model, { buildId: currentBuildId() || undefined })];
+  if (projects.others.length) parts.push(renderMultiSummary(buildMultiDashboardModel({ localModel: model, projects, overrides: parseModelOverrides(argv), fetch })));
+  const markdown = parts.join('\n');
   const output = argValue(argv, '--output') ? path.resolve(WORKSPACE, argValue(argv, '--output')) : process.env.GITHUB_STEP_SUMMARY;
   if (!output) {
     process.stdout.write(`${markdown}\n`);
@@ -138,6 +141,6 @@ function main() {
   console.log(`Summary written to ${path.relative(process.cwd(), output) || output}`);
 }
 
-module.exports = { renderSummary, md };
+module.exports = { renderSummary };
 
 if (require.main === module) main();

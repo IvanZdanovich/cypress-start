@@ -1,34 +1,34 @@
 /**
- * Consolidated multi-project dashboard aggregator.
+ * The "All projects" view: combines this project's dashboard model with those of the repositories listed in
+ * `scripts/dashboard/config.json` `projects`.
  *
- * Fetches each configured project's `dashboard-model.json` (from CLI `--model` overrides, local self-build,
- * GitHub Actions workflow artifacts via `gh`, or the repo's `test-results` branch as a fallback) and normalizes
- * them into one cross-project model for `page.js` / `app.js` and `summary.js`.
+ * Another project's model is the `dashboard-model` artifact its test workflow uploads, downloaded with `gh`, or a local
+ * file given with `--model`. Each one is summarized into one cross-project model for the page and the job summary.
  */
 
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { buildDashboardModel, loadRuns, WORKSPACE } = require('../model');
-const { ghExecFileSync, gitExecFileSync } = require('../../git-exec-lib');
+const { loadConfig, localProject, WORKSPACE } = require('../model');
+const { ghExecFileSync } = require('../../git-exec-lib');
 const { OPEN_BUG } = require('../../bug-references-lib');
 const { redactDeep } = require('../redact');
 
-const DEFAULT_CONFIG_PATH = path.join(__dirname, 'config.json');
+const LOCAL_ID = 'local';
+const ARTIFACT_NAME = 'dashboard-model';
 const MAX_CONSOLIDATED_RUNS = 200;
-const RUN_LIST_LIMIT = 15;
 
 /**
- * Load the multi-dashboard config.json.
- * @param {string} [configPath]
- * @returns {{ title: string, projects: Array<object> }}
+ * This checkout and the other projects of config.json. This repository may be in the list too, so every repository
+ * can share one list: its entry only names the local project.
+ * @returns {{ local: { id: string, name: string, repo: string|null }, others: Array<{ id: string, name: string, repo: string, defaultEnv?: string }> }}
  */
-function loadMultiConfig(configPath = DEFAULT_CONFIG_PATH) {
-  const resolved = path.resolve(WORKSPACE, configPath);
-  const raw = JSON.parse(fs.readFileSync(resolved, 'utf8'));
+function configuredProjects({ projects = loadConfig().projects, project = localProject() } = {}) {
+  const isLocal = (entry) => entry.repo.toLowerCase() === project.repository?.toLowerCase();
+  const listed = projects.filter((entry) => entry?.repo);
   return {
-    title: raw.title || 'Consolidated Test Dashboard',
-    projects: Array.isArray(raw.projects) ? raw.projects : [],
+    local: { id: LOCAL_ID, name: listed.find(isLocal)?.name || project.name, repo: project.repository },
+    others: listed.filter((entry) => !isLocal(entry)).map((entry) => ({ ...entry, id: entry.repo, name: entry.name || entry.repo })),
   };
 }
 
@@ -36,33 +36,6 @@ function toNumber(value) {
   if (value === null || value === undefined || value === '') return null;
   const num = Number(value);
   return Number.isFinite(num) ? num : null;
-}
-
-function formatLinkTemplate(template, vars) {
-  if (!template || !vars.runId) return null;
-  const url = String(template)
-    .replaceAll('{repo}', vars.repo || '')
-    .replaceAll('{runId}', String(vars.runId))
-    .replaceAll('{artifactName}', encodeURIComponent(vars.artifactName || ''));
-  return /^https:\/\/[^\s]+$/.test(url) ? url : null;
-}
-
-function repoActionsUrl(repo, workflow) {
-  if (!repo) return null;
-  return workflow ? `https://github.com/${repo}/actions/workflows/${encodeURIComponent(workflow)}` : `https://github.com/${repo}/actions`;
-}
-
-function resolveDashboardUrl(projectConfig, meta) {
-  if (meta?.runId) {
-    const templated = formatLinkTemplate(projectConfig.dashboardArtifactLinkTemplate, {
-      repo: projectConfig.repo,
-      runId: meta.runId,
-      artifactName: projectConfig.artifactName,
-    });
-    if (templated) return templated;
-  }
-  if (meta?.runUrl && /^https?:\/\//.test(meta.runUrl)) return meta.runUrl;
-  return repoActionsUrl(projectConfig.repo, projectConfig.workflow);
 }
 
 /**
@@ -158,9 +131,8 @@ function normalizeProject(projectConfig, loaded) {
     name: projectConfig.name || loaded.model?.project?.name || repo,
     repo,
     repoUrl: repo ? `https://github.com/${repo}` : null,
-    workflow: projectConfig.workflow || null,
     defaultEnv: projectConfig.defaultEnv || loaded.model?.config?.defaultEnv || null,
-    dashboardUrl: resolveDashboardUrl(projectConfig, loaded.meta),
+    dashboardUrl: loaded.runUrl || (repo ? `https://github.com/${repo}/actions` : null),
     source: loaded.source || 'error',
     available: Boolean(loaded.model),
     error: loaded.error || null,
@@ -228,9 +200,9 @@ function normalizeProject(projectConfig, loaded) {
 
 /**
  * Pure assembly of the consolidated multi-project model from already-loaded project models.
- * @param {{ title?: string, generatedAt?: string, entries: Array<{ config: object, model: object|null, source: string, error?: string|null, meta?: object }> }} input
+ * @param {{ generatedAt?: string, entries: Array<{ config: object, model: object|null, source: string, error?: string|null, runUrl?: string }> }} input
  */
-function assembleMultiModel({ title = 'Consolidated Test Dashboard', generatedAt = new Date().toISOString(), entries = [] }) {
+function assembleMultiModel({ generatedAt = new Date().toISOString(), entries = [] }) {
   const projects = [];
   const projectModels = {};
   const coverage = [];
@@ -348,7 +320,6 @@ function assembleMultiModel({ title = 'Consolidated Test Dashboard', generatedAt
 
   return {
     kind: 'multi',
-    title,
     generatedAt,
     totals: {
       projects: projects.length,
@@ -375,192 +346,68 @@ function assembleMultiModel({ title = 'Consolidated Test Dashboard', generatedAt
 }
 
 // ---------------------------------------------------------------------------
-// Fetching per-project models
+// Loading the projects' models
 // ---------------------------------------------------------------------------
 
-function readJsonFile(filePath) {
-  return JSON.parse(fs.readFileSync(filePath, 'utf8'));
-}
-
-function findModelJsonInDir(dir) {
-  const direct = path.join(dir, 'dashboard-model.json');
-  if (fs.existsSync(direct)) return direct;
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.isFile() && entry.name.endsWith('.json')) return path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      const nested = findModelJsonInDir(path.join(dir, entry.name));
-      if (nested) return nested;
-    }
-  }
-  return null;
-}
-
-/** Workflow runs ordered by creation time, the newest first. */
-function newestFirst(runList) {
-  return runList.toSorted((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-}
-
 /**
- * Download the latest `dashboard-model.json` artifact from a repo's workflow via `gh`.
- * Takes the newest completed run that holds the artifact, whatever its result: a run with failed tests still uploads
- * the model, and preferring a green run would hide newer failures behind older results.
+ * The newest usable artifact, whatever the result of its run: a run with failed tests uploads the model too, and
+ * preferring a green run would hide newer failures. One built by a fork's pull request is not the project's own.
  */
-function fetchFromGitHubArtifact(projectConfig) {
-  const { repo, workflow, artifactName = 'dashboard-model' } = projectConfig;
-  if (!repo || !workflow) throw new Error('repo and workflow are required to fetch GitHub artifacts.');
+function newestArtifact(artifacts) {
+  const own = artifacts.filter((artifact) => !artifact.expired && artifact.workflow_run?.head_repository_id === artifact.workflow_run?.repository_id);
+  return own.toSorted((a, b) => b.created_at.localeCompare(a.created_at))[0] || null;
+}
 
-  const listJson = ghExecFileSync(['run', 'list', '--repo', repo, '--workflow', workflow, '--status', 'completed', '--limit', String(RUN_LIST_LIMIT), '--json', 'databaseId,conclusion,url,createdAt'], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  const runList = JSON.parse(listJson || '[]');
-  if (!Array.isArray(runList) || runList.length === 0) {
-    throw new Error(`No completed runs found for ${repo} (${workflow}).`);
+function readModel(filePath) {
+  const model = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  if (!model?.ci?.scopes || !model.project) throw new Error(`${path.basename(filePath)} is not a dashboard model.`);
+  return model;
+}
+
+function downloadModel({ repo }) {
+  const gh = (args) => ghExecFileSync(args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const { artifacts } = JSON.parse(gh(['api', `repos/${repo}/actions/artifacts?name=${ARTIFACT_NAME}&per_page=100`]));
+  const artifact = newestArtifact(artifacts);
+  if (!artifact) throw new Error(`${repo} has no "${ARTIFACT_NAME}" artifact: run its test workflow with generate_dashboard turned on.`);
+  const runId = String(artifact.workflow_run.id);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dashboard-model-'));
+  try {
+    gh(['run', 'download', runId, '--repo', repo, '--name', ARTIFACT_NAME, '--dir', dir]);
+    return { model: readModel(path.join(dir, `${ARTIFACT_NAME}.json`)), source: 'CI artifact', runUrl: `https://github.com/${repo}/actions/runs/${runId}` };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
+}
 
-  let lastError = null;
-
-  for (const candidate of newestFirst(runList)) {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-dashboard-'));
-    try {
-      ghExecFileSync(['run', 'download', String(candidate.databaseId), '--repo', repo, '--name', artifactName, '--dir', tmpDir], {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      const jsonFile = findModelJsonInDir(tmpDir);
-      if (!jsonFile) throw new Error(`Artifact "${artifactName}" from run ${candidate.databaseId} contained no JSON file.`);
-      return {
-        model: readJsonFile(jsonFile),
-        source: 'artifact',
-        meta: { runId: candidate.databaseId, runUrl: candidate.url, conclusion: candidate.conclusion },
-      };
-    } catch (error) {
-      lastError = error;
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
+/** One project's model, or the reason it could not be loaded, so one broken project does not hide the others. */
+function loadProjectModel(project, { overrides = {}, fetch = true } = {}) {
+  const file = overrides[project.repo];
+  try {
+    if (file) return { config: project, model: readModel(path.resolve(WORKSPACE, file)), source: 'local file' };
+    if (!fetch) throw new Error(`Not downloaded (--no-fetch); pass --model ${project.repo}=<dashboard-model.json>.`);
+    return { config: project, ...downloadModel(project) };
+  } catch (error) {
+    return { config: project, model: null, source: 'unavailable', error: String(error.stderr || '').trim() || error.message };
   }
-
-  const detail = lastError?.stderr ? String(lastError.stderr).trim() : lastError?.message || 'Artifact download failed';
-  throw new Error(`No "${artifactName}" artifact found in recent runs of ${repo} (${workflow}): ${detail}`);
 }
 
 /**
- * Fallback: read `dashboard-model.json` from the repo's `test-results` branch if published there.
- */
-function fetchFromTestResultsBranch(projectConfig) {
-  if (projectConfig.localSelf) {
-    const content = gitExecFileSync(['show', 'origin/test-results:dashboard-model.json'], {
-      cwd: WORKSPACE,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    return { model: JSON.parse(content), source: 'test-results', meta: {} };
-  }
-  if (!projectConfig.repo) throw new Error('No repo configured for test-results fallback.');
-  const raw = ghExecFileSync(['api', `repos/${projectConfig.repo}/contents/dashboard-model.json?ref=test-results`, '--jq', '.content'], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  }).trim();
-  if (!raw) throw new Error('Empty response from test-results branch.');
-  const decoded = Buffer.from(raw.replaceAll('\n', ''), 'base64').toString('utf8');
-  return { model: JSON.parse(decoded), source: 'test-results', meta: {} };
-}
-
-function loadLocalModelFile(projectConfig, filePath) {
-  try {
-    return { config: projectConfig, model: readJsonFile(path.resolve(WORKSPACE, filePath)), source: 'local-file', error: null, meta: {} };
-  } catch (error) {
-    return { config: projectConfig, model: null, source: 'error', error: `Failed to read ${filePath}: ${error.message}`, meta: {} };
-  }
-}
-
-function loadLocalSelfModel(projectConfig, fetchLedger) {
-  try {
-    const ledger = loadRuns({ fetch: fetchLedger });
-    return { config: projectConfig, model: buildDashboardModel(ledger), source: 'local-self', error: null, meta: {} };
-  } catch (error) {
-    return { config: projectConfig, model: null, source: 'error', error: `Local model build failed: ${error.message}`, meta: {} };
-  }
-}
-
-function loadRemoteModel(projectConfig) {
-  const errors = [];
-  try {
-    return { config: projectConfig, ...fetchFromGitHubArtifact(projectConfig), error: null };
-  } catch (error) {
-    errors.push(error.message);
-  }
-  try {
-    return { config: projectConfig, ...fetchFromTestResultsBranch(projectConfig), error: null };
-  } catch (error) {
-    errors.push(`test-results fallback: ${error.message}`);
-  }
-  return { config: projectConfig, model: null, source: 'error', error: errors[0], meta: {} };
-}
-
-/**
- * Load one project's dashboard model using the configured resolution order.
- */
-function loadProjectModel(projectConfig, options = {}) {
-  const { overrides = {}, noFetch = false, offline = false, localSelfModel = null } = options;
-  const overridePath = overrides[projectConfig.id] || overrides[projectConfig.repo];
-  if (overridePath) return loadLocalModelFile(projectConfig, overridePath);
-
-  if (projectConfig.localModelPath && fs.existsSync(path.resolve(WORKSPACE, projectConfig.localModelPath))) {
-    return loadLocalModelFile(projectConfig, projectConfig.localModelPath);
-  }
-
-  if (projectConfig.localSelf) {
-    if (localSelfModel) return { config: projectConfig, model: localSelfModel, source: 'local-self', error: null, meta: {} };
-    return loadLocalSelfModel(projectConfig, !noFetch && !offline);
-  }
-
-  if (offline) {
-    return { config: projectConfig, model: null, source: 'error', error: 'Offline mode and no --model file supplied for this project.', meta: {} };
-  }
-
-  return loadRemoteModel(projectConfig);
-}
-
-/**
- * Parse repeated `--model <id-or-repo>=<path>` CLI flags.
+ * Parse repeated `--model <owner/repo>=<path>` flags.
  * @param {string[]} argv
  * @returns {Record<string, string>}
  */
 function parseModelOverrides(argv) {
-  const overrides = {};
-  let i = 0;
-  while (i < argv.length) {
-    if (argv[i] === '--model' && argv[i + 1]) {
-      const pair = argv[i + 1];
-      const eq = pair.indexOf('=');
-      if (eq > 0) overrides[pair.slice(0, eq)] = pair.slice(eq + 1);
-      i += 2;
-    } else {
-      i += 1;
-    }
-  }
-  return overrides;
+  const pairs = argv.filter((_, index) => argv[index - 1] === '--model' && argv[index].includes('='));
+  return Object.fromEntries(pairs.map((pair) => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)]));
 }
 
 /**
- * Load all configured projects and assemble the consolidated model.
+ * Load the other projects and combine them with this one.
+ * @param {{ localModel: object, projects?: object, overrides?: Record<string, string>, fetch?: boolean }} options
  */
-function buildMultiDashboardModel(options = {}) {
-  const config = loadMultiConfig(options.configPath);
-  const entries = config.projects.map((projectConfig) => loadProjectModel(projectConfig, options));
-  return assembleMultiModel({ title: config.title, generatedAt: new Date().toISOString(), entries });
+function buildMultiDashboardModel({ localModel, projects = configuredProjects(), overrides = {}, fetch = true }) {
+  const others = projects.others.map((project) => loadProjectModel(project, { overrides, fetch }));
+  return assembleMultiModel({ entries: [{ config: projects.local, model: localModel, source: 'this checkout' }, ...others] });
 }
 
-module.exports = {
-  DEFAULT_CONFIG_PATH,
-  loadMultiConfig,
-  normalizeProject,
-  assembleMultiModel,
-  loadProjectModel,
-  parseModelOverrides,
-  newestFirst,
-  buildMultiDashboardModel,
-  selectScope,
-};
+module.exports = { configuredProjects, normalizeProject, assembleMultiModel, loadProjectModel, parseModelOverrides, newestArtifact, buildMultiDashboardModel };

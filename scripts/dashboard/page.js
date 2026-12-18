@@ -45,8 +45,6 @@ function renderPage({ mode, model = null, title = 'Test Dashboard' }) {
   const darkLogoPath = path.join(TEMPLATE_DIR, 'logo-dark.png');
   const darkLogo = fs.existsSync(darkLogoPath) ? fs.readFileSync(darkLogoPath).toString('base64') : logo;
   const data = model ? `<script id="dashboard-data" type="application/json">${embedJson(model)}</script>` : '';
-  const multiViewPath = path.join(__dirname, 'multi/view.js');
-  const multiViewScript = fs.existsSync(multiViewPath) ? `<script>${read(multiViewPath)}</script>\n` : '';
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -70,7 +68,8 @@ function renderPage({ mode, model = null, title = 'Test Dashboard' }) {
 <div id="notice" role="status" aria-live="polite"></div>
 <main id="view"><p class="muted">Loading…</p></main>
 ${data}
-${multiViewScript}<script>${read(path.join(__dirname, 'app.js'))}</script>
+<script>${read(path.join(__dirname, 'multi/view.js'))}</script>
+<script>${read(path.join(__dirname, 'app.js'))}</script>
 </body>
 </html>
 `;

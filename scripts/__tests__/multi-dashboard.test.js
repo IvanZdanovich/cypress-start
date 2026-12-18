@@ -2,8 +2,9 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
-const { assembleMultiModel, newestFirst, normalizeProject, parseModelOverrides } = require('../dashboard/multi/aggregate');
+const { assembleMultiModel, buildMultiDashboardModel, configuredProjects, newestArtifact, normalizeProject, parseModelOverrides } = require('../dashboard/multi/aggregate');
 const { errorSignature } = require('../dashboard/insights');
 const { renderMultiSummary } = require('../dashboard/multi/summary');
 const { renderPage } = require('../dashboard/page');
@@ -78,18 +79,15 @@ function sampleProjectModel({ repo, generatedAt = '2026-12-14T12:00:00.000Z', fa
   };
 }
 
-describe('multi-dashboard aggregator', () => {
+describe('the All projects view', () => {
   it('normalizes project metrics and handles unavailable projects', () => {
     const config = {
       id: 'proj-a',
       name: 'Project A',
       repo: 'org/proj-a',
-      workflow: 'tests.yml',
-      artifactName: 'dashboard-model',
       defaultEnv: 'qa',
-      dashboardArtifactLinkTemplate: 'https://github.com/{repo}/actions/runs/{runId}',
     };
-    const summary = normalizeProject(config, { model: sampleProjectModel({ repo: 'org/proj-a' }), source: 'artifact', meta: { runId: 42 } });
+    const summary = normalizeProject(config, { model: sampleProjectModel({ repo: 'org/proj-a' }), source: 'CI artifact', runUrl: 'https://github.com/org/proj-a/actions/runs/42' });
     assert.equal(summary.available, true);
     assert.equal(summary.passRateMain, 95);
     assert.equal(summary.passRateAll, 92.5);
@@ -102,7 +100,7 @@ describe('multi-dashboard aggregator', () => {
     assert.equal(summary.openBugCount, 2);
     assert.equal(summary.dashboardUrl, 'https://github.com/org/proj-a/actions/runs/42');
 
-    const missing = normalizeProject(config, { model: null, source: 'error', error: 'Not found', meta: {} });
+    const missing = normalizeProject(config, { model: null, source: 'error', error: 'Not found' });
     assert.equal(missing.available, false);
     assert.equal(missing.error, 'Not found');
     assert.equal(missing.actionableCount, 0);
@@ -110,11 +108,10 @@ describe('multi-dashboard aggregator', () => {
 
   it('assembles cross-project totals, renders HTML and Markdown summary', () => {
     const model = assembleMultiModel({
-      title: 'Test Consolidated',
       generatedAt: '2026-12-14T12:00:00.000Z',
       entries: [
-        { config: { id: 'a', name: 'Project A', repo: 'org/a', defaultEnv: 'qa' }, model: sampleProjectModel({ repo: 'org/a' }), source: 'local-file', meta: {} },
-        { config: { id: 'b', name: 'Project B', repo: 'org/b', defaultEnv: 'uat' }, model: null, source: 'error', error: 'No runs', meta: {} },
+        { config: { id: 'a', name: 'Project A', repo: 'org/a', defaultEnv: 'qa' }, model: sampleProjectModel({ repo: 'org/a' }), source: 'local-file' },
+        { config: { id: 'b', name: 'Project B', repo: 'org/b', defaultEnv: 'uat' }, model: null, source: 'error', error: 'No runs' },
       ],
     });
     assert.equal(model.kind, 'multi');
@@ -128,10 +125,9 @@ describe('multi-dashboard aggregator', () => {
     assert.ok(model.projectModels.a);
     assert.equal(model.projectModels.b, undefined);
 
-    const html = renderPage({ mode: 'static', model, title: model.title });
+    const html = renderPage({ mode: 'static', model });
     assert.ok(html.includes('id="dashboard-data"'));
     assert.ok(html.includes('DashboardMultiView'));
-    assert.ok(html.includes('Test Consolidated'));
 
     const md = renderMultiSummary(model);
     assert.ok(md.includes('Project A'));
@@ -141,8 +137,8 @@ describe('multi-dashboard aggregator', () => {
   });
 
   it('parses repeated --model CLI overrides', () => {
-    const overrides = parseModelOverrides(['--offline', '--model', 'a=path/a.json', '--model', 'org/b=path/b.json']);
-    assert.deepEqual(overrides, { a: 'path/a.json', 'org/b': 'path/b.json' });
+    const overrides = parseModelOverrides(['--no-fetch', '--model', 'org/a=path/a=1.json', '--model', 'org/b=path/b.json', '--model']);
+    assert.deepEqual(overrides, { 'org/a': 'path/a=1.json', 'org/b': 'path/b.json' });
   });
 
   it('redacts Bearer tokens and JWTs from error samples, run failures, and embedded projectModels', () => {
@@ -152,9 +148,8 @@ describe('multi-dashboard aggregator', () => {
     projModel.ci.runs[0].failures[0].error = `Failed with token ${fakeJwt}`;
 
     const model = assembleMultiModel({
-      title: 'Redaction Test',
       generatedAt: '2026-12-14T12:00:00.000Z',
-      entries: [{ config: { id: 'a', name: 'Project A', repo: 'org/a', defaultEnv: 'qa' }, model: projModel, source: 'local-file', meta: {} }],
+      entries: [{ config: { id: 'a', name: 'Project A', repo: 'org/a', defaultEnv: 'qa' }, model: projModel, source: 'local-file' }],
     });
     assert.equal(model.flakyTests[0].errors[0], 'Authorization: Bearer [REDACTED]');
     assert.equal(model.runs[0].failures[0].error, 'Failed with token [REDACTED_JWT]');
@@ -181,15 +176,54 @@ describe('multi-dashboard aggregator', () => {
     assert.equal(errorSignature(`401 with ${fakeJwt}`), 'N with [REDACTED_JWT]');
   });
 
-  it('takes the newest workflow run first, whether it passed or failed', () => {
-    const runs = [
-      { databaseId: 8, conclusion: 'success', createdAt: '2026-12-04T10:00:00Z' },
-      { databaseId: 9, conclusion: 'failure', createdAt: '2026-12-18T10:00:00Z' },
+  it('takes the newest artifact that has not expired and that no fork built', () => {
+    const artifact = (id, created_at, extra = {}) => ({ id, created_at, expired: false, workflow_run: { id, repository_id: 1, head_repository_id: 1 }, ...extra });
+    const artifacts = [
+      artifact(1, '2026-12-04T10:00:00Z'),
+      artifact(2, '2026-12-16T10:00:00Z'),
+      artifact(3, '2026-12-17T10:00:00Z', { workflow_run: { id: 3, repository_id: 1, head_repository_id: 2 } }),
+      artifact(4, '2026-12-18T10:00:00Z', { expired: true }),
     ];
-    assert.deepEqual(
-      newestFirst(runs).map((run) => run.databaseId),
-      [9, 8],
-    );
+    assert.equal(newestArtifact(artifacts).id, 2);
+    assert.equal(newestArtifact(artifacts.slice(2)), null);
+  });
+
+  it('takes this repository out of the project list and keeps its display name', () => {
+    const projects = [{ name: 'Web', repo: 'Org/Web' }, { repo: 'org/api', defaultEnv: 'qa' }, { name: 'no repo' }];
+    assert.deepEqual(configuredProjects({ projects, project: { name: 'web-tests', repository: 'org/web' } }), {
+      local: { id: 'local', name: 'Web', repo: 'org/web' },
+      others: [{ id: 'org/api', name: 'org/api', repo: 'org/api', defaultEnv: 'qa' }],
+    });
+    assert.deepEqual(configuredProjects({ projects: [], project: { name: 'web-tests', repository: null } }).others, []);
+  });
+
+  it('combines this project with --model files and reports the projects it could not load', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-dashboard-'));
+    try {
+      const file = path.join(dir, 'b.json');
+      fs.writeFileSync(file, JSON.stringify(sampleProjectModel({ repo: 'org/b' })));
+      fs.writeFileSync(path.join(dir, 'c.json'), '{}');
+      const others = ['org/b', 'org/c', 'org/d'].map((repo) => ({ id: repo, name: repo, repo }));
+      const model = buildMultiDashboardModel({
+        localModel: sampleProjectModel({ repo: 'org/a' }),
+        projects: { local: { id: 'local', name: 'A', repo: 'org/a' }, others },
+        overrides: { 'org/b': file, 'org/c': path.join(dir, 'c.json') },
+        fetch: false,
+      });
+      assert.deepEqual(
+        model.projects.map((project) => [project.id, project.available]),
+        [
+          ['local', true],
+          ['org/b', true],
+          ['org/c', false],
+          ['org/d', false],
+        ],
+      );
+      assert.match(model.projects[2].error, /not a dashboard model/);
+      assert.match(model.projects[3].error, /--model org\/d=/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('draws the run history with the cells the stylesheet sizes', () => {
@@ -207,19 +241,12 @@ describe('multi-dashboard aggregator', () => {
     for (const cell of cells) assert.ok(css.includes(`.timeline ${cell.tag} {`), `no size for <${cell.tag}> cells`);
   });
 
-  it('lists this checkout as the local project when no configured project is localSelf', async () => {
-    const handler = createHandler({ port: 4173, readMultiConfig: () => ({ projects: [{ id: 'b', name: 'Project B', repo: 'org/b' }] }) });
+  it('offers no project menu when no other project is configured', async () => {
+    const handler = createHandler({ port: 4173, readProjects: () => ({ local: { id: 'local', name: 'A' }, others: [] }) });
     let body;
     const res = { writeHead: () => {}, end: (text) => (body = JSON.parse(text)) };
     await handler({ method: 'GET', url: '/api/projects', headers: { host: '127.0.0.1:4173' } }, res);
-    assert.equal(body.localProjectId, 'local-checkout');
-    assert.deepEqual(
-      body.projects.map((project) => [project.id, project.localSelf]),
-      [
-        ['local-checkout', true],
-        ['b', false],
-      ],
-    );
+    assert.deepEqual(body, { localProjectId: null, projects: [] });
   });
 
   it('serves /api/projects and /api/multi with cache invalidation on /api/refresh', async () => {
@@ -234,19 +261,12 @@ describe('multi-dashboard aggregator', () => {
       fetch: false,
       loadLedger: () => ({ runs: [], error: null }),
       buildModel: () => sample,
-      readMultiConfig: () => ({
-        title: 'Unified',
-        projects: [
-          { id: 'a', name: 'Project A', repo: 'org/a', localSelf: true },
-          { id: 'b', name: 'Project B', repo: 'org/b' },
-        ],
-      }),
-      loadMulti: ({ localSelfModel }) => {
+      readProjects: () => ({ local: { id: 'local', name: 'Project A', repo: 'org/a' }, others: [{ id: 'org/b', name: 'Project B', repo: 'org/b' }] }),
+      loadMulti: ({ localModel }) => {
         multiLoads += 1;
         return assembleMultiModel({
-          title: 'Unified',
           generatedAt: '2026-12-14T12:00:00.000Z',
-          entries: [{ config: { id: 'a', name: 'Project A', repo: 'org/a', defaultEnv: 'qa' }, model: localSelfModel, source: 'local-build', meta: {} }],
+          entries: [{ config: { id: 'a', name: 'Project A', repo: 'org/a', defaultEnv: 'qa' }, model: localModel, source: 'local-build' }],
         });
       },
     });
@@ -270,7 +290,7 @@ describe('multi-dashboard aggregator', () => {
     try {
       const projectsRes = await requestJson('/api/projects');
       assert.equal(projectsRes.status, 200);
-      assert.equal(projectsRes.body.localProjectId, 'a');
+      assert.equal(projectsRes.body.localProjectId, 'local');
       assert.equal(projectsRes.body.projects.length, 2);
 
       const multi1 = await requestJson('/api/multi');

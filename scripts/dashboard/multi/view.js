@@ -1,5 +1,5 @@
 /**
- * Consolidated "All projects" view module for the unified dashboard.
+ * The "All projects" view of the dashboard.
  * Inlined before scripts/dashboard/app.js by page.js and invoked when the user
  * selects "All projects" in the project switcher.
  */

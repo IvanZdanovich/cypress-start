@@ -30,12 +30,12 @@ npm run dashboard:build                   # static file → reports/dashboard.ht
 npm run dashboard:build -- --output reports/run-42.html --json reports/run-42.json --no-fetch
 ```
 
-`npm run dashboard:build` also emits `dashboard-model.json` (configurable via `--json <path>`) alongside the HTML file.
-To combine several repositories in one view, see the [consolidated multi-project dashboard](multi-dashboard.md).
+`npm run dashboard:build` also writes this project's data as `dashboard-model.json` next to the HTML file (or to `--json
+<path>`), for the dashboards of [other repositories](#several-projects).
 
-The CI workflow builds the static file only when you start it by hand with the `generate_dashboard` input turned on (scheduled runs never build it), and uploads it as the
-`test-dashboard-<run>-<attempt>` artifact. It is built after the run is added to the CI history, so it includes that
-run. Its local results are that CI run's, so the tab is named **This CI run**, and on the CI runs tab the run is marked
+The CI workflow builds the static file only when you start it by hand with the `generate_dashboard` input turned on, and
+uploads it as the `test-dashboard-<run>-<attempt>` artifact. It is built after the run is added to the CI history, so it
+includes that run. Turn the tests off in the same form to build it from the existing history only. Its local results are that CI run's, so the tab is named **This CI run**, and on the CI runs tab the run is marked
 **This build** with each failure's screenshots. The screenshots are embedded in the file, so each artifact keeps the
 screenshots of its own run and nothing is stored in git; older runs show their errors only.
 
@@ -53,9 +53,49 @@ locally to print the same Markdown.
 | `defaultEnv`    | The environment the dashboard leads with (`dev` by default, as in the CI workflow). See [Environments](#environments).             |
 | `planGroupBy`   | How the work plan opens: `file` (one row per spec file, the default) or `item`. See [Planning](#planning-tab).                     |
 | `localRunsKept` | How many local runs are saved (20 by default); the oldest beyond it are deleted after each run. See [Local runs](#local-runs-tab). |
+| `projects`      | Other repositories to compare with this one (none by default). See [Several projects](#several-projects).                          |
 
 The `DASHBOARD_TICKET_URL` and `DASHBOARD_DEFAULT_ENV` environment variables override the two keys; the CI workflow
 passes the repository variables of the same names.
+
+## Several projects
+
+The dashboard can also compare several repositories. List them in `projects` of `scripts/dashboard/config.json`:
+
+```json
+"projects": [
+  { "name": "Web shop", "repo": "your-org/web-shop-tests" },
+  { "name": "Payments API", "repo": "your-org/payments-tests", "defaultEnv": "uat" }
+]
+```
+
+`repo` is required. `name` defaults to the repository, and `defaultEnv` to the environment that project's own dashboard
+leads with. This repository is always included, so every repository can use the same list.
+
+A **Project** menu then appears in the top bar of the live and the static dashboard:
+
+- **All projects** compares them: latest run, pass and flaky rates, tests that need action, suppressions, coverage gaps,
+  plan items, and open bugs per project, with the flaky tests, CI runs, work plan, and coverage of all of them together.
+- **One project** shows its whole dashboard. Other projects are read-only; edit suppressions in their own checkout.
+
+The static file opens on **All projects**, the live dashboard on this project. `npm run dashboard:summary` adds a
+comparison of the projects.
+
+The data of another project is the newest `dashboard-model` artifact of its repository. Its test workflow uploads one
+whenever it runs with `generate_dashboard` turned on, so run that once in each repository, and again for newer data (the
+artifact is kept for 90 days). A project that cannot be loaded is listed as unavailable with the reason, and the others
+still show.
+
+- **On your machine:** downloads use the GitHub CLI, so sign in with `gh auth login`.
+- **In CI:** private repositories need a `DASHBOARD_TOKEN` secret, a token with read access to the actions and contents of
+  each of them. Only the dashboard job gets it, never the tests.
+- **Without GitHub:** pass a model file that the other checkout built with `npm run dashboard:build`:
+
+```bash
+npm run dashboard -- --model your-org/payments-tests=../payments-tests/reports/dashboard-model.json
+```
+
+Bearer tokens and JWTs are removed from every text of the static file, the summary, and the model artifact.
 
 ## Sources
 

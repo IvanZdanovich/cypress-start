@@ -1671,12 +1671,12 @@
     if (state.notice) notices.push(h('p', { class: `notice notice-${state.notice.kind}` }, state.notice.text));
     if (isMultiView()) {
       const msg = LIVE
-        ? 'Consolidated view is read-only. Switch to the local project to suppress tests, exclude runs, or inspect local runs.'
-        : 'Consolidated read-only snapshot. Run npm run dashboard in a checkout to suppress tests or inspect local runs.';
+        ? 'All projects is read-only. Switch to the local project to suppress tests, exclude runs, or inspect local runs.'
+        : 'Read-only snapshot of all projects. Run npm run dashboard in a checkout to suppress tests or inspect local runs.';
       notices.push(h('p', { class: 'notice notice-info' }, msg));
     } else if (!canEdit()) {
       const msg = LIVE
-        ? 'Viewing a sibling project snapshot (read-only). Switch to the local project or run npm run dashboard in that repository to edit suppressions.'
+        ? 'Read-only snapshot of another project. Switch to the local project, or run npm run dashboard in that repository to edit its suppressions.'
         : 'Read-only snapshot. To suppress tests or exclude runs, run npm run dashboard in a checkout of the repository.';
       notices.push(h('p', { class: 'notice notice-info' }, msg));
     }

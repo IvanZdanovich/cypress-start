@@ -66,7 +66,7 @@ automatically; run `npm install` afterwards. Answers can be piped, for example
 adds or overwrites managed files, deletes files that are no longer part of the template, and merges `package.json`
 refreshing the template's scripts and keeping scripts under any other name, so give your own variant of `test` or `lint`
 its own name. Your credentials and project data files (`bug-log/bug-log.json`,
-`scripts/excluded-runs.json`, `scripts/thresholds.json`) are created if missing but never overwritten. Every change
+`scripts/excluded-runs.json`, `scripts/thresholds.json`, `scripts/dashboard/config.json`) are created if missing but never overwritten. Every change
 is staged with `git add -A`, so you can review and roll back individual edits before committing:
 
 ```bash

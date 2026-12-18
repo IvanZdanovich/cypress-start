@@ -16,7 +16,8 @@
  *
  * Flags:
  *   --port <n>   Port to listen on (default 4173, or PORT).
- *   --no-fetch   Read the last fetched ledger without contacting the remote (offline use).
+ *   --no-fetch   Contact no remote: use the last fetched ledger and download no other project (offline use).
+ *   --model <owner/repo>=<path>   Read another project's model from a file instead of GitHub (repeatable).
  *
  * The page polls GET /api/local-version and reloads itself when a local run writes new results. GET /api/model?localRun=<id>
  * shows a saved local run, and POST /api/local-runs/remove deletes saved runs.
@@ -28,13 +29,12 @@ const path = require('path');
 const { buildDashboardModel, loadRuns, LOCAL_RUN, WORKSPACE } = require('./model');
 const { renderPage } = require('./page');
 const { actions, ROUTES, ActionError } = require('./actions');
-const { loadMultiConfig, buildMultiDashboardModel, parseModelOverrides } = require('./multi/aggregate');
+const { buildMultiDashboardModel, configuredProjects, parseModelOverrides } = require('./multi/aggregate');
 const { loadExcludedRunsFile, saveExcludedRunsFile, todayIso, SPEC_EDITS, EXCLUDED_RUNS_PATH } = require('../flaky-suppressions-lib');
 const localRuns = require('../local-runs-lib');
 
 const HOST = '127.0.0.1';
 const MAX_BODY_BYTES = 64 * 1024;
-const LOCAL_CHECKOUT_ID = 'local-checkout';
 
 function argValue(argv, flag, fallback) {
   const index = argv.indexOf(flag);
@@ -112,10 +112,9 @@ function createHandler({
   localVersion = localResultsVersion,
   specs = SPEC_EDITS,
   removeLocalRuns = localRuns.deleteLocalRuns,
-  multiOverrides = {},
-  offline = false,
+  overrides = {},
   loadMulti = buildMultiDashboardModel,
-  readMultiConfig = loadMultiConfig,
+  readProjects = configuredProjects,
 }) {
   const allowedHosts = new Set([`${HOST}:${port}`, `localhost:${port}`]);
   let ledger = null;
@@ -125,19 +124,13 @@ function createHandler({
     return ledger;
   };
   const model = (localRunId = null) => buildModel({ ...currentLedger(), excludedRunsPath, localRunId });
+  /** The entries of the Project menu; none when config.json lists no other project, which hides the menu. */
   const projectList = () => {
-    try {
-      const projects = (readMultiConfig().projects || []).map((p) => ({ id: p.id, name: p.name, repo: p.repo, localSelf: Boolean(p.localSelf) }));
-      // The live page always shows this checkout, so it needs an entry to switch back to even when no configured project
-      // is marked localSelf.
-      if (projects.length > 0 && !projects.some((p) => p.localSelf)) projects.unshift({ id: LOCAL_CHECKOUT_ID, name: 'This checkout', localSelf: true });
-      return { localProjectId: projects.find((p) => p.localSelf)?.id || null, projects };
-    } catch {
-      return { localProjectId: null, projects: [] };
-    }
+    const { local, others } = readProjects();
+    return others.length ? { localProjectId: local.id, projects: [local, ...others] } : { localProjectId: null, projects: [] };
   };
   const multiModel = (refresh = false) => {
-    if (!cachedMulti || refresh) cachedMulti = loadMulti({ overrides: multiOverrides, noFetch: !fetch, offline, localSelfModel: model() });
+    if (!cachedMulti || refresh) cachedMulti = loadMulti({ localModel: model(), projects: readProjects(), overrides, fetch });
     return cachedMulti;
   };
 
@@ -208,9 +201,7 @@ function main() {
   const argv = process.argv.slice(2);
   const port = Number(argValue(argv, '--port', process.env.PORT || '4173'));
   const fetch = !argv.includes('--no-fetch');
-  const offline = argv.includes('--offline');
-  const multiOverrides = parseModelOverrides(argv);
-  const server = http.createServer(createHandler({ port, fetch, offline, multiOverrides }));
+  const server = http.createServer(createHandler({ port, fetch, overrides: parseModelOverrides(argv) }));
   server.on('error', (error) => {
     console.error(error.code === 'EADDRINUSE' ? `Port ${port} is in use. Start with --port <another port>.` : error.message);
     process.exit(1);
