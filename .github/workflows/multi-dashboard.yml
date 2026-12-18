@@ -1,0 +1,69 @@
+name: Consolidated Multi-Project Dashboard
+
+# Manual only: run it from the Actions tab when you want a consolidated snapshot.
+on:
+  workflow_dispatch:
+
+jobs:
+  build-multi-dashboard:
+    name: Build Consolidated Test Dashboard
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # Full history so bug-reference dates and origin/test-results ledger are available.
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '>=26.15.1'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Build this repository dashboard & JSON model
+        env:
+          DASHBOARD_TICKET_URL: ${{ vars.DASHBOARD_TICKET_URL }}
+          DASHBOARD_DEFAULT_ENV: ${{ vars.DASHBOARD_DEFAULT_ENV }}
+        run: npm run dashboard:build -- --output reports/dashboard.html --json reports/dashboard-model.json
+
+      - name: Aggregate multi-project dashboard
+        env:
+          # Configure MULTI_DASHBOARD_TOKEN (PAT or GitHub App token with actions:read & contents:read
+          # across the automation repos) to download dashboard-model artifacts from sibling repositories.
+          GH_TOKEN: ${{ secrets.MULTI_DASHBOARD_TOKEN || secrets.GITHUB_TOKEN }}
+        run: >
+          npm run dashboard:multi:build --
+          --output reports/multi-dashboard.html
+          --json reports/multi-dashboard-model.json
+          --model this-project=reports/dashboard-model.json
+
+      - name: Write consolidated job summary
+        run: npm run dashboard:multi:summary -- --from-json reports/multi-dashboard-model.json
+
+      - name: Publish consolidated multi-project dashboard
+        uses: actions/upload-artifact@v7
+        with:
+          name: multi-dashboard-${{ github.run_id }}-${{ github.run_attempt }}
+          path: reports/multi-dashboard.html
+          if-no-files-found: error
+
+      - name: Publish this repository dashboard
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-dashboard-${{ github.run_id }}-${{ github.run_attempt }}
+          path: reports/dashboard.html
+          if-no-files-found: ignore
+
+      - name: Publish this repository model JSON
+        uses: actions/upload-artifact@v7
+        with:
+          name: dashboard-model
+          path: reports/dashboard-model.json
+          if-no-files-found: ignore

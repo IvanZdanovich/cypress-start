@@ -1,0 +1,15 @@
+{
+  "title": "Consolidated Test Dashboard",
+  "projects": [
+    {
+      "id": "this-project",
+      "name": "This project",
+      "repo": "your-org/your-automation-tests",
+      "workflow": "multi-dashboard.yml",
+      "artifactName": "dashboard-model",
+      "defaultEnv": "qa",
+      "localSelf": true,
+      "dashboardArtifactLinkTemplate": "https://github.com/{repo}/actions/runs/{runId}"
+    }
+  ]
+}

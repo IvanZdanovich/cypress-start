@@ -90,7 +90,7 @@ on:
       generate_dashboard:
         description: 'Build the read-only test dashboard after tests'
         required: false
-        default: true
+        default: false
         type: boolean
       run_cypress_tests:
         description: 'Run Cypress tests'
@@ -200,8 +200,8 @@ jobs:
 
       # The sign-off report and the dashboard join the spec sources with this run's mochawesome
       # JSON and screenshots (both under cypress/reports), so they run in this job,
-      # even when tests fail. Scheduled runs have no inputs, so `!= false` builds the dashboard
-      # by default.
+      # even when tests fail. The dashboard is built by hand only: scheduled runs have no inputs,
+      # so `== true` skips it unless a manual run turns `generate_dashboard` on.
       - name: Generate sign-off report
         if: ${{ always() && inputs.generate_signoff_report == true }}
         env:
@@ -225,7 +225,7 @@ jobs:
 
       # Runs after "Register flaky tests", so the CI history it fetches includes this run.
       - name: Build test dashboard
-        if: ${{ always() && inputs.generate_dashboard != false }}
+        if: ${{ always() && inputs.generate_dashboard == true }}
         env:
           APP_NAME: ${{ vars.APP_NAME }}
           APP_DESCRIPTION: ${{ vars.APP_DESCRIPTION }}
@@ -237,13 +237,13 @@ jobs:
 
       # The run's result, new failures, retries, a probable outage and slower specs, on the run's summary page.
       - name: Write test summary
-        if: ${{ always() && inputs.generate_dashboard != false }}
+        if: ${{ always() && inputs.generate_dashboard == true }}
         env:
           DASHBOARD_DEFAULT_ENV: ${{ vars.DASHBOARD_DEFAULT_ENV }}
         run: npm run dashboard:summary -- --no-fetch
 
       - name: Upload test dashboard
-        if: ${{ always() && inputs.generate_dashboard != false }}
+        if: ${{ always() && inputs.generate_dashboard == true }}
         uses: actions/upload-artifact@v7
         with:
           name: test-dashboard-${{ github.run_number }}-${{ github.run_attempt }}
@@ -280,7 +280,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '26'
+          node-version: '>=26.15.1'
           cache: 'npm'
 
       - name: Install dependencies
@@ -312,7 +312,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '26'
+          node-version: '>=26.15.1'
           cache: 'npm'
 
       - name: Install dependencies

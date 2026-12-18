@@ -26,11 +26,14 @@ functions: [flaky test analysis](flaky-test-analysis.md), [coverage gap analysis
 npm run dashboard                         # live; fetches the CI history from origin on start and on "Refresh"
 npm run dashboard -- --port 5000          # another port (or PORT=5000)
 npm run dashboard -- --no-fetch           # offline: use the last fetched CI history
-npm run dashboard:build                   # static file → reports/dashboard.html
-npm run dashboard:build -- --output reports/run-42.html --no-fetch
+npm run dashboard:build                   # static file → reports/dashboard.html + reports/dashboard-model.json
+npm run dashboard:build -- --output reports/run-42.html --json reports/run-42.json --no-fetch
 ```
 
-The CI workflow builds the static file after every run, unless the `generate_dashboard` input is turned off, and uploads it as the
+`npm run dashboard:build` also emits `dashboard-model.json` (configurable via `--json <path>`) alongside the HTML file.
+To combine several repositories in one view, see the [consolidated multi-project dashboard](multi-dashboard.md).
+
+The CI workflow builds the static file only when you start it by hand with the `generate_dashboard` input turned on (scheduled runs never build it), and uploads it as the
 `test-dashboard-<run>-<attempt>` artifact. It is built after the run is added to the CI history, so it includes that
 run. Its local results are that CI run's, so the tab is named **This CI run**, and on the CI runs tab the run is marked
 **This build** with each failure's screenshots. The screenshots are embedded in the file, so each artifact keeps the

@@ -37,6 +37,8 @@
     "sync:l10n": "node scripts/l10n.js sync",
     "sync": "node scripts/colours.js sync && node scripts/l10n.js sync",
     "lint": "eslint . --format stylish --fix",
+    "lint:check": "node scripts/pre-commit-lint.js",
+    "precommit:check": "node scripts/pre-commit-lint.js",
     "test:rules": "node --test eslint-plugin-custom-rules/__tests__",
     "validate": "node scripts/validate-guidance.js",
     "check:references": "node scripts/check-references.js",
@@ -49,6 +51,9 @@
     "report:coverage:integration-api": "node scripts/analyze-coverage-gaps.js --type=integration-api --format=markdown --output=reports/coverage-integration-api.md",
     "report:coverage:e2e-ui": "node scripts/analyze-coverage-gaps.js --type=e2e-ui --format=markdown --output=reports/coverage-e2e-ui.md",
     "report:coverage:check": "node scripts/analyze-coverage-gaps.js --type=all --threshold=80",
+    "report:coverage:check:integration-ui": "node scripts/analyze-coverage-gaps.js --type=integration-ui --threshold=80",
+    "report:coverage:check:integration-api": "node scripts/analyze-coverage-gaps.js --type=integration-api --threshold=80",
+    "report:coverage:check:e2e-ui": "node scripts/analyze-coverage-gaps.js --type=e2e-ui --threshold=80",
     "report:coverage": "node scripts/analyze-coverage-gaps.js --type=all --format=markdown --output=reports/coverage-gaps.md",
     "report:flaky": "node scripts/analyze-flaky-tests.js --output reports/flaky-tests.md",
     "report:flaky:all": "node scripts/analyze-flaky-tests.js --output reports/flaky-tests-all.md",
@@ -65,6 +70,8 @@
     "dashboard": "node scripts/dashboard/server.js",
     "dashboard:build": "node scripts/dashboard/build.js",
     "dashboard:summary": "node scripts/dashboard/summary.js",
+    "dashboard:multi:build": "node scripts/dashboard/multi/build.js",
+    "dashboard:multi:summary": "node scripts/dashboard/multi/summary.js",
     "test:scripts": "node --test scripts/__tests__"
   },
   "private": false,
@@ -114,7 +121,7 @@
     }
   },
   "engines": {
-    "node": ">=26"
+    "node": ">=26.15.1"
   },
   "allowScripts": {
     "cypress": true

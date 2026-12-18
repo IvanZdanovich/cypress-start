@@ -47,6 +47,11 @@
 
   const state = {
     model: null,
+    localModel: null,
+    multiModel: null,
+    projects: [],
+    localProjectId: null,
+    activeProject: null,
     tab: 'overview',
     scope: 'all',
     busy: false,
@@ -64,6 +69,9 @@
     expanded: new Set(),
     autoRefresh: LIVE && localStorage.getItem(AUTO_REFRESH_KEY) !== 'off',
   };
+
+  const isMultiView = () => state.activeProject === 'all' && Boolean(state.multiModel && globalThis.DashboardMultiView);
+  const canEdit = () => LIVE && !isMultiView() && (!state.localProjectId || state.activeProject === state.localProjectId);
 
   // Assigned in the Frame section; declared first so every view can re-render after a change.
   let render = () => {};
@@ -335,13 +343,23 @@
 
   function applyResult(data) {
     state.model = data.model || data;
+    state.localModel = state.model;
+    state.multiModel = null;
     state.selectedTests.clear();
     state.selectedSuppressions.clear();
     state.selectedRuns.clear();
     return data;
   }
 
-  const refresh = () => run('Fetching CI history from origin', async () => applyResult(await api('/api/refresh', {})) && { message: 'CI history refreshed.' });
+  const refresh = () => {
+    if (isMultiView()) {
+      return run('Fetching project models', async () => {
+        state.multiModel = await api('/api/multi?refresh=1');
+        return { message: 'All project models refreshed.' };
+      });
+    }
+    return run('Fetching CI history from origin', async () => applyResult(await api('/api/refresh', {})) && { message: 'CI history refreshed.' });
+  };
   const post = (label, path, body) => run(label, async () => applyResult(await api(path, body)));
   const modelPath = () => (state.localRunId ? `/api/model?localRun=${encodeURIComponent(state.localRunId)}` : '/api/model');
 
@@ -517,7 +535,7 @@
         stats && Number(stats.averagePassRate) < 95 ? 'bad' : 'good',
       ),
       kpi('Pass rate, all branches', `${all.averagePassRate}%`, `${current.totalRuns} runs${when(current.excludedRuns, ', ' + current.excludedRuns + ' excluded')}`),
-      kpi('Flaky rate (excl. suppressed)', `${all.flakyResultRate}%`, `incl. suppressed: ${all.flakyResultRateAll}%`, Number(all.flakyResultRate) > 0 ? 'warn' : 'good'),
+      kpi('Flaky rate (excl. suppressed)', `${stats.flakyResultRate}%`, `incl. suppressed: ${stats.flakyResultRateAll}%`, Number(stats.flakyResultRate) > 0 ? 'warn' : 'good'),
       kpi('Need action', actionable, 'regressions or >25% fail rate (fix or skip)', actionable ? 'bad' : 'good', () => ((state.flaky.status = 'actionable'), goTo('flaky'))),
       kpi('Total suppressions', current.suppressions.length, `${current.suppressions.length - review} active, ${review} to review`, review ? 'warn' : 'good', () => goTo('flaky')),
     ];
@@ -574,9 +592,11 @@
     return [localCard, coverageCard, kpi('Open bugs', trackerOpen + loggedOpen, `${trackerOpen} tracker tickets, ${loggedOpen} in the bug log`, null, () => goTo('bugs'))];
   }
 
+  const ciRunFailCount = (ciRun) => Math.max(Number(ciRun.stats?.failed || 0), (ciRun.failures || []).length);
+
   function runKind(ciRun) {
     if (ciRun.suppression) return 'excluded';
-    return ciRun.failures.length ? 'fail' : 'pass';
+    return ciRunFailCount(ciRun) > 0 ? 'fail' : 'pass';
   }
 
   /** One square per CI run of the selected environment, oldest on the left. */
@@ -659,7 +679,7 @@
 
   /** The row's checkbox on the live page; a suppressed test, or one over the 25% cap, cannot be picked to suppress. */
   function testSelectCell(test) {
-    if (!LIVE) return null;
+    if (!canEdit()) return null;
     const pickable = !test.suppressedBy && !test.overCap;
     return h('td', { class: 'select' }, pickable ? checkbox(state.selectedTests.has(test.key), (on) => toggle(state.selectedTests, test.key, on), `Select ${test.it}`, `select:${test.key}`) : null);
   }
@@ -674,7 +694,7 @@
       { class: 'detail' },
       h(
         'td',
-        { colspan: LIVE ? '7' : '6' },
+        { colspan: canEdit() ? '7' : '6' },
         h('p', null, h('strong', null, 'File: '), test.file),
         h('p', null, h('strong', null, 'Context: '), test.context.join(' › ')),
         byEnv,
@@ -711,7 +731,7 @@
       return h(
         'tr',
         null,
-        LIVE
+        canEdit()
           ? h(
               'td',
               { class: 'select' },
@@ -729,7 +749,7 @@
   }
 
   function suppressionActions(current) {
-    if (!LIVE || state.selectedSuppressions.size === 0) return null;
+    if (!canEdit() || state.selectedSuppressions.size === 0) return null;
     const entries = current.suppressions.filter((rule) => state.selectedSuppressions.has(suppressionKey(rule))).map((rule) => ({ file: rule.file, context: rule.context, it: rule.it }));
     const days = h('input', { type: 'number', min: '1', max: '365', value: '30', 'aria-label': 'Days from today' });
     return h(
@@ -754,7 +774,7 @@
         h('td', null, link(rule.buildUrl, rule.buildId || '—')),
         h('td', null, ticket(rule.ticket), h('div', { class: 'muted' }, rule.reason)),
         h('td', null, rule.excludedAt || '—'),
-        LIVE ? h('td', null, h('button', { type: 'button', disabled: state.busy, onclick: () => post('Restoring run', '/api/excluded-runs/remove', { commits: [rule.commit] }) }, 'Restore')) : null,
+        canEdit() ? h('td', null, h('button', { type: 'button', disabled: state.busy, onclick: () => post('Restoring run', '/api/excluded-runs/remove', { commits: [rule.commit] }) }, 'Restore')) : null,
       ),
     );
   }
@@ -849,7 +869,7 @@
       scopeSelect(),
     );
     const actions =
-      LIVE && selected.length
+      canEdit() && selected.length
         ? h(
             'div',
             { class: 'action-bar' },
@@ -865,12 +885,12 @@
             }),
           )
         : null;
-    const headers = [LIVE ? hiddenLabel('Select') : null, 'Test', 'Class', 'Fail rate', `Last ${TIMELINE_RUNS} runs`, 'Last failed', 'Status'].filter((header) => header !== null);
+    const headers = [canEdit() ? hiddenLabel('Select') : null, 'Test', 'Class', 'Fail rate', `Last ${TIMELINE_RUNS} runs`, 'Last failed', 'Status'].filter((header) => header !== null);
     return [
       toolbar,
       section(
         `Failing tests (${tests.length} of ${current.tests.length})`,
-        `Every test that failed in the ${current.totalRuns} analysed CI runs. The ledger keeps the first failure of each spec file per run. Click a row for its errors.${LIVE ? ' Select rows to suppress them; a test failing in more than 25% of these runs cannot be suppressed.' : ''}`,
+        `Every test that failed in the ${current.totalRuns} analysed CI runs. The ledger keeps the first failure of each spec file per run. Click a row for its errors.${canEdit() ? ' Select rows to suppress them; a test failing in more than 25% of these runs cannot be suppressed.' : ''}`,
         actions,
         table(
           headers,
@@ -896,16 +916,16 @@
         `A suppression keeps a known, triaged failure out of the flaky rate (excl. suppressed) until it fails again after its end date, which is required. It is written in the test's spec as req({ suppressed }), next to the bug it points at, so review and commit the spec after a change. A test failing in more than 25% of runs cannot be suppressed and stays in Need action: fix it or skip it. Expired, lapsed, over-cap and undated ones need a decision.`,
         suppressionActions(current),
         table(
-          [LIVE ? hiddenLabel('Select') : null, 'Test', 'Bugs and reason', 'Added', 'Expires', 'Last failed', 'Status'].filter((header) => header !== null),
+          [canEdit() ? hiddenLabel('Select') : null, 'Test', 'Bugs and reason', 'Added', 'Expires', 'Last failed', 'Status'].filter((header) => header !== null),
           suppressionRows(current),
           'No test suppressions.',
         ),
       ),
       section(
         `Excluded runs (${state.model.ci.excludedRuns.length})`,
-        `Whole CI runs left out of every statistic, for example during an environment outage.${LIVE ? ' Exclude runs from the CI runs tab.' : ''}`,
+        `Whole CI runs left out of every statistic, for example during an environment outage.${canEdit() ? ' Exclude runs from the CI runs tab.' : ''}`,
         table(
-          ['Commit', 'Run', 'Build', 'Ticket and reason', 'Added', LIVE ? hiddenLabel('Actions') : null].filter((header) => header !== null),
+          ['Commit', 'Run', 'Build', 'Ticket and reason', 'Added', canEdit() ? hiddenLabel('Actions') : null].filter((header) => header !== null),
           excludedRunRows(),
           'No runs are excluded.',
         ),
@@ -922,27 +942,28 @@
     if (filter.env !== 'all' && String(ciRun.env).toLowerCase() !== filter.env) return false;
     if (filter.branch === 'main' && !ciRun.isMain) return false;
     if (filter.branch !== 'all' && filter.branch !== 'main' && ciRun.branch !== filter.branch) return false;
-    return !filter.failedOnly || ciRun.failures.length > 0;
+    return !filter.failedOnly || ciRunFailCount(ciRun) > 0;
   }
 
   function runResultBadge(ciRun) {
-    const failed = ciRun.failures.length;
+    const failed = ciRunFailCount(ciRun);
     const retried = ciRun.retried.filter((entry) => entry.state === 'passed').length;
     const extra = [ciRun.newFailures ? badge(`${ciRun.newFailures} new`, 'bad') : null, ciRun.outage ? badge('Probable outage', 'warn') : null, retried ? badge(`${retried} passed on retry`, 'warn') : null];
     if (failed === 0) return [badge('Passed', 'good'), extra];
+    if (ciRun.failures.length === 0) return [badge(`${failed} failed`, 'bad'), extra];
     const suppressed = ciRun.failures.filter((failure) => failure.suppressed).length;
-    if (suppressed === failed) return [badge(`${failed} failed spec(s), all suppressed`, 'muted'), extra];
+    if (suppressed === ciRun.failures.length) return [badge(`${ciRun.failures.length} failed spec(s), all suppressed`, 'muted'), extra];
     return [badge(`${failed} failed spec(s)${when(suppressed, ', ' + suppressed + ' suppressed')}`, 'bad'), extra];
   }
 
   function runSelectCell(ciRun) {
-    if (!LIVE) return null;
+    if (!canEdit()) return null;
     return h('td', { class: 'select' }, ciRun.suppression ? null : checkbox(state.selectedRuns.has(ciRun.commit), (on) => toggle(state.selectedRuns, ciRun.commit, on), `Select run ${ciRun.runId}`, `select:run:${ciRun.runId}`));
   }
 
   function outageNotice(ciRun) {
     if (!ciRun.outage) return null;
-    const hint = when(LIVE && !ciRun.suppression, ' If it was an outage, select the run and exclude it.');
+    const hint = when(canEdit() && !ciRun.suppression, ' If it was an outage, select the run and exclude it.');
     return h('p', { class: 'notice notice-warn' }, `${ciRun.outage.specs} of ${ciRun.outage.failedSpecs} failed spec files share one error, which usually means an environment problem rather than separate failures: ${ciRun.outage.signature}.${hint}`);
   }
 
@@ -986,7 +1007,7 @@
   function runDetailRow(ciRun) {
     const excluded = ciRun.suppression ? h('p', null, 'Excluded from statistics: ', ticket(ciRun.suppression.ticket), ` — ${ciRun.suppression.reason}`) : null;
     const context = [outageNotice(ciRun), noveltyNote(ciRun, state.model.ci.mainBranch), retriedList(ciRun)];
-    return h('tr', { class: 'detail' }, h('td', { colspan: LIVE ? '9' : '8' }, excluded, context, runFailures(ciRun)));
+    return h('tr', { class: 'detail' }, h('td', { colspan: canEdit() ? '9' : '8' }, excluded, context, runFailures(ciRun)));
   }
 
   function runRows(ciRun) {
@@ -1062,7 +1083,7 @@
     );
     const selected = [...state.selectedRuns];
     const actions =
-      LIVE && selected.length
+      canEdit() && selected.length
         ? h(
             'div',
             { class: 'action-bar' },
@@ -1082,11 +1103,11 @@
       toolbar,
       section(
         `CI runs (${runs.length} of ${model.ci.runs.length})`,
-        `Newest first, from origin/${model.project.resultsBranch}. Passed / failed / pending tests. Click a run for its failures.${LIVE ? ' Select runs to exclude an outage from the statistics.' : ''}`,
+        `Newest first, from origin/${model.project.resultsBranch}. Passed / failed / pending tests. Click a run for its failures.${canEdit() ? ' Select runs to exclude an outage from the statistics.' : ''}`,
         model.ledger.error ? h('p', { class: 'notice notice-warn' }, model.ledger.error.message) : null,
         actions,
         table(
-          [LIVE ? hiddenLabel('Select') : null, 'Started', 'Branch', 'Commit', 'Env', 'Build', 'Tests ✓ / ✗ / –', 'Duration', 'Result'].filter((header) => header !== null),
+          [canEdit() ? hiddenLabel('Select') : null, 'Started', 'Branch', 'Commit', 'Env', 'Build', 'Tests ✓ / ✗ / –', 'Duration', 'Result'].filter((header) => header !== null),
           runs.flatMap(runRows),
           'No runs match the filters.',
         ),
@@ -1115,7 +1136,7 @@
 
   /** Which run the tab shows, and the saved runs to pick from or delete (live mode). */
   function localRunPicker(local) {
-    if (!LIVE || local.ciRun || local.runs.length === 0) return null;
+    if (!canEdit() || local.ciRun || local.runs.length === 0) return null;
     const shown = local.run?.id || '';
     return h(
       'div',
@@ -1132,7 +1153,7 @@
 
   /** Every saved run, with checkboxes to delete several at once. */
   function savedRunsSection(local) {
-    if (!LIVE || local.ciRun || local.runs.length === 0) return null;
+    if (!canEdit() || local.ciRun || local.runs.length === 0) return null;
     const selected = [...state.selectedLocalRuns].filter((id) => local.runs.some((entry) => entry.id === id));
     const older = local.runs.slice(1).map((entry) => entry.id);
     return section(
@@ -1476,7 +1497,7 @@
    * run that is still writing reports is not read half-way.
    */
   async function pollLocalResults() {
-    if (!state.autoRefresh || state.busy || document.hidden) return;
+    if (!state.autoRefresh || !canEdit() || state.busy || document.hidden) return;
     try {
       const { version } = await api('/api/local-version');
       if (localVersion === null) localVersion = version;
@@ -1491,6 +1512,8 @@
       localVersion = version;
       pendingVersion = null;
       state.model = await api(modelPath());
+      state.localModel = state.model;
+      state.multiModel = null;
       state.notice = { kind: 'success', text: `Local results changed: reloaded at ${new Date().toLocaleTimeString()}.` };
       render();
     } catch {
@@ -1499,12 +1522,99 @@
   }
 
   // -------------------------------------------------------------------------
-  // Frame
+  // Frame & Project switcher
   // -------------------------------------------------------------------------
 
   const VIEWS = { overview: renderOverview, flaky: renderFlaky, runs: renderRuns, local: renderLocal, plan: renderPlan, coverage: renderCoverage, bugs: renderBugs };
+  let multiRenderer = null;
+
+  function projectModelFor(id) {
+    if (state.localProjectId && id === state.localProjectId && state.localModel) return state.localModel;
+    return state.multiModel?.projectModels?.[id] || null;
+  }
+
+  function projectOptionLabel(project) {
+    if (LIVE && project.id === state.localProjectId) return `${project.name} (local)`;
+    if (state.multiModel && !projectModelFor(project.id)) return `${project.name} (unavailable)`;
+    return project.name;
+  }
+
+  function activateProject(id) {
+    if (id === 'all') {
+      state.activeProject = 'all';
+      const multiTabs = globalThis.DashboardMultiView?.TABS || [];
+      if (!multiTabs.some(([tabId]) => tabId === state.tab)) state.tab = 'overview';
+      state.notice = null;
+      render();
+      return;
+    }
+    const target = projectModelFor(id);
+    if (!target) {
+      const entry = state.projects.find((p) => p.id === id);
+      state.notice = { kind: 'warn', text: `Model for ${entry ? entry.name : id} is not available yet.` };
+      render();
+      return;
+    }
+    state.model = target;
+    state.activeProject = id;
+    state.scope = target.ci.primaryScope;
+    state.selectedTests.clear();
+    state.selectedSuppressions.clear();
+    state.selectedRuns.clear();
+    state.expanded.clear();
+    if (!VIEWS[state.tab]) state.tab = 'overview';
+    state.notice = null;
+    render();
+  }
+
+  async function switchProject(id) {
+    if (id === state.activeProject) return;
+    const needsMulti = id === 'all' || (id !== state.localProjectId && !projectModelFor(id));
+    if (needsMulti && !state.multiModel && LIVE) {
+      await run('Loading multi-project models', async () => {
+        state.multiModel = await api('/api/multi');
+        activateProject(id);
+      });
+      return;
+    }
+    activateProject(id);
+  }
+
+  function getMultiRenderer() {
+    if (!multiRenderer && globalThis.DashboardMultiView) {
+      multiRenderer = globalThis.DashboardMultiView.createRenderer({
+        h,
+        badge,
+        link,
+        render: () => render(),
+        openProject: (id) => switchProject(id),
+      });
+    }
+    return multiRenderer;
+  }
+
+  function projectSelect() {
+    if (state.projects.length === 0 || !globalThis.DashboardMultiView) return null;
+    const options = [['all', 'All projects'], ...state.projects.map((p) => [p.id, projectOptionLabel(p)])];
+    const current = state.activeProject || (state.multiModel ? 'all' : state.localProjectId || 'all');
+    return h(
+      'label',
+      { class: 'field inline' },
+      h('span', null, 'Project'),
+      h(
+        'select',
+        {
+          'data-key': 'project-select',
+          disabled: state.busy,
+          onchange: (event) => switchProject(event.target.value),
+        },
+        options.map(([value, text]) => h('option', { value, selected: value === current ? '' : null }, text)),
+      ),
+    );
+  }
 
   function tabCount(tab) {
+    if (isMultiView()) return globalThis.DashboardMultiView.tabCount(state.multiModel, tab);
     const model = state.model;
     if (tab === 'flaky') return primaryScope().tests.filter((test) => test.actionable).length;
     if (tab === 'local') return model.local.failures.length;
@@ -1535,53 +1645,102 @@
     );
   }
 
+  function topbarActions() {
+    const picker = projectSelect();
+    if (isMultiView()) {
+      return [picker, themeSelect(), LIVE ? h('button', { type: 'button', class: 'primary', disabled: state.busy, onclick: refresh }, 'Refresh all projects') : badge('Read-only snapshot', 'muted')].filter(Boolean);
+    }
+    if (canEdit()) {
+      return [
+        picker,
+        themeSelect(),
+        h(
+          'label',
+          { class: 'field inline', title: 'Reload the Local runs tab when a local test run writes new results' },
+          checkbox(state.autoRefresh, setAutoRefresh, 'Auto-refresh local results', 'auto-refresh'),
+          h('span', null, 'Auto-refresh local results'),
+        ),
+        h('button', { type: 'button', class: 'primary', disabled: state.busy, onclick: refresh }, 'Refresh from origin'),
+      ].filter(Boolean);
+    }
+    return [picker, themeSelect(), badge(LIVE ? 'Read-only (remote project)' : 'Read-only snapshot', 'muted')].filter(Boolean);
+  }
+
+  function frameNotices() {
+    const notices = [];
+    if (state.notice) notices.push(h('p', { class: `notice notice-${state.notice.kind}` }, state.notice.text));
+    if (isMultiView()) {
+      const msg = LIVE
+        ? 'Consolidated view is read-only. Switch to the local project to suppress tests, exclude runs, or inspect local runs.'
+        : 'Consolidated read-only snapshot. Run npm run dashboard in a checkout to suppress tests or inspect local runs.';
+      notices.push(h('p', { class: 'notice notice-info' }, msg));
+    } else if (!canEdit()) {
+      const msg = LIVE
+        ? 'Viewing a sibling project snapshot (read-only). Switch to the local project or run npm run dashboard in that repository to edit suppressions.'
+        : 'Read-only snapshot. To suppress tests or exclude runs, run npm run dashboard in a checkout of the repository.';
+      notices.push(h('p', { class: 'notice notice-info' }, msg));
+    }
+    return notices;
+  }
+
   function renderFrame() {
-    const model = state.model;
-    document.getElementById('project-line').textContent = `${model.project.name} · ${model.project.branch}@${model.project.commit} · ${model.ledger.runs} CI runs · generated ${fmtDate(model.generatedAt)} UTC`;
-    document
-      .getElementById('topbar-actions')
-      .replaceChildren(
-        ...(LIVE
-          ? [
-              themeSelect(),
-              h(
-                'label',
-                { class: 'field inline', title: 'Reload the Local runs tab when a local test run writes new results' },
-                checkbox(state.autoRefresh, setAutoRefresh, 'Auto-refresh local results', 'auto-refresh'),
-                h('span', null, 'Auto-refresh local results'),
-              ),
-              h('button', { type: 'button', class: 'primary', disabled: state.busy, onclick: refresh }, 'Refresh from origin'),
-            ]
-          : [themeSelect(), badge('Read-only snapshot', 'muted')]),
-      );
+    if (isMultiView()) {
+      const multi = state.multiModel;
+      const available = multi.projects.filter((p) => p.available).length;
+      document.getElementById('project-line').textContent = `All projects · ${available}/${multi.projects.length} loaded · generated ${fmtDate(multi.generatedAt)} UTC`;
+    } else {
+      const model = state.model;
+      document.getElementById('project-line').textContent = `${model.project.name} · ${model.project.branch}@${model.project.commit} · ${model.ledger.runs} CI runs · generated ${fmtDate(model.generatedAt)} UTC`;
+    }
+    document.getElementById('topbar-actions').replaceChildren(...topbarActions());
+    const activeTabs = isMultiView() ? globalThis.DashboardMultiView.TABS : TABS;
     document.getElementById('tabs').replaceChildren(
-      ...TABS.map(([id, label]) => {
+      ...activeTabs.map(([id, label]) => {
         const count = tabCount(id);
         return h(
           'a',
           { href: `#${id}`, class: state.tab === id ? 'active' : null, 'aria-current': state.tab === id ? 'page' : null, 'data-key': `tab:${id}` },
-          id === 'local' ? localLabel() : label,
+          !isMultiView() && id === 'local' ? localLabel() : label,
           count ? h('span', { class: 'count' }, count, hiddenLabel(' to look at')) : null,
         );
       }),
     );
-    const notices = [];
-    if (state.notice) notices.push(h('p', { class: `notice notice-${state.notice.kind}` }, state.notice.text));
-    if (!LIVE) notices.push(h('p', { class: 'notice notice-info' }, 'Read-only snapshot. To suppress tests or exclude runs, run npm run dashboard in a checkout of the repository.'));
-    document.getElementById('notice').replaceChildren(...notices);
+    document.getElementById('notice').replaceChildren(...frameNotices());
+  }
+
+  function restoreFocus(focusKey, selStart, selEnd) {
+    if (!focusKey) return;
+    const target = [...document.querySelectorAll('[data-key]')].find((element) => element.dataset.key === focusKey);
+    if (!target) return;
+    target.focus();
+    if (selStart === null || typeof target.setSelectionRange !== 'function') return;
+    try {
+      target.setSelectionRange(selStart, selEnd ?? selStart);
+    } catch {
+      // Non-text inputs do not support setSelectionRange.
+    }
   }
 
   render = () => {
-    if (!state.model) return;
-    // Every render rebuilds the page; put the keyboard focus back on the control that had it.
-    const focusKey = document.activeElement?.dataset?.key;
+    if (!state.model && !isMultiView()) return;
+    // Every render rebuilds the page; put the keyboard focus and text caret back on the control that had it.
+    const active = document.activeElement;
+    const focusKey = active?.dataset?.key;
+    const selStart = typeof active?.selectionStart === 'number' ? active.selectionStart : null;
+    const selEnd = typeof active?.selectionEnd === 'number' ? active.selectionEnd : null;
     renderFrame();
-    document.getElementById('view').replaceChildren(...[VIEWS[state.tab]()].flat(Infinity).filter(Boolean));
-    if (focusKey) [...document.querySelectorAll('[data-key]')].find((element) => element.dataset.key === focusKey)?.focus();
+    const content = isMultiView() ? getMultiRenderer()(state.tab, state.multiModel) : VIEWS[state.tab]();
+    document.getElementById('view').replaceChildren(...[content].flat(Infinity).filter(Boolean));
+    restoreFocus(focusKey, selStart, selEnd);
   };
 
   function readTab() {
     const tab = location.hash.slice(1);
+    if (isMultiView()) {
+      const multiTabs = globalThis.DashboardMultiView?.TABS || [];
+      state.tab = multiTabs.some(([id]) => id === tab) ? tab : 'overview';
+      return;
+    }
     state.tab = VIEWS[tab] ? tab : 'overview';
   }
 
@@ -1592,13 +1751,27 @@
   });
 
   async function start() {
-    readTab();
     try {
       if (LIVE) {
-        state.model = await api('/api/model');
+        const [model, projectsInfo] = await Promise.all([api('/api/model'), api('/api/projects').catch(() => ({ localProjectId: null, projects: [] }))]);
+        state.model = model;
+        state.localModel = model;
+        state.projects = projectsInfo.projects || [];
+        state.localProjectId = projectsInfo.localProjectId || null;
+        state.activeProject = state.localProjectId;
       } else {
-        state.model = JSON.parse(document.getElementById('dashboard-data').textContent);
+        const payload = JSON.parse(document.getElementById('dashboard-data').textContent);
+        if (payload?.kind === 'multi') {
+          state.multiModel = payload;
+          state.projects = (payload.projects || []).map((p) => ({ id: p.id, name: p.name, repo: p.repo, available: p.available }));
+          state.activeProject = 'all';
+          readTab();
+          render();
+          return;
+        }
+        state.model = payload;
       }
+      readTab();
       state.scope = state.model.ci.primaryScope;
       if (state.model.ledger.error) state.notice = { kind: 'warn', text: state.model.ledger.error.message };
       else if (state.model.ci.defaultEnvMissing) {

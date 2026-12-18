@@ -28,6 +28,7 @@ const path = require('path');
 const { buildDashboardModel, loadRuns, LOCAL_RUN, WORKSPACE } = require('./model');
 const { renderPage } = require('./page');
 const { actions, ROUTES, ActionError } = require('./actions');
+const { loadMultiConfig, buildMultiDashboardModel, parseModelOverrides } = require('./multi/aggregate');
 const { loadExcludedRunsFile, saveExcludedRunsFile, todayIso, SPEC_EDITS, EXCLUDED_RUNS_PATH } = require('../flaky-suppressions-lib');
 const localRuns = require('../local-runs-lib');
 
@@ -101,19 +102,47 @@ function localResultsVersion(paths = LOCAL_RUN.watch.map((entry) => path.join(WO
  * show up on reload.
  * @param {{ port: number, fetch?: boolean, excludedRunsPath?: string, loadLedger?: Function, buildModel?: Function, localVersion?: Function, specs?: object, removeLocalRuns?: Function }} options
  */
-function createHandler({ port, fetch = true, excludedRunsPath = EXCLUDED_RUNS_PATH, loadLedger = loadRuns, buildModel = buildDashboardModel, localVersion = localResultsVersion, specs = SPEC_EDITS, removeLocalRuns = localRuns.deleteLocalRuns }) {
+function createHandler({
+  port,
+  fetch = true,
+  excludedRunsPath = EXCLUDED_RUNS_PATH,
+  loadLedger = loadRuns,
+  buildModel = buildDashboardModel,
+  localVersion = localResultsVersion,
+  specs = SPEC_EDITS,
+  removeLocalRuns = localRuns.deleteLocalRuns,
+  multiOverrides = {},
+  offline = false,
+  loadMulti = buildMultiDashboardModel,
+  readMultiConfig = loadMultiConfig,
+}) {
   const allowedHosts = new Set([`${HOST}:${port}`, `localhost:${port}`]);
   let ledger = null;
+  let cachedMulti = null;
   const currentLedger = (refetch = false) => {
     if (!ledger || refetch) ledger = loadLedger({ fetch });
     return ledger;
   };
   const model = (localRunId = null) => buildModel({ ...currentLedger(), excludedRunsPath, localRunId });
+  const projectList = () => {
+    try {
+      const projects = (readMultiConfig().projects || []).map((p) => ({ id: p.id, name: p.name, repo: p.repo, localSelf: Boolean(p.localSelf) }));
+      return { localProjectId: projects.find((p) => p.localSelf)?.id || null, projects };
+    } catch {
+      return { localProjectId: null, projects: [] };
+    }
+  };
+  const multiModel = (refresh = false) => {
+    if (!cachedMulti || refresh) cachedMulti = loadMulti({ overrides: multiOverrides, noFetch: !fetch, offline, localSelfModel: model() });
+    return cachedMulti;
+  };
 
   /** GET routes: the page, the model (of a saved local run when `localRun` names one), and the local results version. */
   function handleGet(res, url) {
     if (url.pathname === '/') return send(res, 200, renderPage({ mode: 'live' }), 'text/html; charset=utf-8');
     if (url.pathname === '/api/local-version') return send(res, 200, { version: localVersion() });
+    if (url.pathname === '/api/projects') return send(res, 200, projectList());
+    if (url.pathname === '/api/multi') return send(res, 200, multiModel(url.searchParams.get('refresh') === '1'));
     if (url.pathname !== '/api/model') return send(res, 404, { error: 'Not found.' });
     try {
       return send(res, 200, model(url.searchParams.get('localRun')));
@@ -139,13 +168,18 @@ function createHandler({ port, fetch = true, excludedRunsPath = EXCLUDED_RUNS_PA
   function handlePost(res, pathname, body) {
     if (pathname === '/api/refresh') {
       currentLedger(true);
+      cachedMulti = null;
       return send(res, 200, model());
     }
-    if (pathname === '/api/local-runs/remove') return removeSavedRuns(res, body);
+    if (pathname === '/api/local-runs/remove') {
+      cachedMulti = null;
+      return removeSavedRuns(res, body);
+    }
     const action = actions[ROUTES[pathname]];
     if (!action) return send(res, 404, { error: 'Not found.' });
     const result = action(loadExcludedRunsFile(excludedRunsPath), body, { runs: currentLedger().runs, today: todayIso(), specs });
     if (result.fileData) saveExcludedRunsFile(result.fileData, excludedRunsPath);
+    cachedMulti = null;
     const changed = result.fileData ? [path.relative(WORKSPACE, excludedRunsPath)] : result.changed || [];
     return send(res, 200, { message: `${result.message} Review and commit ${changed.join(', ')}.`, model: model() });
   }
@@ -170,7 +204,9 @@ function main() {
   const argv = process.argv.slice(2);
   const port = Number(argValue(argv, '--port', process.env.PORT || '4173'));
   const fetch = !argv.includes('--no-fetch');
-  const server = http.createServer(createHandler({ port, fetch }));
+  const offline = argv.includes('--offline');
+  const multiOverrides = parseModelOverrides(argv);
+  const server = http.createServer(createHandler({ port, fetch, offline, multiOverrides }));
   server.on('error', (error) => {
     console.error(error.code === 'EADDRINUSE' ? `Port ${port} is in use. Start with --port <another port>.` : error.message);
     process.exit(1);
