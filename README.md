@@ -160,7 +160,10 @@ The **sign-off report** (`npm run report:signoff`) turns the last run into a che
 specs ordered by risk, failures with screenshots, and the bugs each check references
 ([docs](docs/signoff-report.md)).
 
-<img alt="Sign-off report: run summary and coverage overview" src="https://raw.githubusercontent.com/IvanZdanovich/cypress-start/main/assets/signoff-report.png">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/IvanZdanovich/cypress-start/main/assets/signoff-report-dark.png">
+  <img alt="Sign-off report: run summary and coverage overview" src="https://raw.githubusercontent.com/IvanZdanovich/cypress-start/main/assets/signoff-report.png">
+</picture>
 
 ---
 

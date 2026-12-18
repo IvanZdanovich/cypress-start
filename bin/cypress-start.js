@@ -30,7 +30,7 @@ const OPTIONAL_MODULES = {
     name: 'ESLint Custom Rules',
     description: 'Custom ESLint rules for test title standardization, validation, and JSON structure definitions',
     // setup-git-hooks.js and pre-commit-lint.js both require git-exec-lib.js; the hook runs pre-commit-lint.js.
-    files: ['eslint-plugin-custom-rules/', 'eslint.config.mjs', 'scripts/setup-git-hooks.js', 'scripts/pre-commit-lint.js', 'scripts/git-exec-lib.js', 'scripts/thresholds.json', 'sonar-project.properties', '.prettierrc.js', '.prettierignore'],
+    files: ['eslint-plugin-custom-rules/', 'eslint.config.mjs', 'scripts/setup-git-hooks.js', 'scripts/pre-commit-lint.js', 'scripts/git-exec-lib.js', 'scripts/thresholds.json', '.prettierrc.js', '.prettierignore'],
     scripts: {
       lint: 'eslint . --format stylish --fix',
       'lint:check': 'node scripts/pre-commit-lint.js',
