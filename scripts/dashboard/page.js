@@ -68,6 +68,7 @@ function renderPage({ mode, model = null, title = 'Test Dashboard' }) {
 <div id="notice" role="status" aria-live="polite"></div>
 <main id="view"><p class="muted">Loading…</p></main>
 ${data}
+<script>${read(path.join(__dirname, 'multi/view.js'))}</script>
 <script>${read(path.join(__dirname, 'app.js'))}</script>
 </body>
 </html>

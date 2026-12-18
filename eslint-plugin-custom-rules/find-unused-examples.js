@@ -102,89 +102,88 @@ function buildFileIndex(filePath) {
 
 // ---------------------------------------------------------------------------
 
+// The words that may open a method of an examples object, in order: `async *items() {`, `get name() {`, `set name(v) {`.
+const METHOD_PREFIXES = ['async ', 'get ', 'set ', '*'];
+
+/** True when a trimmed line opens a getter, setter or method: `get name() {`, `async build(overrides) {`. */
+function opensMethod(trimmedLine) {
+  const name = METHOD_PREFIXES.reduce((rest, prefix) => (rest.startsWith(prefix) ? rest.slice(prefix.length).trimStart() : rest), trimmedLine);
+  return /^\w+\s*\([^)]*\)\s*\{/.test(name);
+}
+
+/** True when a line opens as many braces as it closes, as a one-line method `get x() { return 1; },` does. */
+function bracesBalanced(text) {
+  return text.split('{').length === text.split('}').length;
+}
+
 /**
  * Extract all integration-examples instances from integration-examples files
  * Supports named exported object examples
  * Uses indentation-based tracking for accurate structure detection
+ * The bodies of getters, setters and methods are code, not example data, so their object keys are not collected.
  */
+/** Pop the stack entries at or deeper than `indent`, keeping the export itself. */
+function popTo(stack, indent) {
+  while (stack.length > 1 && stack.at(-1).indent >= indent) stack.pop();
+}
+
+/**
+ * Skip the body of a getter, setter or method: true while inside one, or on the line that opens it.
+ * @param {{ exportName: string|null, methodIndent: number|null }} state
+ */
+function skipsMethodBody(state, line, trimmedLine) {
+  if (state.methodIndent !== null) {
+    // The body ends at the closing brace on the method's own indentation.
+    if (trimmedLine.startsWith('}') && line.search(/\S/) <= state.methodIndent) state.methodIndent = null;
+    return true;
+  }
+  if (!state.exportName || !opensMethod(trimmedLine)) return false;
+  if (!bracesBalanced(trimmedLine)) state.methodIndent = line.search(/\S/);
+  return true;
+}
+
+/** A closing brace line: leave the nested objects it closes, and the export when it closes that. */
+function closeBlock(state, line, trimmedLine) {
+  popTo(state.indentStack, line.search(/\S/));
+  if (trimmedLine === '};' && state.indentStack.length === 1) {
+    state.exportName = null;
+    state.indentStack.length = 0;
+  }
+}
+
+/** Record a `key:` line under its full path, and enter it when it opens an object. */
+function addKey(state, instances, { line, trimmedLine, index, filename }) {
+  const keyMatch = trimmedLine.match(/^(\w+):\s*/);
+  if (!keyMatch) return;
+  const key = keyMatch[1];
+  const currentIndent = line.search(/\S/);
+  popTo(state.indentStack, currentIndent);
+  const fullPath = [...state.indentStack.map((item) => item.name), key].join('.');
+  const isParentObject = /:\s*\{/.test(trimmedLine);
+  instances.set(fullPath, { line: index + 1, key, isParent: isParentObject, path: fullPath, exportName: state.exportName, filename });
+  // An object opened on this line (not an empty one) holds the keys that follow.
+  if (isParentObject && !/\{\s*}/.test(trimmedLine)) state.indentStack.push({ name: key, indent: currentIndent });
+}
+
 function extractTestDataInstances(sourceCode, filename) {
   const instances = new Map();
-  const lines = sourceCode.split('\n');
-  let currentExportName = null;
-  const indentStack = [];
+  const state = { exportName: null, indentStack: [], methodIndent: null };
 
-  lines.forEach((line, index) => {
+  sourceCode.split('\n').forEach((line, index) => {
     const trimmedLine = line.trim();
-
-    // Skip empty lines and comments
-    if (!trimmedLine || trimmedLine.startsWith('//')) {
-      return;
-    }
+    // Skip empty lines, comments, and the bodies of getters, setters and methods
+    if (!trimmedLine || trimmedLine.startsWith('//') || skipsMethodBody(state, line, trimmedLine)) return;
 
     // Detect named exports: export const exportName = {
     const namedExportMatch = trimmedLine.match(/^export\s+const\s+(\w+)\s*=\s*\{/);
     if (namedExportMatch) {
-      currentExportName = namedExportMatch[1];
-      const indent = line.search(/\S/);
-      indentStack.length = 0;
-      indentStack.push({ name: currentExportName, indent: indent });
+      state.exportName = namedExportMatch[1];
+      state.indentStack = [{ name: state.exportName, indent: line.search(/\S/) }];
       return;
     }
-
-    if (!currentExportName) {
-      return;
-    }
-
-    // Check if this is a closing brace line
-    if (trimmedLine.match(/^}/)) {
-      // Pop the stack based on indentation
-      const currentIndent = line.search(/\S/);
-      while (indentStack.length > 1 && indentStack[indentStack.length - 1].indent >= currentIndent) {
-        indentStack.pop();
-      }
-
-      // If we're closing the root export, reset
-      if (trimmedLine === '};' && indentStack.length === 1) {
-        currentExportName = null;
-        indentStack.length = 0;
-      }
-      return;
-    }
-
-    // Extract property keys
-    const keyMatch = trimmedLine.match(/^(\w+):\s*/);
-    if (keyMatch) {
-      const key = keyMatch[1];
-      const currentIndent = line.search(/\S/);
-
-      // Pop stack items with greater or equal indentation
-      while (indentStack.length > 1 && indentStack[indentStack.length - 1].indent >= currentIndent) {
-        indentStack.pop();
-      }
-
-      // Build full path from stack
-      const pathParts = indentStack.map((item) => item.name);
-      pathParts.push(key);
-      const fullPath = pathParts.join('.');
-
-      // Check if this is a parent object
-      const isParentObject = trimmedLine.match(/:\s*\{/);
-
-      instances.set(fullPath, {
-        line: index + 1,
-        key: key,
-        isParent: !!isParentObject,
-        path: fullPath,
-        exportName: currentExportName,
-        filename: filename,
-      });
-
-      // If this is opening an object, push to stack
-      if (isParentObject && !trimmedLine.match(/\{\s*}/)) {
-        // Not an empty object on one line
-        indentStack.push({ name: key, indent: currentIndent });
-      }
-    }
+    if (!state.exportName) return;
+    if (trimmedLine.startsWith('}')) closeBlock(state, line, trimmedLine);
+    else addKey(state, instances, { line, trimmedLine, index, filename });
   });
 
   return instances;

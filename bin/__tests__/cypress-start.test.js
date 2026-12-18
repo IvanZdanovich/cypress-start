@@ -10,13 +10,13 @@ const path = require('path');
 const {
   OPTIONAL_MODULES,
   FULL_SETUP_SCRIPTS,
-  RETIRED_SCRIPTS,
+  FULL_SETUP_DEV_DEPENDENCIES,
   MANIFEST_FILE,
   validateProjectName,
-  copyDirectory,
   copySpecificFiles,
   copyOrUpdatePackageJson,
   isExcludedFromUpdate,
+  copyModuleEntry,
   isSeedOnlyFile,
   buildTemplateFileList,
   readManifest,
@@ -25,7 +25,6 @@ const {
   getTemplateVersion,
   syncTemplateFiles,
   deleteObsoleteFiles,
-  finishFlakyMigration,
   createSensitiveDataFilesFromExample,
   runNpmInstall,
   updateProject,
@@ -97,20 +96,27 @@ test('validateProjectName still rejects an existing file when existing directori
   });
 });
 
-// --- copyDirectory ---------------------------------------------------------
+// --- copyModuleEntry -------------------------------------------------------
 
-test('copyDirectory recursively copies files and nested folders', async () => {
+test("copyModuleEntry copies a directory, keeps the project's own settings and skips the template's own files", async () => {
   await withTmpCwd((tmp) => {
-    const src = path.join(tmp, 'src');
-    const dest = path.join(tmp, 'dest');
-    fs.mkdirSync(path.join(src, 'nested'), { recursive: true });
-    fs.writeFileSync(path.join(src, 'a.txt'), 'a');
-    fs.writeFileSync(path.join(src, 'nested', 'b.txt'), 'b');
+    const write = (file, content) => {
+      fs.mkdirSync(path.dirname(path.join(tmp, file)), { recursive: true });
+      fs.writeFileSync(path.join(tmp, file), content);
+    };
+    const read = (file) => fs.readFileSync(path.join(tmp, 'project', file), 'utf8');
+    write('template/scripts/dashboard/config.json', 'template');
+    write('template/scripts/dashboard/multi/view.js', 'new');
+    write('template/.github/workflows/cli-tests.yml', 'template only');
+    write('template/.github/workflows/tests.yml', 'new');
+    write('project/scripts/dashboard/config.json', 'mine');
+    const copy = (entry) => copyModuleEntry(path.join(tmp, 'project'), path.join(tmp, 'template'), entry);
 
-    copyDirectory(src, dest);
-
-    assert.equal(fs.readFileSync(path.join(dest, 'a.txt'), 'utf8'), 'a');
-    assert.equal(fs.readFileSync(path.join(dest, 'nested', 'b.txt'), 'utf8'), 'b');
+    assert.deepEqual(copy('scripts/dashboard/').toSorted(), ['scripts/dashboard/config.json', 'scripts/dashboard/multi/view.js']);
+    assert.equal(read('scripts/dashboard/config.json'), 'mine');
+    assert.equal(read('scripts/dashboard/multi/view.js'), 'new');
+    assert.deepEqual(copy('.github/workflows/'), ['.github/workflows/tests.yml']);
+    assert.deepEqual(copy('missing/'), []);
   });
 });
 
@@ -170,6 +176,48 @@ test('copyOrUpdatePackageJson merges into an existing package.json without clobb
   });
 });
 
+test('a full setup adds the npm overrides and allowScripts, and an update refreshes them', async () => {
+  await withTmpCwd(async (tmp) => {
+    const root = path.resolve(__dirname, '..', '..');
+    const template = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    const allModules = Object.fromEntries(Object.keys(OPTIONAL_MODULES).map((key) => [key, true]));
+    const settingsAfter = async (project, options) => {
+      fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify(project));
+      await copyOrUpdatePackageJson(tmp, allModules, root, options);
+      const { overrides, allowScripts } = JSON.parse(fs.readFileSync(path.join(tmp, 'package.json'), 'utf8'));
+      return { overrides, allowScripts };
+    };
+    const { overrides, allowScripts } = template;
+    const own = { overrides: { mocha: { minimatch: '1.0.0' }, mine: '2.0.0' } };
+
+    assert.deepEqual(await settingsAfter({}, { fullSetup: true }), { overrides, allowScripts });
+    assert.deepEqual(await settingsAfter(own, { fullSetup: true }), { overrides: { ...overrides, ...own.overrides }, allowScripts });
+    assert.deepEqual(await settingsAfter(own, { fullSetup: true, overwriteScripts: true }), { overrides: { ...overrides, mine: '2.0.0' }, allowScripts });
+    assert.deepEqual(await settingsAfter({}, {}), { overrides: undefined, allowScripts: undefined }, 'single modules leave npm settings alone');
+  });
+});
+
+test('a full setup or an update raises an older Node requirement and keeps a stricter one', async () => {
+  await withTmpCwd(async (tmp) => {
+    const root = path.resolve(__dirname, '..', '..');
+    const template = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).engines.node;
+    const allModules = Object.fromEntries(Object.keys(OPTIONAL_MODULES).map((key) => [key, true]));
+    const enginesAfter = async (engines) => {
+      fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify({ engines }));
+      await copyOrUpdatePackageJson(tmp, allModules, root, { fullSetup: true });
+      return JSON.parse(fs.readFileSync(path.join(tmp, 'package.json'), 'utf8')).engines;
+    };
+
+    for (const older of ['>=26', '>=26.15.0', '^24.1.0 || >=26.15.1', '<30', '*', undefined]) {
+      assert.deepEqual(await enginesAfter({ node: older, npm: '>=11' }), { node: template, npm: '>=11' }, String(older));
+    }
+    assert.deepEqual(await enginesAfter(undefined), { node: template });
+    for (const stricter of [template, '>=26.16.0', '^27.0.0', '>=28']) {
+      assert.deepEqual(await enginesAfter({ node: stricter }), { node: stricter }, stricter);
+    }
+  });
+});
+
 test('copyOrUpdatePackageJson is a no-op when the source package.json is missing', async () => {
   await withTmpCwd(async (tmp) => {
     const projectPath = path.join(tmp, 'project');
@@ -200,22 +248,38 @@ test('copyOrUpdatePackageJson adds full-setup scripts only for a full setup', as
   });
 });
 
-test('copyOrUpdatePackageJson removes retired scripts the user left unchanged and keeps edited ones', async () => {
+test('a full setup into an existing project adds every template script and devDependency, keeping the scripts it owns', async () => {
   await withTmpCwd(async (tmp) => {
-    const projectPath = path.join(tmp, 'project');
-    const tempPath = path.join(tmp, 'temp-clone');
-    fs.mkdirSync(projectPath, { recursive: true });
-    const scripts = { ...RETIRED_SCRIPTS, 'report:review': 'node my-review.js' };
-    fs.writeFileSync(path.join(projectPath, 'package.json'), JSON.stringify({ scripts }));
-    writeSourcePackageJson(tempPath);
+    const root = path.resolve(__dirname, '..', '..');
+    const template = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    const allModules = Object.fromEntries(Object.keys(OPTIONAL_MODULES).map((key) => [key, true]));
+    const placeholder = 'echo "Error: no test specified" && exit 1';
+    fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify({ scripts: { test: placeholder, debug: 'my-debugger' } }));
 
-    await copyOrUpdatePackageJson(projectPath, { testReports: true }, tempPath);
+    await copyOrUpdatePackageJson(tmp, allModules, root, { fullSetup: true });
 
-    const pkg = JSON.parse(fs.readFileSync(path.join(projectPath, 'package.json'), 'utf8'));
-    assert.equal(pkg.scripts['report:suppress'], undefined);
-    assert.equal(pkg.scripts['report:unsuppress-run'], undefined);
-    assert.equal(pkg.scripts['report:review'], 'node my-review.js', 'a script the user changed must be kept');
-    assert.equal(pkg.scripts['report:flaky:review'], OPTIONAL_MODULES.testReports.scripts['report:flaky:review']);
+    const pkg = JSON.parse(fs.readFileSync(path.join(tmp, 'package.json'), 'utf8'));
+    const { 'test:cli': cliOnly, ...expected } = template.scripts;
+    assert.ok(cliOnly);
+    assert.deepEqual({ ...pkg.scripts }, { ...expected, debug: 'my-debugger' });
+    assert.deepEqual(
+      Object.keys(template.devDependencies).filter((name) => pkg.devDependencies[name] !== template.devDependencies[name]),
+      [],
+    );
+  });
+});
+
+test('an update refreshes the template scripts and keeps the scripts only the project has', async () => {
+  await withTmpCwd(async (tmp) => {
+    const root = path.resolve(__dirname, '..', '..');
+    fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify({ scripts: { test: 'old', lint: 'old', deploy: 'mine' } }));
+
+    await copyOrUpdatePackageJson(tmp, { eslintCustomRules: true }, root, { fullSetup: true, overwriteScripts: true });
+
+    const { scripts } = JSON.parse(fs.readFileSync(path.join(tmp, 'package.json'), 'utf8'));
+    assert.equal(scripts.test, FULL_SETUP_SCRIPTS.test);
+    assert.equal(scripts.lint, OPTIONAL_MODULES.eslintCustomRules.scripts.lint);
+    assert.equal(scripts.deploy, 'mine');
   });
 });
 
@@ -324,6 +388,7 @@ test('isSeedOnlyFile identifies the project-owned data files and nothing else', 
   assert.equal(isSeedOnlyFile('bug-log/bug-log.json'), true);
   assert.equal(isSeedOnlyFile('scripts/excluded-runs.json'), true);
   assert.equal(isSeedOnlyFile('scripts/thresholds.json'), true);
+  assert.equal(isSeedOnlyFile('scripts/dashboard/config.json'), true);
   // normalises back-slashes on Windows-style paths
   assert.equal(isSeedOnlyFile('scripts' + path.sep + 'thresholds.json'), true);
   // unrelated files must return false
@@ -471,7 +536,7 @@ test('local requires/imports of each optional module resolve to files the module
 
   for (const [key, module] of Object.entries(OPTIONAL_MODULES)) {
     const shipped = new Set(module.files.flatMap(listFiles));
-    for (const file of [...shipped].filter((f) => /\.(c|m)?js$/.test(f))) {
+    for (const file of [...shipped].filter((f) => /\.[cm]?js$/.test(f))) {
       const source = fs.readFileSync(path.join(root, file), 'utf8');
       const specs = [...source.matchAll(/(?:require\(\s*|from\s+)['"](\.{1,2}\/[^'"]+)['"]/g)].map((match) => match[1]);
       for (const spec of specs) {
@@ -482,14 +547,27 @@ test('local requires/imports of each optional module resolve to files the module
   }
 });
 
-test('full-setup scripts match the template package.json and retired scripts are gone from it', () => {
+test('full-setup scripts match the template package.json', () => {
   const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', '..', 'package.json'), 'utf8'));
   for (const [name, command] of Object.entries(FULL_SETUP_SCRIPTS)) {
     assert.equal(command, pkg.scripts[name], `full-setup script "${name}" differs from package.json`);
   }
-  for (const name of Object.keys(RETIRED_SCRIPTS)) {
-    assert.equal(pkg.scripts[name], undefined, `retired script "${name}" is still in package.json`);
-  }
+});
+
+test('every template script and devDependency belongs to a module or the full setup', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', '..', 'package.json'), 'utf8'));
+  const modules = Object.values(OPTIONAL_MODULES);
+  // test:cli tests this CLI, which no generated project contains.
+  const scripts = new Set(['test:cli', ...Object.keys(FULL_SETUP_SCRIPTS), ...modules.flatMap((module) => Object.keys(module.scripts || {}))]);
+  const deps = new Set([...FULL_SETUP_DEV_DEPENDENCIES, ...modules.flatMap((module) => module.devDependencies || [])]);
+  assert.deepEqual(
+    Object.keys(pkg.scripts).filter((name) => !scripts.has(name)),
+    [],
+  );
+  assert.deepEqual(
+    Object.keys(pkg.devDependencies).filter((name) => !deps.has(name)),
+    [],
+  );
 });
 
 test('optional module scripts and devDependencies match the template package.json', () => {
@@ -530,48 +608,6 @@ test('deleteObsoleteFiles never removes user-owned sensitive files', async () =>
 
     assert.equal(deleted, 0);
     assert.equal(fs.existsSync(path.join(project, 'cypress', 'sensitive-data', 'dev-users.json')), true);
-  });
-});
-
-test('deleteObsoleteFiles keeps an unmigrated flaky-suppressions.json and removes its old schema', async () => {
-  await withTmpCwd((tmp) => {
-    const project = path.join(tmp, 'project');
-    fs.mkdirSync(path.join(project, 'scripts'), { recursive: true });
-    fs.writeFileSync(path.join(project, 'scripts', 'flaky-suppressions.json'), '{"suppressions":[]}');
-    fs.writeFileSync(path.join(project, 'scripts', 'flaky-suppressions.schema.json'), '{}');
-
-    const deleted = deleteObsoleteFiles(project, ['scripts/flaky-suppressions.json', 'scripts/flaky-suppressions.schema.json'], []);
-
-    assert.equal(deleted, 1);
-    assert.equal(fs.existsSync(path.join(project, 'scripts', 'flaky-suppressions.json')), true);
-    assert.equal(fs.existsSync(path.join(project, 'scripts', 'flaky-suppressions.schema.json')), false);
-  });
-});
-
-test('finishFlakyMigration removes the migration when there is nothing to migrate, and waits for npm install when there is', async () => {
-  await withTmpCwd((tmp) => {
-    const project = path.join(tmp, 'project');
-    const repo = path.resolve(__dirname, '..', '..');
-    const own = ['scripts/migrate-flaky-suppressions.js', 'scripts/__tests__/migrate-flaky-suppressions.test.js'];
-    for (const file of [...own, 'scripts/bug-references-lib.js']) {
-      fs.mkdirSync(path.dirname(path.join(project, file)), { recursive: true });
-      fs.copyFileSync(path.join(repo, file), path.join(project, file));
-    }
-    const writePackage = () => fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ scripts: { test: 'x', 'report:flaky:migrate': 'node scripts/migrate-flaky-suppressions.js' } }));
-    writePackage();
-    fs.writeFileSync(path.join(project, 'scripts', 'flaky-suppressions.json'), '{"suppressions":[]}');
-
-    assert.equal(finishFlakyMigration(project), 'needs-install');
-    assert.equal(fs.existsSync(path.join(project, own[0])), true);
-
-    fs.rmSync(path.join(project, 'scripts', 'flaky-suppressions.json'));
-    assert.equal(finishFlakyMigration(project), 'removed');
-    assert.deepEqual(
-      own.filter((file) => fs.existsSync(path.join(project, file))),
-      [],
-    );
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(project, 'package.json'), 'utf8')).scripts, { test: 'x' });
-    assert.equal(finishFlakyMigration(project), 'absent');
   });
 });
 
@@ -754,6 +790,15 @@ test('installFullIntoExistingDirectory copies all template files into an existin
     // bin/ must not be copied
     assert.equal(fs.existsSync(path.join(project, 'bin')), false, 'bin/ must not be copied into project');
   });
+});
+
+test('the Test Reports module ships every dashboard script of the template, with its tests', () => {
+  const templateScripts = require('../../package.json').scripts;
+  const { scripts, files } = OPTIONAL_MODULES.testReports;
+  for (const [name, command] of Object.entries(templateScripts).filter(([key]) => key.startsWith('dashboard'))) {
+    assert.equal(scripts[name], command, name);
+  }
+  assert.ok(files.includes('scripts/__tests__/multi-dashboard.test.js'));
 });
 
 test('every file listed in OPTIONAL_MODULES exists in the template', () => {

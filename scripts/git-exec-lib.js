@@ -41,8 +41,9 @@ function resolveExecutable(name) {
   return name;
 }
 
-// Absolute path to git, resolved once at module load.
+// Absolute paths to git and gh, resolved once at module load.
 const gitExecutable = resolveExecutable('git');
+const ghExecutable = resolveExecutable('gh');
 
 /**
  * Run git with the resolved absolute binary and sanitized environment.
@@ -59,8 +60,22 @@ function gitExecFileSync(gitArgs, options = {}) {
   return execFileSync(gitExecutable, gitArgs, { ...rest, env });
 }
 
+/**
+ * Run the GitHub CLI (`gh`) with the resolved absolute binary and sanitized environment.
+ * @param {string[]} ghArgs Arguments passed to gh (array form — never a shell string).
+ * @param {object} [options] execFileSync options.
+ * @returns {Buffer|string} Whatever execFileSync returns for the given options.
+ */
+function ghExecFileSync(ghArgs, options = {}) {
+  const { env: extraEnv, ...rest } = options;
+  const env = { ...sanitizedEnv, ...extraEnv, PATH: sanitizedEnv.PATH };
+  return execFileSync(ghExecutable, ghArgs, { ...rest, env });
+}
+
 module.exports = {
   gitExecutable,
+  ghExecutable,
   sanitizedEnv,
   gitExecFileSync,
+  ghExecFileSync,
 };

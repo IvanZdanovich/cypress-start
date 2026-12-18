@@ -44,7 +44,7 @@ Thresholds only tighten automatically. A wider threshold requires an intentional
 
 ## Commands
 
-- **`node scripts/pre-commit-lint.js`** — run the hook logic manually before committing.
+- **`npm run precommit:check`** (alias `npm run lint:check`, or `node scripts/pre-commit-lint.js`) — run the hook logic manually before committing.
 - **`npm run lint`** — auto-fix and report ESLint issues across the whole repo, with no staged-file ratio check.
 - **`npm run sync`** — regenerate colour and localization assets when the sync checks fail.
 - **`npm run hooks:setup`** — install or repair the git hook.

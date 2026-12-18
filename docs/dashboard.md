@@ -26,13 +26,16 @@ functions: [flaky test analysis](flaky-test-analysis.md), [coverage gap analysis
 npm run dashboard                         # live; fetches the CI history from origin on start and on "Refresh"
 npm run dashboard -- --port 5000          # another port (or PORT=5000)
 npm run dashboard -- --no-fetch           # offline: use the last fetched CI history
-npm run dashboard:build                   # static file → reports/dashboard.html
-npm run dashboard:build -- --output reports/run-42.html --no-fetch
+npm run dashboard:build                   # static file → reports/dashboard.html + reports/dashboard-model.json
+npm run dashboard:build -- --output reports/run-42.html --json reports/run-42.json --no-fetch
 ```
 
-The CI workflow builds the static file after every run, unless the `generate_dashboard` input is turned off, and uploads it as the
-`test-dashboard-<run>-<attempt>` artifact. It is built after the run is added to the CI history, so it includes that
-run. Its local results are that CI run's, so the tab is named **This CI run**, and on the CI runs tab the run is marked
+`npm run dashboard:build` also writes this project's data as `dashboard-model.json` next to the HTML file (or to `--json
+<path>`), for the dashboards of [other repositories](#several-projects).
+
+The CI workflow builds the static file only when you start it by hand with the `generate_dashboard` input turned on, and
+uploads it as the `test-dashboard-<run>-<attempt>` artifact. It is built after the run is added to the CI history, so it
+includes that run. Turn the tests off in the same form to build it from the existing history only. Its local results are that CI run's, so the tab is named **This CI run**, and on the CI runs tab the run is marked
 **This build** with each failure's screenshots. The screenshots are embedded in the file, so each artifact keeps the
 screenshots of its own run and nothing is stored in git; older runs show their errors only.
 
@@ -50,9 +53,49 @@ locally to print the same Markdown.
 | `defaultEnv`    | The environment the dashboard leads with (`dev` by default, as in the CI workflow). See [Environments](#environments).             |
 | `planGroupBy`   | How the work plan opens: `file` (one row per spec file, the default) or `item`. See [Planning](#planning-tab).                     |
 | `localRunsKept` | How many local runs are saved (20 by default); the oldest beyond it are deleted after each run. See [Local runs](#local-runs-tab). |
+| `projects`      | Other repositories to compare with this one (none by default). See [Several projects](#several-projects).                          |
 
 The `DASHBOARD_TICKET_URL` and `DASHBOARD_DEFAULT_ENV` environment variables override the two keys; the CI workflow
 passes the repository variables of the same names.
+
+## Several projects
+
+The dashboard can also compare several repositories. List them in `projects` of `scripts/dashboard/config.json`:
+
+```json
+"projects": [
+  { "name": "Web shop", "repo": "your-org/web-shop-tests" },
+  { "name": "Payments API", "repo": "your-org/payments-tests", "defaultEnv": "uat" }
+]
+```
+
+`repo` is required. `name` defaults to the repository, and `defaultEnv` to the environment that project's own dashboard
+leads with. This repository is always included, so every repository can use the same list.
+
+A **Project** menu then appears in the top bar of the live and the static dashboard:
+
+- **All projects** compares them: latest run, pass and flaky rates, tests that need action, suppressions, coverage gaps,
+  plan items, and open bugs per project, with the flaky tests, CI runs, work plan, and coverage of all of them together.
+- **One project** shows its whole dashboard. Other projects are read-only; edit suppressions in their own checkout.
+
+The static file opens on **All projects**, the live dashboard on this project. `npm run dashboard:summary` adds a
+comparison of the projects.
+
+The data of another project is the newest `dashboard-model` artifact of its repository. Its test workflow uploads one
+whenever it runs with `generate_dashboard` turned on, so run that once in each repository, and again for newer data (the
+artifact is kept for 90 days). A project that cannot be loaded is listed as unavailable with the reason, and the others
+still show.
+
+- **On your machine:** downloads use the GitHub CLI, so sign in with `gh auth login`.
+- **In CI:** private repositories need a `DASHBOARD_TOKEN` secret, a token with read access to the actions and contents of
+  each of them. Only the dashboard job gets it, never the tests.
+- **Without GitHub:** pass a model file that the other checkout built with `npm run dashboard:build`:
+
+```bash
+npm run dashboard -- --model your-org/payments-tests=../payments-tests/reports/dashboard-model.json
+```
+
+Bearer tokens and JWTs are removed from every text of the static file, the summary, and the model artifact.
 
 ## Sources
 
@@ -97,7 +140,12 @@ comes from that environment's data, configuration, or stability, not from the te
 Lists every test that failed in the analysed CI runs, with its class (flaky 10–79% of runs, consistent ≥ 80%, rare
 < 10%), fail rate, a strip of the last 40 runs (red = failed), and when and where it last failed, with links to the
 commit and the GitHub Actions run. **Needs action** marks a test failing right now: 3 or more failures in a row, or
-most of the last 5 runs. Click a row for its distinct errors.
+most of the last 5 runs, or a fail rate over 25%, suppressed or not (fix it or skip it). Click a row for its distinct
+errors.
+
+The overview keeps four numbers apart: **Flaky rate (excl. suppressed)**, the QA efficiency headline, with the rate incl.
+suppressed beneath it; **Need action**, regressions or tests over the 25% cap; and **Total suppressions**, split into
+active ones and ones to review. See [Flaky test analysis](flaky-test-analysis.md#suppressions).
 
 Two more sections:
 
@@ -110,11 +158,14 @@ Two more sections:
 
 In the live dashboard:
 
-- **Suppress:** select failing tests, enter the bug ids from `bug-log/bug-log.json` (or tracker URLs), an optional
-  reason, and an expiry in days, then **Suppress**.
+- **Suppress:** select failing tests, enter the tracker URLs (or bug ids from `bug-log/bug-log.json` until the bug is
+  filed), an optional reason, and the expiry in days (1–365, required), then **Suppress**. A test that failed in more
+  than 25% of the shown environment's runs has no checkbox and is refused: fix it, or skip it with `req.bugs`.
 - **Review:** each suppression shows its status. _Active_ still masks failures. _Expired_ is past its date without
   failing again: remove it or extend it. _Lapsed_ failed again after its date, so its failures count again. _No
-  failures in history_ matches nothing in the ledger any more: usually safe to remove.
+  failures in history_ matches nothing in the ledger any more: usually safe to remove. _Over >25% cap — fix or skip_
+  fails too often to stay suppressed. _Missing until date_ has no valid end date, so it masks nothing: add `until`.
+  These last two, and lapsed ones, are P1 items in the work plan.
 - **Excluded runs:** restore a run excluded from the statistics.
 
 A test suppression lives in the spec itself, next to the test it masks, so it is reviewed with the code and cannot point
@@ -127,7 +178,7 @@ it('Cart.STANDARD: Then the total is shown', { req: { bugs: ['BUG-CART-002'], su
 **Suppress** writes that `req` into the spec and formats the file; **Remove** deletes `suppressed` but keeps the bug
 link, so the test still points at its bug; **Extend** moves `until`. The notice names the spec files changed: review the
 diff and commit it; nothing is pushed for you. `npm run report:flaky:suppress` and the other interactive commands make
-the same edits. A suppression without `bugs` fails lint (`verify-req-config`).
+the same edits. A suppression without `bugs` or `until` fails lint (`verify-req-config`).
 
 ## CI runs tab
 
@@ -178,7 +229,7 @@ off.
 
 ## Planning tab
 
-- **Work plan:** failing tests that need action, lapsed or expired suppressions, paths of the app structure with no
+- **Work plan:** failing tests that need action, lapsed, expired, over-cap, or undated suppressions, paths of the app structure with no
   active test, skipped checks (with their `req()` priority, bugs, and note), and open bugs. An open bug takes the
   highest `req()` priority of the blocks that reference it through `req({ bugs })`.
   - **By spec file** (the default, `planGroupBy: "file"`): one row per spec file with every item that touches it, so
@@ -230,7 +281,7 @@ A bug is linked from a spec in one of two ways:
 - a referenced bug whose status is not open (`open`, `in progress`, `reopened`, `new`): the bug is fixed, so remove the
   link and any suppression from the spec, then delete the entry;
 - one tracker ticket written as two URLs (`http` and `https`, or two host names), which splits its references;
-- a suppression without bugs.
+- a suppression without bugs, or without an `until` date.
 
 Tracker tickets are checked for their form only: their status lives in the tracker. The static-checks workflow runs it on every
 pull request.

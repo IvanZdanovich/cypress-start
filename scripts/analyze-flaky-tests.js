@@ -64,6 +64,9 @@ const MAIN_BRANCH = argValue('--main-branch', process.env.RESULTS_MAIN_BRANCH ||
 // excluded-runs.json holds the whole CI runs excluded from the statistics.
 const EXCLUDED_RUNS_PATH = path.resolve(__dirname, 'excluded-runs.json');
 const NO_SUPPRESS = args.includes('--no-suppress');
+// A suppression is for an occasional known failure. A test failing in more than this share of the analysed runs is
+// not suppressed: it needs a fix, or a skip with its bug, and it stays in Action Required even when already suppressed.
+const MAX_SUPPRESSION_FAIL_RATE = 0.25;
 
 /**
  * Read the ledger from the orphan branch, exiting with the reader's explanation when it is unavailable.
@@ -126,19 +129,23 @@ function dateOnly(value) {
 }
 
 /**
- * Decide whether an (optionally expiring) suppression still masks a failure.
+ * Decide whether a time-boxed suppression still masks a failure.
  *
- * A suppression covers a KNOWN issue with a planned fix by `expiresAt`. Expiry
- * is deliberately NOT evaluated against today's clock — it is evaluated against
- * the failure's own most-recent occurrence (`data.lastFailed`). While the issue
- * only fails on/before `expiresAt` it stays masked, so the already-triaged
- * historical failures never resurface as noise. The moment it fails AGAIN after
- * `expiresAt` — the fix missed its deadline — the suppression lapses and every
- * occurrence of that test is unmasked so it becomes actionable again.
+ * A suppression covers a KNOWN issue with a planned fix by `expiresAt` (the spec's `until`), which is mandatory: a
+ * suppression without one masks nothing, so its failures keep counting against the flaky result rate (excl.
+ * suppressed). Expiry is deliberately NOT evaluated against today's clock — it is evaluated against the failure's own
+ * most-recent occurrence (`data.lastFailed`). While the issue only fails on/before `expiresAt` it stays masked, so the
+ * already-triaged historical failures never resurface as noise. The moment it fails AGAIN after `expiresAt` — the fix
+ * missed its deadline — the suppression lapses and every occurrence of that test is unmasked so it counts again.
  */
 function ruleStillMasks(rule, data) {
-  if (!rule.expiresAt) return true;
+  if (!rule.expiresAt) return false;
   return dateOnly(data.lastFailed) <= rule.expiresAt;
+}
+
+/** True when a test failed in more than MAX_SUPPRESSION_FAIL_RATE of the analysed runs: fix it or skip it. */
+function isOverSuppressionCap(data, totalRuns) {
+  return totalRuns > 0 && data.count / totalRuns > MAX_SUPPRESSION_FAIL_RATE;
 }
 
 /**
@@ -169,6 +176,33 @@ function partitionBySuppressions(failMap, suppressions) {
   return { activeMap, suppressedMap };
 }
 
+/** A test's aggregate before its first failure is counted. */
+function emptyAggregate(failure) {
+  return {
+    count: 0,
+    lastFailed: '',
+    lastBranch: '',
+    lastCommit: '',
+    lastBuild: '',
+    lastEnv: '',
+    errors: [],
+    file: failure.file || '',
+    context: Array.isArray(failure.context) ? failure.context : [],
+    it: failure.it || failure.title || '',
+  };
+}
+
+/** Count one failure of a run into its test's aggregate; runs come oldest first, so the last one seen is the latest. */
+function recordFailure(entry, run, failure) {
+  entry.count++;
+  entry.lastFailed = run.timestamp;
+  entry.lastBranch = run.branch;
+  entry.lastCommit = run.commit;
+  entry.lastBuild = run.buildId;
+  entry.lastEnv = run.env;
+  if (failure.error && !entry.errors.includes(failure.error)) entry.errors.push(failure.error);
+}
+
 /**
  * Aggregate failure data across runs.
  * Each failure represents the first failure in a spec file.
@@ -179,33 +213,10 @@ function aggregateFailures(runs) {
   const failMap = new Map();
 
   for (const run of runs) {
-    if (!run.failures) continue;
-    for (const failure of run.failures) {
+    for (const failure of run.failures || []) {
       const key = failureKey(failure);
-      if (!failMap.has(key)) {
-        failMap.set(key, {
-          count: 0,
-          lastFailed: '',
-          lastBranch: '',
-          lastCommit: '',
-          lastBuild: '',
-          lastEnv: '',
-          errors: [],
-          file: failure.file || '',
-          context: Array.isArray(failure.context) ? failure.context : [],
-          it: failure.it || failure.title || '',
-        });
-      }
-      const entry = failMap.get(key);
-      entry.count++;
-      entry.lastFailed = run.timestamp;
-      entry.lastBranch = run.branch;
-      entry.lastCommit = run.commit;
-      entry.lastBuild = run.buildId;
-      entry.lastEnv = run.env;
-      if (failure.error && !entry.errors.includes(failure.error)) {
-        entry.errors.push(failure.error);
-      }
+      if (!failMap.has(key)) failMap.set(key, emptyAggregate(failure));
+      recordFailure(failMap.get(key), run, failure);
     }
   }
 
@@ -282,12 +293,12 @@ function analyzeRecency(runs, failMap) {
 }
 
 /**
- * Does a test warrant action now based on its recent behavior?
- * Either a sustained failing streak, or a majority of the recent window failing.
+ * Does a test warrant action now? A sustained failing streak, a majority of the recent window failing, or, when its
+ * aggregate and the run count are given, a fail rate above the suppression cap.
  */
-function needsAction(rec) {
+function needsAction(rec, data, totalRuns) {
   const majorityRecent = rec.recentTotal > 0 && rec.recentFails / rec.recentTotal >= 0.6;
-  return rec.streak >= STREAK_THRESHOLD || (rec.recentFails >= 3 && majorityRecent);
+  return rec.streak >= STREAK_THRESHOLD || (rec.recentFails >= 3 && majorityRecent) || Boolean(data && isOverSuppressionCap(data, totalRuns));
 }
 
 /**
@@ -410,17 +421,19 @@ function classifyBuckets(failMap, totalRuns) {
 }
 
 /**
- * Filter to failures needing action now, ordered by urgency
- * (longest current streak first, then most recent-window fails).
+ * Failures needing action now, ordered by urgency (longest current streak first, then most recent-window fails):
+ * unsuppressed tests that match needsAction(), and suppressed tests over the 25% cap, which a suppression cannot cover.
+ * `recency` must cover the suppressed tests too (analyzeRecency over the full failure map).
+ * @param {Array} sorted Unsuppressed [key, data] entries (classifyBuckets().sorted).
+ * @param {Map<string, {data, rule}>} [suppressedMap]
  */
-function computeActionable(sorted, recency) {
-  return sorted
-    .filter(([key]) => needsAction(recency.get(key)))
-    .toSorted((a, b) => {
-      const ra = recency.get(a[0]);
-      const rb = recency.get(b[0]);
-      return rb.streak - ra.streak || rb.recentFails - ra.recentFails;
-    });
+function computeActionable(sorted, recency, totalRuns, suppressedMap = new Map()) {
+  const overCap = [...suppressedMap].filter(([, { data }]) => isOverSuppressionCap(data, totalRuns)).map(([key, { data }]) => [key, data]);
+  return [...sorted.filter(([key, data]) => needsAction(recency.get(key), data, totalRuns)), ...overCap].toSorted((a, b) => {
+    const ra = recency.get(a[0]);
+    const rb = recency.get(b[0]);
+    return rb.streak - ra.streak || rb.recentFails - ra.recentFails;
+  });
 }
 
 /** First (optional) error line for a failure entry, cleaned and truncated. */
@@ -484,7 +497,7 @@ function buildBranchBreakdownSection(branchBreakdown) {
 
 /** One-line verdict for the Executive Summary, worst signal first. */
 function statusLine(buckets, actionable) {
-  if (actionable.length > 0) return 'Action required. Recent regressions need investigation.';
+  if (actionable.length > 0) return 'Action required. Regressions, or tests failing in more than 25% of runs, need a fix or a skip.';
   if (buckets.consistent.length > 0) return 'Failing. Some tests fail in most runs.';
   if (buckets.flaky.length > 0) return 'Unstable. Some tests fail intermittently.';
   if (buckets.rare.length > 0) return 'Stable. Only rare failures were recorded.';
@@ -509,18 +522,32 @@ function buildHeaderSection({ runs, branchBreakdown, generatedAt }) {
 }
 
 /**
+ * The suppression counts the report shows: the rules in the specs, the tests they mask in the analysed runs, and how
+ * many of those fail in more than 25% of runs.
+ */
+function suppressionTotalsOf(totalSuppressions, suppressedMap, totalRuns) {
+  const overCap = [...suppressedMap.values()].filter(({ data }) => isOverSuppressionCap(data, totalRuns)).length;
+  return { rules: totalSuppressions, matching: suppressedMap.size, overCap };
+}
+
+function suppressionTotalsText({ rules, matching, overCap }) {
+  return `${rules} rule(s), ${matching} matching ledger failures, ${overCap} over the 25% cap`;
+}
+
+/**
  * Build the Executive Summary: status line and headline metrics only.
  * @param {object} input Named inputs.
  */
-function buildSummarySection({ failMap, buckets, actionable, stats }) {
+function buildSummarySection({ failMap, buckets, actionable, stats, suppressionTotals }) {
   return [
     '## Executive Summary',
     '',
     `**Status**: ${statusLine(buckets, actionable)}`,
     '',
     `- **Average pass rate:** ${stats.averagePassRate}%`,
-    `- **Flaky result rate (excl. suppressed):** ${stats.flakyResultRate}%`,
-    `- **Action required (recent regressions):** ${actionable.length}`,
+    `- **Flaky result rate (excl. suppressed):** ${stats.flakyResultRate}% (target 0%)`,
+    `- **Action required (regressions or >25% fail rate):** ${actionable.length}`,
+    `- **Total suppressions:** ${suppressionTotalsText(suppressionTotals)}`,
     `- **Unique failing tests:** ${failMap.size}`,
     '',
     'Metric definitions: `docs/flaky-test-analysis.md`.',
@@ -560,15 +587,15 @@ function buildRunHistorySection(runs, suppressedKeys = new Set()) {
 }
 
 /** Build the Quality Metrics section: detailed rates, failure classes, branch breakdown and run history. */
-function buildQualityMetricsSection({ runs, buckets, stats, suppressedMap, excludedRuns, branchBreakdown, suppressedKeys }) {
-  const suppressed = suppressedMap.size > 0 || excludedRuns.length > 0 ? [`- **Suppressed:** ${suppressedMap.size} test(s), ${excludedRuns.length} run(s)`] : [];
+function buildQualityMetricsSection({ runs, buckets, stats, excludedRuns, branchBreakdown, suppressedKeys, suppressionTotals }) {
   return [
     '## Quality Metrics',
     '',
     `- **Overall test run probability rate:** ${stats.overallRunProbabilityRate}%`,
+    `- **Flaky result rate (excl. suppressed):** ${stats.flakyResultRate}%`,
     `- **Flaky result rate (incl. suppressed):** ${stats.flakyResultRateAll}%`,
+    `- **Total suppressions:** ${suppressionTotalsText(suppressionTotals)}; ${excludedRuns.length} excluded run(s)`,
     `- **Failing tests by class:** ${buckets.flaky.length} flaky (10–79%), ${buckets.consistent.length} consistently failing (≥80%), ${buckets.rare.length} rare (<10%)`,
-    ...suppressed,
     ...buildBranchBreakdownSection(branchBreakdown),
     '',
     ...buildRunHistorySection(runs, suppressedKeys),
@@ -576,8 +603,9 @@ function buildQualityMetricsSection({ runs, buckets, stats, suppressedMap, exclu
 }
 
 /** Compose the header suffix tags for an actionable entry. */
-function actionableTags(rec) {
+function actionableTags(rec, suppressed) {
   const tags = [];
+  if (suppressed) tags.push('⚠️ >25% fail rate (suppressed) — fix or skip');
   if (rec.streak >= STREAK_THRESHOLD) tags.push(`🔴 ${rec.streak} in a row`);
   if (rec.isNew) tags.push('🆕 new regression');
   if (!rec.failingNow) tags.push('recovered on latest run');
@@ -595,10 +623,15 @@ function failureEntryLines(data, details, tags = []) {
 /**
  * Build the "Action Required" sub-section (recent regressions surfaced first).
  */
-function buildActionableSection(actionable, recency, totalRuns) {
+function buildActionableSection(actionable, recency, totalRuns, suppressedMap = new Map()) {
   if (actionable.length === 0) return [];
 
-  const lines = ['### Action Required — Recent Regressions', '', `Failing **now**: a streak of ≥${STREAK_THRESHOLD} consecutive failures, or a majority of the last ${RECENT_WINDOW} runs. Investigate the recent commits.`, ''];
+  const lines = [
+    '### Action Required',
+    '',
+    `Failing **now** (a streak of ≥${STREAK_THRESHOLD} consecutive failures, or a majority of the last ${RECENT_WINDOW} runs), or failing in more than 25% of runs, suppressed or not. Investigate the recent commits; fix a test over the 25% cap, or skip it with its bug.`,
+    '',
+  ];
 
   for (const [key, data] of actionable) {
     const rec = recency.get(key);
@@ -608,7 +641,7 @@ function buildActionableSection(actionable, recency, totalRuns) {
       ...failureEntryLines(
         data,
         [`**Streak:** ${rec.streak} · **Recent window:** ${rec.recentFails}/${rec.recentTotal} · **Lifetime:** ${data.count}/${totalRuns} (${rate}%)`, `**Last failed:** ${failureMetadata(data)}`, ...(error ? [`**Error:** ${error}`] : [])],
-        actionableTags(rec),
+        actionableTags(rec, suppressedMap.has(key)),
       ),
     );
   }
@@ -649,7 +682,7 @@ function groupErrorPatterns(sorted) {
   for (const [, data] of sorted) {
     const label = `${data.file} > ${data.context.join(' > ')} > ${data.it}`;
     for (const err of data.errors) {
-      const normalized = err.replace(/\d+/g, 'N').slice(0, 100);
+      const normalized = err.replaceAll(/\d+/g, 'N').slice(0, 100);
       if (!errorGroups.has(normalized)) errorGroups.set(normalized, []);
       errorGroups.get(normalized).push(label);
     }
@@ -711,7 +744,7 @@ function buildSuppressedSection(suppressedMap, totalRuns, excludedRuns) {
 function buildFailedFlakySection({ failMap, buckets, actionable, recency, totalRuns, groupedErrors, suppressedMap, excludedRuns }) {
   const body = [
     // --- Latest issues: surfaced first because they need action now ---
-    ...buildActionableSection(actionable, recency, totalRuns),
+    ...buildActionableSection(actionable, recency, totalRuns, suppressedMap),
     ...buildBucketSection(buckets.flaky, totalRuns, {
       heading: 'Flaky Tests',
       intro: 'First failure per spec file — tests within a file depend on previous ones.',
@@ -741,7 +774,7 @@ const fileList = (entries) => [...new Set(entries.map(([, data]) => `\`${clean(d
 /** Build the Recommendations & Next Actions section from the failure buckets. */
 function buildRecommendationsSection({ buckets, actionable, groupedErrors, suppressedMap }) {
   const actions = [
-    actionable.length > 0 ? `Investigate the Action Required regressions against the commits since their last pass: ${fileList(actionable)}.` : '',
+    actionable.length > 0 ? `Investigate the Action Required tests against the commits since their last pass, and fix or skip those over the 25% cap: ${fileList(actionable)}.` : '',
     buckets.consistent.length > 0 ? `Fix the consistently failing tests, or suppress them with a ticket: ${fileList(buckets.consistent)}.` : '',
     buckets.flaky.length > 0 ? `Stabilise the flaky tests, highest fail rate first: ${fileList(buckets.flaky.toSorted((a, b) => b[1].count - a[1].count).slice(0, 5))}.` : '',
     groupedErrors.length > 0 ? 'Fix the shared root cause behind each recurring error pattern.' : '',
@@ -764,10 +797,6 @@ function computeBranchStats(runs, suppressedKeys, flakyKeys, flakyKeysAll) {
   return stats;
 }
 
-/**
- * Generate the markdown report.
- * @param {string} [generatedAt] ISO timestamp shown in the header — passed in so the report stays pure.
- */
 /**
  * Tests that failed and then passed on a retry within one run (the ledger's `retried`, absent from older runs). Such a
  * test never reaches `failures`, so this section is where its flakiness shows if retries are ever enabled.
@@ -796,7 +825,12 @@ function buildRetriedSection(runs) {
   return [...lines, ''];
 }
 
-function generateReport(runs, failMap, suppressedMap = new Map(), excludedRuns = [], generatedAt = 'N/A') {
+/**
+ * Generate the markdown report.
+ * @param {string} [generatedAt] ISO timestamp shown in the header — passed in so the report stays pure.
+ * @param {number} [totalSuppressions] Suppression rules in the specs (testSuppressions.length); defaults to the tests masked.
+ */
+function generateReport(runs, failMap, suppressedMap = new Map(), excludedRuns = [], generatedAt = 'N/A', totalSuppressions = suppressedMap.size) {
   const totalRuns = runs.length;
   // The effectively-suppressed key set — lapsed suppressions are already absent.
   const suppressedKeys = new Set(suppressedMap.keys());
@@ -838,14 +872,16 @@ function generateReport(runs, failMap, suppressedMap = new Map(), excludedRuns =
 
   // Recency signals: catch tests that are failing *now* regardless of their
   // lifetime fail rate (a brand-new regression has a low overall rate).
-  const recency = analyzeRecency(runs, failMap);
-  const actionable = computeActionable(buckets.sorted, recency);
+  // Over the full map, so a suppressed test over the 25% cap has its recency too.
+  const recency = analyzeRecency(runs, fullMap);
+  const actionable = computeActionable(buckets.sorted, recency, totalRuns, suppressedMap);
   const groupedErrors = groupErrorPatterns(buckets.sorted);
+  const suppressionTotals = suppressionTotalsOf(totalSuppressions, suppressedMap, totalRuns);
 
   const lines = [
     ...buildHeaderSection({ runs, branchBreakdown, generatedAt }),
-    ...buildSummarySection({ failMap, buckets, actionable, stats }),
-    ...buildQualityMetricsSection({ runs, buckets, stats, suppressedMap, excludedRuns, branchBreakdown, suppressedKeys }),
+    ...buildSummarySection({ failMap, buckets, actionable, stats, suppressionTotals }),
+    ...buildQualityMetricsSection({ runs, buckets, stats, excludedRuns, branchBreakdown, suppressedKeys, suppressionTotals }),
     ...buildFailedFlakySection({ failMap, buckets, actionable, recency, totalRuns, groupedErrors, suppressedMap, excludedRuns }),
     ...buildRetriedSection(runs),
     ...buildRecommendationsSection({ buckets, actionable, groupedErrors, suppressedMap }),
@@ -855,13 +891,6 @@ function generateReport(runs, failMap, suppressedMap = new Map(), excludedRuns =
 }
 
 function main() {
-  // Temporary, with migrate-flaky-suppressions.js: an unmigrated old file would silently drop its suppressions.
-  const legacy = require('./flaky-suppressions-lib').legacySuppressionsProblem();
-  if (legacy && !NO_SUPPRESS) {
-    console.error(`  ERROR: ${legacy}`);
-    process.exitCode = 1;
-    return;
-  }
   console.log('Analyzing flaky tests...');
   console.log(`  Source: origin/${RESULTS_BRANCH}:${LEDGER_FILENAME}`);
   console.log(`  Output: ${OUTPUT_PATH}`);
@@ -897,23 +926,22 @@ function main() {
 
   const fullFailMap = aggregateFailures(runs);
   const { activeMap: failMap, suppressedMap } = partitionBySuppressions(fullFailMap, testSuppressions);
-  const report = generateReport(runs, failMap, suppressedMap, excludedRuns, new Date().toISOString());
+  const report = generateReport(runs, failMap, suppressedMap, excludedRuns, new Date().toISOString(), testSuppressions.length);
 
   fs.mkdirSync(path.dirname(OUTPUT_PATH), { recursive: true });
   fs.writeFileSync(OUTPUT_PATH, report);
 
   const flaky = [...failMap.values()].filter((v) => classify(v.count, runs.length) === 'flaky');
-  const recency = analyzeRecency(runs, failMap);
-  const actionable = [...failMap.keys()].filter((k) => needsAction(recency.get(k)));
+  const recency = analyzeRecency(runs, fullFailMap);
+  const actionable = computeActionable([...failMap], recency, runs.length, suppressedMap);
+  const totals = suppressionTotalsOf(testSuppressions.length, suppressedMap, runs.length);
 
   console.log('');
   console.log(`  Runs analyzed:     ${runs.length}`);
   console.log(`  Unique failures:   ${failMap.size}`);
   console.log(`  Flaky tests:       ${flaky.length}`);
   console.log(`  Action required:   ${actionable.length}`);
-  if (suppressedMap.size > 0) {
-    console.log(`  Suppressed:        ${suppressedMap.size}`);
-  }
+  console.log(`  Total suppressions: ${suppressionTotalsText(totals)}`);
   console.log('');
   console.log(`Report written to ${OUTPUT_PATH}`);
 }
@@ -922,6 +950,10 @@ module.exports = {
   buildRetriedSection,
   analyzeRecency,
   needsAction,
+  isOverSuppressionCap,
+  ruleStillMasks,
+  computeActionable,
+  MAX_SUPPRESSION_FAIL_RATE,
   aggregateFailures,
   generateReport,
   classify,

@@ -35,6 +35,7 @@ npm run report:coverage:integration-ui    # → reports/coverage-integration-ui.
 npm run report:coverage:integration-api   # → reports/coverage-integration-api.md
 npm run report:coverage:e2e-ui            # → reports/coverage-e2e-ui.md
 npm run report:coverage:check             # exits 1 when coverage is below 80%
+npm run report:coverage:check:integration-ui   # the same gate for one type (also :integration-api, :e2e-ui)
 ```
 
 ## Options

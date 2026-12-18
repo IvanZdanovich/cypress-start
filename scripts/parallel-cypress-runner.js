@@ -233,6 +233,23 @@ function describeCall(callee) {
   return null;
 }
 
+/** The child nodes of an AST node, its parent left out. */
+function childNodes(node) {
+  return Object.entries(node)
+    .filter(([key]) => key !== 'parent')
+    .flatMap(([, value]) => (Array.isArray(value) ? value : [value]))
+    .filter((value) => value && typeof value === 'object');
+}
+
+/** Tests in an AST node: an `it`/`specify` call counts one unless skipped, and a skipped suite counts none. */
+function countTestNodes(node) {
+  if (!node || typeof node.type !== 'string') return 0;
+  const call = node.type === 'CallExpression' ? describeCall(node.callee) : null;
+  if (call && TEST_CALLS.has(call.name)) return call.skip ? 0 : 1;
+  if (call && SUITE_CALLS.has(call.name) && call.skip) return 0;
+  return childNodes(node).reduce((count, child) => count + countTestNodes(child), 0);
+}
+
 /**
  * Count the `it`/`specify` blocks that will run in a spec source. Skipped tests and tests
  * inside skipped suites are not counted. Tests generated in a loop count once.
@@ -245,25 +262,11 @@ function countTests(source) {
   try {
     ast = espree.parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
   } catch {
-    return (source.match(/^\s*(?:it|specify)(?:\.only)?\s*\(/gm) || []).length;
+    // Unparseable source: count the lines that open a test, each trimmed first so the pattern never spans lines.
+    return source.split('\n').filter((line) => /^(?:it|specify)(?:\.only)?\s*\(/.test(line.trimStart())).length;
   }
 
-  const visit = (node) => {
-    if (!node || typeof node.type !== 'string') return 0;
-    if (node.type === 'CallExpression') {
-      const call = describeCall(node.callee);
-      if (call && TEST_CALLS.has(call.name)) return call.skip ? 0 : 1;
-      if (call && SUITE_CALLS.has(call.name) && call.skip) return 0;
-    }
-    let count = 0;
-    for (const [key, value] of Object.entries(node)) {
-      if (key === 'parent') continue;
-      if (Array.isArray(value)) for (const child of value) count += visit(child);
-      else if (value && typeof value === 'object') count += visit(value);
-    }
-    return count;
-  };
-  return visit(ast);
+  return countTestNodes(ast);
 }
 
 /**
@@ -331,7 +334,7 @@ const DOMAIN_PATTERNS = [
  */
 function classifyFilesIntoDomains(files) {
   const groups = Object.groupBy(files, (file) => {
-    const normalizedPath = file.replace(/\\/g, '/');
+    const normalizedPath = file.replaceAll('\\', '/');
     return DOMAIN_PATTERNS.find(([, pattern]) => pattern.test(normalizedPath))?.[0] ?? 'unmatched';
   });
 
@@ -539,6 +542,163 @@ async function executePreSetupTests() {
   return { exitCode: 0, preSetupFiles };
 }
 
+/** Spec files per test domain, pre-setup files left out: by SPEC_PATTERN when set, else by each domain's pattern. */
+async function discoverDomainFiles(preSetupFilesSet) {
+  const domainFiles = {};
+
+  if (SPEC_PATTERN) {
+    // Use custom spec pattern but classify into domains
+    console.log(`Discovering tests with custom pattern...`);
+    const files = await discoverTestFiles(SPEC_PATTERN);
+    // Filter out pre-setup files
+    const filteredFiles = files.filter((file) => !preSetupFilesSet.has(file));
+
+    // Classify files into domains for better organization
+    const { domainFiles: classifiedDomains, unmatchedFiles } = classifyFilesIntoDomains(filteredFiles);
+    warnUnmatchedFiles(unmatchedFiles);
+
+    // Only include domains that have files
+    for (const [domainKey, filesInDomain] of Object.entries(classifiedDomains)) {
+      if (filesInDomain.length > 0) {
+        domainFiles[domainKey] = filesInDomain;
+        console.log(`  ${TEST_DOMAINS[domainKey].name}: ${filesInDomain.length} file(s)`);
+      }
+    }
+
+    // If some files couldn't be classified, add them to a generic domain
+    if (unmatchedFiles.length > 0) {
+      domainFiles['custom'] = unmatchedFiles;
+      console.log(`  Custom Pattern Tests: ${unmatchedFiles.length} file(s) (unclassified)`);
+    }
+
+    console.log(`  Total: ${files.length} file(s) found, ${filteredFiles.length} after filtering pre-setup`);
+  } else {
+    // Use default domain patterns
+    for (const [domainKey, domainConfig] of Object.entries(TEST_DOMAINS)) {
+      console.log(`Discovering ${domainConfig.name}...`);
+      const files = await discoverTestFiles(domainConfig.pattern);
+      // Filter out pre-setup files
+      const filteredFiles = files.filter((file) => !preSetupFilesSet.has(file));
+      domainFiles[domainKey] = filteredFiles;
+      console.log(`  Found ${files.length} file(s), ${filteredFiles.length} after filtering pre-setup`);
+    }
+  }
+
+  return domainFiles;
+}
+
+/** The Cypress runs to start: chunks balanced by estimated duration, per domain or across all of them (CHUNK_STRATEGY). */
+const toTasks = (chunks, nameOf, domain) => chunks.map((chunk, index) => ({ name: nameOf(index), domain, files: chunk.specs.map((spec) => spec.file), chunk }));
+
+/** Domain-separated strategy: balance each domain independently into chunks, longest chunk first. */
+function planDomainTasks(weightedDomains) {
+  console.log('Domain-Separated Chunking Strategy (balanced by estimated duration):');
+  const executionTasks = [];
+  for (const [domainKey, specs] of Object.entries(weightedDomains).filter(([, domainSpecs]) => domainSpecs.length > 0)) {
+    const domainName = TEST_DOMAINS[domainKey]?.name || `${domainKey} tests`;
+    const tasks = toTasks(balanceIntoChunks(specs, PARALLEL_STREAMS), (index) => `${domainKey}-${index + 1}`, domainKey);
+    console.log(`  ${domainName}: ${specs.length} file(s), ${tasks.length} chunk(s)`);
+    tasks.forEach((task) => console.log(`    ${task.name}: ${describeChunk(task.chunk)}`));
+    executionTasks.push(...tasks);
+  }
+  // More tasks than streams queue up: start the longest first so the tail stays short
+  console.log(`  Total tasks: ${executionTasks.length} (queued longest first)`);
+  return executionTasks.toSorted((a, b) => b.chunk.cost - a.chunk.cost);
+}
+
+/** Unified strategy: balance all files from all domains together ('mixed' domain content). */
+function planUnifiedTasks(weightedDomains) {
+  const allSpecs = Object.values(weightedDomains).flat();
+  if (allSpecs.length === 0) return [];
+  const tasks = toTasks(balanceIntoChunks(allSpecs, PARALLEL_STREAMS), (index) => `stream-${index + 1}`, 'mixed');
+  console.log('Unified Chunking Strategy (balanced by estimated duration):');
+  console.log(`  Total files: ${allSpecs.length}, total tests: ${allSpecs.reduce((sum, spec) => sum + spec.tests, 0)}`);
+  tasks.forEach((task) => console.log(`  ${task.name}: ${describeChunk(task.chunk)}`));
+  return tasks;
+}
+
+function planExecutionTasks(weightedDomains) {
+  return CHUNK_STRATEGY === 'domain' ? planDomainTasks(weightedDomains) : planUnifiedTasks(weightedDomains);
+}
+
+/** Run the tasks, at most PARALLEL_STREAMS at a time, each on its own Xvfb display; results in completion order. */
+async function executeTasksInParallel(executionTasks) {
+  const results = [];
+  const activePromises = new Map();
+  let taskIndex = 0;
+  const displayMap = new Map(); // Track which display is assigned to which active task
+
+  console.log('Starting parallel execution with buffered output...');
+  console.log('');
+
+  while (taskIndex < executionTasks.length || activePromises.size > 0) {
+    // Start new tasks up to the parallel limit
+    while (taskIndex < executionTasks.length && activePromises.size < PARALLEL_STREAMS) {
+      const task = executionTasks[taskIndex];
+      const taskId = taskIndex;
+
+      // Find available display number (99 to 99+PARALLEL_STREAMS-1)
+      let displayNumber = 99;
+      const usedDisplays = new Set(displayMap.values());
+      for (let i = 0; i < PARALLEL_STREAMS; i++) {
+        const candidate = 99 + i;
+        if (!usedDisplays.has(candidate)) {
+          displayNumber = candidate;
+          break;
+        }
+      }
+      displayMap.set(taskId, displayNumber);
+
+      console.log(`[${task.name}] Starting execution with ${task.files.length} file(s) on display :${displayNumber}`);
+
+      taskIndex++;
+
+      // Add 1-second delay between starts to prevent race conditions during Xvfb initialization
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+
+      const promise = executeCypressChunk(task.files, task.name, displayNumber, true).then((result) => {
+        console.log(`[${result.chunkName}] ${result.exitCode === 0 ? '✔' : '✖'} Completed in ${result.duration}s`);
+        results.push({ task, result });
+        activePromises.delete(taskId);
+        displayMap.delete(taskId); // Free up the display number
+        return result;
+      });
+
+      activePromises.set(taskId, promise);
+    }
+
+    // Wait for at least one task to complete before continuing
+    if (activePromises.size > 0) {
+      await Promise.race(activePromises.values());
+    }
+  }
+
+  return results;
+}
+
+/** Print each stream's buffered output in turn, so parallel runs do not interleave. */
+async function printStreamOutputs(taskResults) {
+  console.log('');
+  console.log('='.repeat(80));
+  console.log('Sequential Output from Parallel Streams');
+  console.log('='.repeat(80));
+  console.log('');
+
+  for (const { result } of taskResults) {
+    console.log('─'.repeat(80));
+    console.log(`Stream: ${result.chunkName} | Duration: ${result.duration}s | Status: ${result.exitCode === 0 ? 'PASSED' : 'FAILED'}`);
+    console.log(`Files: ${result.specFiles.length}`);
+    result.specFiles.forEach((file) => console.log(`  - ${file}`));
+    console.log('─'.repeat(80));
+    if (result.output) {
+      await writeToStdout(result.output.endsWith('\n') ? result.output : `${result.output}\n`);
+    } else {
+      console.log('(No output captured)');
+    }
+    console.log('');
+  }
+}
+
 /**
  * Main execution function
  */
@@ -600,46 +760,7 @@ async function runParallelTests() {
   // Use pre-setup files discovered during execution to exclude them from parallel execution
   const preSetupFilesSet = new Set(preSetupFiles);
 
-  // Discover test files
-  const domainFiles = {};
-
-  if (SPEC_PATTERN) {
-    // Use custom spec pattern but classify into domains
-    console.log(`Discovering tests with custom pattern...`);
-    const files = await discoverTestFiles(SPEC_PATTERN);
-    // Filter out pre-setup files
-    const filteredFiles = files.filter((file) => !preSetupFilesSet.has(file));
-
-    // Classify files into domains for better organization
-    const { domainFiles: classifiedDomains, unmatchedFiles } = classifyFilesIntoDomains(filteredFiles);
-    warnUnmatchedFiles(unmatchedFiles);
-
-    // Only include domains that have files
-    for (const [domainKey, filesInDomain] of Object.entries(classifiedDomains)) {
-      if (filesInDomain.length > 0) {
-        domainFiles[domainKey] = filesInDomain;
-        console.log(`  ${TEST_DOMAINS[domainKey].name}: ${filesInDomain.length} file(s)`);
-      }
-    }
-
-    // If some files couldn't be classified, add them to a generic domain
-    if (unmatchedFiles.length > 0) {
-      domainFiles['custom'] = unmatchedFiles;
-      console.log(`  Custom Pattern Tests: ${unmatchedFiles.length} file(s) (unclassified)`);
-    }
-
-    console.log(`  Total: ${files.length} file(s) found, ${filteredFiles.length} after filtering pre-setup`);
-  } else {
-    // Use default domain patterns
-    for (const [domainKey, domainConfig] of Object.entries(TEST_DOMAINS)) {
-      console.log(`Discovering ${domainConfig.name}...`);
-      const files = await discoverTestFiles(domainConfig.pattern);
-      // Filter out pre-setup files
-      const filteredFiles = files.filter((file) => !preSetupFilesSet.has(file));
-      domainFiles[domainKey] = filteredFiles;
-      console.log(`  Found ${files.length} file(s), ${filteredFiles.length} after filtering pre-setup`);
-    }
-  }
+  const domainFiles = await discoverDomainFiles(preSetupFilesSet);
 
   console.log('');
 
@@ -657,42 +778,7 @@ async function runParallelTests() {
   );
   console.log('');
 
-  // Create execution tasks
-  const executionTasks = [];
-  const toTasks = (chunks, nameOf, domain) => chunks.map((chunk, index) => ({ name: nameOf(index), domain, files: chunk.specs.map((spec) => spec.file), chunk }));
-
-  if (CHUNK_STRATEGY === 'domain') {
-    // Domain-separated strategy: balance each domain independently into chunks
-    console.log('Domain-Separated Chunking Strategy (balanced by estimated duration):');
-
-    for (const [domainKey, specs] of Object.entries(weightedDomains)) {
-      if (specs.length === 0) continue;
-
-      const domainName = TEST_DOMAINS[domainKey]?.name || `${domainKey} tests`;
-      const tasks = toTasks(balanceIntoChunks(specs, PARALLEL_STREAMS), (index) => `${domainKey}-${index + 1}`, domainKey);
-
-      console.log(`  ${domainName}: ${specs.length} file(s), ${tasks.length} chunk(s)`);
-      tasks.forEach((task) => console.log(`    ${task.name}: ${describeChunk(task.chunk)}`));
-      executionTasks.push(...tasks);
-    }
-
-    // More tasks than streams queue up: start the longest first so the tail stays short
-    executionTasks.sort((a, b) => b.chunk.cost - a.chunk.cost);
-    console.log(`  Total tasks: ${executionTasks.length} (queued longest first)`);
-  } else {
-    // Unified strategy: balance all files from all domains together
-    const allSpecs = Object.values(weightedDomains).flat();
-
-    if (allSpecs.length > 0) {
-      // 'mixed' indicates mixed domain content
-      const tasks = toTasks(balanceIntoChunks(allSpecs, PARALLEL_STREAMS), (index) => `stream-${index + 1}`, 'mixed');
-
-      console.log('Unified Chunking Strategy (balanced by estimated duration):');
-      console.log(`  Total files: ${allSpecs.length}, total tests: ${allSpecs.reduce((sum, spec) => sum + spec.tests, 0)}`);
-      tasks.forEach((task) => console.log(`  ${task.name}: ${describeChunk(task.chunk)}`));
-      executionTasks.push(...tasks);
-    }
-  }
+  const executionTasks = planExecutionTasks(weightedDomains);
 
   console.log('');
   console.log(`Total execution tasks: ${executionTasks.length}`);
@@ -712,83 +798,9 @@ async function runParallelTests() {
 
   // Execute tasks with concurrency control
   const startTime = Date.now();
-  const results = [];
-  const activePromises = new Map();
+  const taskResults = await executeTasksInParallel(executionTasks);
 
-  async function executeTasksInParallel() {
-    let taskIndex = 0;
-    const displayMap = new Map(); // Track which display is assigned to which active task
-
-    console.log('Starting parallel execution with buffered output...');
-    console.log('');
-
-    while (taskIndex < executionTasks.length || activePromises.size > 0) {
-      // Start new tasks up to the parallel limit
-      while (taskIndex < executionTasks.length && activePromises.size < PARALLEL_STREAMS) {
-        const task = executionTasks[taskIndex];
-        const taskId = taskIndex;
-
-        // Find available display number (99 to 99+PARALLEL_STREAMS-1)
-        let displayNumber = 99;
-        const usedDisplays = new Set(displayMap.values());
-        for (let i = 0; i < PARALLEL_STREAMS; i++) {
-          const candidate = 99 + i;
-          if (!usedDisplays.has(candidate)) {
-            displayNumber = candidate;
-            break;
-          }
-        }
-        displayMap.set(taskId, displayNumber);
-
-        console.log(`[${task.name}] Starting execution with ${task.files.length} file(s) on display :${displayNumber}`);
-
-        taskIndex++;
-
-        // Add 1-second delay between starts to prevent race conditions during Xvfb initialization
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-
-        const promise = executeCypressChunk(task.files, task.name, displayNumber, true).then((result) => {
-          console.log(`[${result.chunkName}] ${result.exitCode === 0 ? '✔' : '✖'} Completed in ${result.duration}s`);
-          results.push({ task, result });
-          activePromises.delete(taskId);
-          displayMap.delete(taskId); // Free up the display number
-          return result;
-        });
-
-        activePromises.set(taskId, promise);
-      }
-
-      // Wait for at least one task to complete before continuing
-      if (activePromises.size > 0) {
-        await Promise.race(activePromises.values());
-      }
-    }
-
-    return results;
-  }
-
-  const taskResults = await executeTasksInParallel();
-
-  // Display buffered outputs sequentially
-  console.log('');
-  console.log('='.repeat(80));
-  console.log('Sequential Output from Parallel Streams');
-  console.log('='.repeat(80));
-  console.log('');
-
-  for (const { result } of taskResults) {
-    console.log('─'.repeat(80));
-    console.log(`Stream: ${result.chunkName} | Duration: ${result.duration}s | Status: ${result.exitCode === 0 ? 'PASSED' : 'FAILED'}`);
-    console.log(`Files: ${result.specFiles.length}`);
-    result.specFiles.forEach((file) => console.log(`  - ${file}`));
-    console.log('─'.repeat(80));
-    if (result.output) {
-      await writeToStdout(result.output.endsWith('\n') ? result.output : `${result.output}\n`);
-    } else {
-      console.log('(No output captured)');
-    }
-    console.log('');
-  }
+  await printStreamOutputs(taskResults);
 
   // Calculate summary
   const failedTasks = taskResults.filter((r) => r.result.exitCode !== 0).length;

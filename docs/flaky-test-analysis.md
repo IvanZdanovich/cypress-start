@@ -161,8 +161,8 @@ not in git history.
 
 The **flaky result rate** in the summary quantifies this at the execution level: the count of failure occurrences from
 flaky-classified tests, divided by total spec-file executions across rated runs, expressed as a percentage. It is
-reported in two variants: **excl. suppressed** counts only actionable failures, while **incl. suppressed** also counts
-suppressed failures for a gross view. Suppressed whole-run incidents and legacy (no `specFiles`) runs are excluded from
+reported in two variants: **excl. suppressed** counts only actionable failures and is the QA efficiency headline,
+while **incl. suppressed** also counts suppressed failures for a gross view. Suppressed whole-run incidents and legacy (no `specFiles`) runs are excluded from
 both variants, keeping numerator and denominator on a consistent execution pool.
 
 ## Branch breakdown
@@ -197,7 +197,7 @@ regressions. Test suppressions move matching failures to a dedicated section at 
 
 **Why suppress** — a failure linked to a tracked ticket (backend bug, environment instability, pending feature) clutters
 the "Action Required" and "Flaky" sections. Suppressing it signals "reviewed, not actionable right now" without losing
-visibility.
+visibility. A suppression covers an occasional known failure, not a broken test: see the 25% cap below.
 
 **Test suppression** — lives in the spec, in the `req` of the test or block it masks, with the bugs that explain it:
 
@@ -205,8 +205,10 @@ visibility.
 it('Cart.STANDARD: Then the total is shown', { req: { bugs: ['BUG-CART-002'], suppressed: { since: '2026-12-07', until: '2027-01-06', reason: 'Backend rounding bug' } } }, () => {
 ```
 
-`since` is required, `until` and `reason` are optional, and `bugs` is required in the same `req`; `verify-req-config`
-checks all of it. A suppression on a `describe` or `context` covers every test inside it; the dashboard and the commands edit
+`since` and `until` are required `YYYY-MM-DD` dates, `until` not before `since`; `reason` is optional, and `bugs` is
+required in the same `req`; `verify-req-config` checks all of it. Every suppression is time-boxed: one without a valid
+`until` masks nothing, and the dashboard lists it as _Missing until date_ in the work plan. Prefer the full tracker URL in
+`bugs`; a `BUG-…` id is a temporary bug-log entry that is replaced by the tracker URL once the bug is filed. A suppression on a `describe` or `context` covers every test inside it; the dashboard and the commands edit
 only a test's own `req`, so change a block's suppression in the spec. Keeping it in the spec means
 it is reviewed with the code, moves with the test, and cannot outlive the test it masks.
 
@@ -216,15 +218,32 @@ identifies a compromised ledger run by `commit` and carries `runDate`, `branch`,
 history, action-required signals, and flaky classification. Use this for whole-run incidents such as CI outages or
 environment failures, not for individual test bugs.
 
-**Auto-expiry** — test suppressions with an `until` date keep historical failures suppressed while the issue does not
-recur. If the test fails again after that date, the suppression lapses and all occurrences resurface in the main report.
+**Auto-expiry** — a test suppression keeps historical failures suppressed while the issue does not recur after its
+`until` date. If the test fails again after that date, the suppression lapses: all occurrences resurface in the main
+report and count against the flaky rate excl. suppressed again.
+
+**25% cap** — a new suppression is refused for a test that failed in more than 25% of the analysed runs of the
+environment it is added for (exactly 25% is allowed). Such a test is broken, not occasionally failing: fix it, or skip it
+with `.skip` and `req.bugs`. A test already suppressed that climbs above 25% stays out of the rate excl. suppressed
+but is listed in Action Required, tagged `⚠️ >25% fail rate (suppressed) — fix or skip`, and the dashboard marks its
+suppression _Over >25% cap — fix or skip_.
+
+**Four metrics** — the report and the dashboard keep these apart:
+
+| Metric                        | What it counts                                                                                   |
+| ----------------------------- | ------------------------------------------------------------------------------------------------ |
+| Flaky rate (excl. suppressed) | QA efficiency: flaky failures not covered by an active suppression                               |
+| Flaky rate (incl. suppressed) | The gross view, every flaky failure                                                              |
+| Action required / Need action | Regressions (a current failing streak) of unsuppressed tests, and any test over the 25% cap      |
+| Total suppressions            | Rules in the specs, the ledger failures they match, and how many of those tests are over the cap |
 
 **Bypass** — `node scripts/analyze-flaky-tests.js --no-suppress` shows the full unfiltered report.
 
 ### Interactive CLI
 
 ```bash
-# Add test suppressions — shows unsuppressed failures, multi-select, prompts for bug ids/reason/expiry, edits the specs
+# Add test suppressions — shows unsuppressed failures, multi-select, prompts for bug ids/reason/expiry days (1–365,
+# required), refuses tests over the 25% cap, edits the specs; --env <env> limits the runs to one environment
 npm run report:flaky:suppress
 
 # Remove test suppressions — shows the specs' suppressions, multi-select to remove (the bug links stay)
@@ -251,7 +270,7 @@ dashboard does.
 
 ```bash
 npm run report:flaky:manage -- --json list [--env dev] [--limit 50] [--no-fetch]
-npm run report:flaky:manage -- --json suppress --key <key> --bugs <URL or BUG-id, comma-separated> [--reason …] [--days 30]
+npm run report:flaky:manage -- --json suppress --key <key> --bugs <URL or BUG-id, comma-separated> --days <1–365> [--env qa] [--reason …]
 npm run report:flaky:manage -- --json unsuppress --key <key>
 npm run report:flaky:manage -- --json extend --key <key> --days 30
 npm run report:flaky:manage -- --json exclude-runs --commit <sha> --ticket <ticket> [--reason …]
@@ -265,7 +284,8 @@ Repeat `--key` or `--commit` for several. `--no-fetch` reads the ledger fetched 
 ### Dashboard
 
 `npm run dashboard` does the same in a browser: select failing tests or CI runs, enter the bug ids and reason, and
-remove or extend suppressions, each shown with its live status (active, expired, lapsed, or no longer failing). It
+remove or extend suppressions, each shown with its live status (active, expired, lapsed, no longer failing, over the 25% cap, or missing its until
+date). It
 makes the same edits to the same files. See [Test dashboard](dashboard.md).
 
 ### Manual editing
@@ -291,40 +311,17 @@ Edit the spec's `req` for a test suppression, as shown above. Add excluded runs 
 
 The schema (`scripts/excluded-runs.schema.json`) provides IDE validation.
 
-### Migrating from flaky-suppressions.json
-
-Earlier versions kept both kinds in `scripts/flaky-suppressions.json`. Nothing reads that file any more, so while it
-exists `npm run check:references`, `npm run report:flaky`, and the dashboard fail with a pointer to the migration.
-
-The migration script removes itself: once nothing is left to move, it deletes `scripts/migrate-flaky-suppressions.js`,
-its test, and the `report:flaky:migrate` npm script.
-
-- With the setup CLI there is nothing to do. Every setup and update runs the migration and removes it. An update made
-  before `npm install` keeps the old file and tells you to run `npm install` and then the command below.
-- With a copy of the whole repository, run the command once after copying, whether or not you have the old file:
-
-```bash
-npm run report:flaky:migrate -- --dry-run   # show what would move, change nothing
-npm run report:flaky:migrate                # move it, delete the old file and its schema, then remove the migration
-```
-
-Each test suppression becomes `req({ bugs, suppressed })` on its test, matched by file, title, and context as the old
-report matched it. Its ticket becomes `bugs` when it is a tracker URL or a `BUG-…` id, or a URL built from `ticketUrl`
-in `scripts/dashboard/config.json` (or `DASHBOARD_TICKET_URL`). Each excluded run moves to `scripts/excluded-runs.json`.
-An entry the script cannot place stays in the old file with the reason printed: fix it in the spec by hand, delete it
-from the file, and run the script again; the migration removes itself only when the old file is gone.
-
 ## Report sections
 
 The header names the period, the run count split by trunk and non-main branches, the environment, and the headline
 rate scope. The report has one title and these sections in order:
 
-- **Executive Summary** — status line, Average pass rate, Flaky result rate (excl. suppressed), Action required, and
-  Unique failing tests. Headline rates are **trunk-only** (`main`). It ends with a pointer to this page for metric
+- **Executive Summary** — status line, Average pass rate, Flaky result rate (excl. suppressed), Action required
+  (regressions or >25% fail rate), Total suppressions, and Unique failing tests. Headline rates are **trunk-only** (`main`). It ends with a pointer to this page for metric
   definitions.
-- **Quality Metrics** — Overall test run probability rate, Flaky result rate (incl. suppressed), failing tests by class,
-  suppressed counts, the Branch breakdown line when runs mix branches, and Run History of the last 20 runs.
-- **Failed/Flaky Tests** — Action Required (streak or majority of the recent window failing), Flaky Tests, Consistently
+- **Quality Metrics** — Overall test run probability rate, Flaky result rate excl. and incl. suppressed, failing tests by
+  class, Total suppressions with the excluded runs, the Branch breakdown line when runs mix branches, and Run History of the last 20 runs.
+- **Failed/Flaky Tests** — Action Required (streak or majority of the recent window failing, or over the 25% cap), Flaky Tests, Consistently
   Failing Tests, Rare Failures, and Error Patterns. Suppressed tests and runs, with ticket or incident, date, branch,
   environment, and commit, are collapsed at the bottom.
 - **Passed Only on a Retry** — tests that failed and then passed on their retry, with how many recorded runs that

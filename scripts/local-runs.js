@@ -14,7 +14,8 @@ const { listLocalRuns, deleteLocalRuns, pruneLocalRuns, keptRuns } = require('./
 
 function describe(run) {
   const stats = run.stats ? `${run.stats.passed ?? '?'} passed, ${run.stats.failed ?? '?'} failed` : 'no counts';
-  return `${run.id}  ${run.branch || '?'}@${run.commit || '?'}${run.env ? ` (${run.env})` : ''}  ${stats}`;
+  const env = run.env ? ' (' + run.env + ')' : '';
+  return `${run.id}  ${run.branch || '?'}@${run.commit || '?'}${env}  ${stats}`;
 }
 
 function main() {

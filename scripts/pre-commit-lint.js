@@ -163,20 +163,14 @@ function runSyncCheck(scriptPath, checkArgs, fixCommand, label, repoRoot) {
   return passed;
 }
 
-async function run() {
-  const repoRoot = getRepoRoot();
-
+/** Checks over the whole tree, before any linting: theme and locale files in sync, guidance references, spec paths. */
+function runRepositoryChecks(repoRoot) {
   // ── Step 0: File-sync checks (colours & localization) ────────────────────
   const coloursScript = path.join(__dirname, 'colours.js');
   const l10nScript = path.join(__dirname, 'l10n.js');
   const coloursPassed = runSyncCheck(coloursScript, ['sync', '--check'], `node ${path.relative(repoRoot, coloursScript)} sync`, 'Colours', repoRoot);
   const l10nPassed = runSyncCheck(l10nScript, ['sync', '--check'], `node ${path.relative(repoRoot, l10nScript)} sync`, 'Localization', repoRoot);
   if (!coloursPassed || !l10nPassed) process.exit(1);
-
-  // ── Step 1: Collect staged files only ────────────────────────────────────
-  const unstagedFiles = getUnstagedFiles(repoRoot);
-  const stagedSnapshot = createStagedSnapshot(repoRoot, unstagedFiles);
-  useStagedSnapshot(stagedSnapshot);
 
   // Spec placement is checked across the whole tree: the rule only sees the
   // files ESLint lints, and a commit may stage no JS file at all.
@@ -196,6 +190,71 @@ async function run() {
     invalidSpecPaths.forEach((message) => console.error(`   ${message}`));
     process.exit(1);
   }
+}
+
+/** Fail when the issues per staged line exceed the thresholds; tighten the thresholds when they improved. */
+function checkRatios(repoRoot, results, totalLines) {
+  let totalWarnings = 0;
+  let totalErrors = 0;
+  for (const r of results) {
+    totalWarnings += r.warningCount;
+    totalErrors += r.errorCount;
+  }
+
+  if (totalLines === 0) {
+    console.log('No lines to evaluate.');
+    process.exit(0);
+  }
+
+  const warningRatio = parseFloat(((totalWarnings / totalLines) * 100).toFixed(2));
+  const errorRatio = parseFloat(((totalErrors / totalLines) * 100).toFixed(2));
+  const { warningThresholdInPercents, errorThresholdInPercents } = readThresholds();
+
+  console.log(`${totalWarnings} warning(s), ${totalErrors} error(s) across ${totalLines} lines (staged files only)`);
+  console.log(`   Warning ratio: ${warningRatio}%  (threshold: ${warningThresholdInPercents}%)`);
+  console.log(`   Error ratio:   ${errorRatio}%  (threshold: ${errorThresholdInPercents}%)`);
+  console.log(`   Formula: issues ÷ staged-file lines × 100`);
+
+  // ── Step 7: Check thresholds ──────────────────────────────────────────────
+  const warningExceeded = warningRatio > parseFloat(warningThresholdInPercents);
+  const errorExceeded = errorRatio > parseFloat(errorThresholdInPercents);
+
+  if (warningExceeded || errorExceeded) {
+    console.log('\nFAIL Lint ratios exceed thresholds:');
+    if (warningExceeded) console.log(`   Warning ratio too high: ${warningRatio}% > ${warningThresholdInPercents}%`);
+    if (errorExceeded) console.log(`   Error ratio too high:   ${errorRatio}% > ${errorThresholdInPercents}%`);
+    console.log('\nAuto-fix was already applied — remaining issues need manual attention:');
+    console.log('   1. Fix the issue(s) shown above in the file(s) listed.');
+    console.log('   2. Run:  npm run lint      → re-apply auto-fix and review');
+    console.log('   3. Run:  git add <fixed files>  &&  git commit -m "your message"   (not `git add .`, which stages hunks left out on purpose)');
+    console.log('\n   Emergency bypass (fix afterward): git commit --no-verify -m "your message"\n');
+    process.exit(1);
+  }
+
+  // ── Step 8: Auto-tighten thresholds if quality improved ───────────────────
+  const newWarning = Math.min(warningRatio, parseFloat(warningThresholdInPercents));
+  const newError = Math.min(errorRatio, parseFloat(errorThresholdInPercents));
+  if (newWarning < parseFloat(warningThresholdInPercents) || newError < parseFloat(errorThresholdInPercents)) {
+    updateThresholds(newWarning, newError);
+    // Stage the updated thresholds file so the tightened values are captured in
+    // the same commit that earned the improvement, leaving no dirty working tree.
+    const relThresholdsPath = path.relative(repoRoot, thresholdsFilePath);
+    spawnSync(gitExecutable, ['add', '--', relThresholdsPath], { stdio: 'inherit', cwd: repoRoot, env: sanitizedEnv });
+  }
+
+  console.log('\nPre-commit checks passed.\n');
+  process.exit(0);
+}
+
+async function run() {
+  const repoRoot = getRepoRoot();
+
+  // ── Step 1: Collect staged files only ────────────────────────────────────
+  const unstagedFiles = getUnstagedFiles(repoRoot);
+  const stagedSnapshot = createStagedSnapshot(repoRoot, unstagedFiles);
+  useStagedSnapshot(stagedSnapshot);
+
+  runRepositoryChecks(repoRoot);
 
   const files = getStagedJsFiles(repoRoot);
   if (files.length === 0) {
@@ -250,56 +309,7 @@ async function run() {
   // Formula: (issues / total staged-file lines) × 100, rounded to 2 decimals.
   // Partially staged files count the lines being committed, not the working copy.
   const totalLines = countLinesOfCode(fixableFiles) + [...stagedContents.values()].reduce((total, content) => total + content.split(/\r\n|\r|\n/).length, 0);
-  let totalWarnings = 0;
-  let totalErrors = 0;
-  for (const r of results) {
-    totalWarnings += r.warningCount;
-    totalErrors += r.errorCount;
-  }
-
-  if (totalLines === 0) {
-    console.log('No lines to evaluate.');
-    process.exit(0);
-  }
-
-  const warningRatio = parseFloat(((totalWarnings / totalLines) * 100).toFixed(2));
-  const errorRatio = parseFloat(((totalErrors / totalLines) * 100).toFixed(2));
-  const { warningThresholdInPercents, errorThresholdInPercents } = readThresholds();
-
-  console.log(`${totalWarnings} warning(s), ${totalErrors} error(s) across ${totalLines} lines (staged files only)`);
-  console.log(`   Warning ratio: ${warningRatio}%  (threshold: ${warningThresholdInPercents}%)`);
-  console.log(`   Error ratio:   ${errorRatio}%  (threshold: ${errorThresholdInPercents}%)`);
-  console.log(`   Formula: issues ÷ staged-file lines × 100`);
-
-  // ── Step 7: Check thresholds ──────────────────────────────────────────────
-  const warningExceeded = warningRatio > parseFloat(warningThresholdInPercents);
-  const errorExceeded = errorRatio > parseFloat(errorThresholdInPercents);
-
-  if (warningExceeded || errorExceeded) {
-    console.log('\nFAIL Lint ratios exceed thresholds:');
-    if (warningExceeded) console.log(`   Warning ratio too high: ${warningRatio}% > ${warningThresholdInPercents}%`);
-    if (errorExceeded) console.log(`   Error ratio too high:   ${errorRatio}% > ${errorThresholdInPercents}%`);
-    console.log('\nAuto-fix was already applied — remaining issues need manual attention:');
-    console.log('   1. Fix the issue(s) shown above in the file(s) listed.');
-    console.log('   2. Run:  npm run lint      → re-apply auto-fix and review');
-    console.log('   3. Run:  git add <fixed files>  &&  git commit -m "your message"   (not `git add .`, which stages hunks left out on purpose)');
-    console.log('\n   Emergency bypass (fix afterward): git commit --no-verify -m "your message"\n');
-    process.exit(1);
-  }
-
-  // ── Step 8: Auto-tighten thresholds if quality improved ───────────────────
-  const newWarning = Math.min(warningRatio, parseFloat(warningThresholdInPercents));
-  const newError = Math.min(errorRatio, parseFloat(errorThresholdInPercents));
-  if (newWarning < parseFloat(warningThresholdInPercents) || newError < parseFloat(errorThresholdInPercents)) {
-    updateThresholds(newWarning, newError);
-    // Stage the updated thresholds file so the tightened values are captured in
-    // the same commit that earned the improvement, leaving no dirty working tree.
-    const relThresholdsPath = path.relative(repoRoot, thresholdsFilePath);
-    spawnSync(gitExecutable, ['add', '--', relThresholdsPath], { stdio: 'inherit', cwd: repoRoot, env: sanitizedEnv });
-  }
-
-  console.log('\nPre-commit checks passed.\n');
-  process.exit(0);
+  checkRatios(repoRoot, results, totalLines);
 }
 
 run().catch((error) => {

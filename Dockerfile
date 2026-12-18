@@ -2,11 +2,6 @@ FROM cypress/browsers:latest
 
 WORKDIR /e2e
 
-# Install Xvfb for headless browser execution
-RUN apt-get update && \
-    apt-get install -y xvfb && \
-    rm -rf /var/lib/apt/lists/*
-
 # Copy dependency files
 COPY package*.json ./
 

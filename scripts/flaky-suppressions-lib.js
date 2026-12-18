@@ -14,14 +14,6 @@ const { matchesSuppression } = require('./analyze-flaky-tests');
 const { setSuppression, removeSuppression, extendSuppression, editSpecs, loadSpecSuppressions } = require('./spec-suppressions-lib');
 
 const EXCLUDED_RUNS_PATH = path.resolve(__dirname, 'excluded-runs.json');
-// Temporary, with migrate-flaky-suppressions.js: earlier versions kept test suppressions and excluded runs here.
-const LEGACY_SUPPRESSIONS_PATH = path.resolve(__dirname, 'flaky-suppressions.json');
-
-/** A message while the old suppressions file exists: nothing reads it any more, so what it holds is silently lost. */
-function legacySuppressionsProblem(filePath = LEGACY_SUPPRESSIONS_PATH) {
-  if (!fs.existsSync(filePath)) return null;
-  return 'scripts/flaky-suppressions.json is from an earlier version and is no longer read, so its suppressions and excluded runs are ignored. Run npm run report:flaky:migrate to move them into the specs and scripts/excluded-runs.json.';
-}
 
 function emptyExcludedRunsFile() {
   return { $schema: './excluded-runs.schema.json', excludedRuns: [] };
@@ -160,8 +152,6 @@ const SPEC_EDITS = { suppress: suppressTests, unsuppress: unsuppressTests, exten
 module.exports = {
   SPEC_EDITS,
   EXCLUDED_RUNS_PATH,
-  LEGACY_SUPPRESSIONS_PATH,
-  legacySuppressionsProblem,
   emptyExcludedRunsFile,
   loadExcludedRunsFile,
   saveExcludedRunsFile,

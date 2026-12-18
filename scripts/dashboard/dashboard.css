@@ -887,6 +887,65 @@ details summary {
   color: var(--fg-muted);
 }
 
+.sort-btn,
+.project-drill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sort-btn {
+  text-transform: inherit;
+  letter-spacing: inherit;
+}
+
+.project-drill-btn {
+  color: var(--accent-text);
+  text-align: left;
+}
+
+.sort-btn:hover,
+.project-drill-btn:hover {
+  color: var(--accent-text);
+  text-decoration: underline;
+}
+
+.sort-btn:focus-visible,
+.project-drill-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.project-links {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.project-section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-2);
+}
+
+.sub-cell {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+
 .visually-hidden {
   /* Pinned to its container's corner, so a label far along a scrolled row never widens the page. */
   position: absolute;

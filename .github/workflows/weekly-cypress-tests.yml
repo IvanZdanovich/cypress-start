@@ -88,9 +88,9 @@ on:
         default: false
         type: boolean
       generate_dashboard:
-        description: 'Build the read-only test dashboard after tests'
+        description: 'Build the read-only test dashboard (after the tests, when they run)'
         required: false
-        default: true
+        default: false
         type: boolean
       run_cypress_tests:
         description: 'Run Cypress tests'
@@ -107,13 +107,30 @@ jobs:
   cypress-tests:
     runs-on: ubuntu-latest
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_cypress_tests != false }}
+    # The job runs inside the prebuilt image instead of building the Dockerfile, which took over a minute per run.
+    # Keep the tag equal to the cypress version in package-lock.json; on a mismatch, npm ci downloads the binary.
+    container: cypress/included:16.6.0
+    defaults:
+      run:
+        # Steps in a container use sh by default.
+        shell: bash
+    env:
+      # The image sets CI=1; the parallel runner and the results collector check for 'true'.
+      CI: 'true'
+      TARGET_ENV: ${{ inputs.target_env || 'dev' }}
+      LANGUAGE: ${{ inputs.language || 'en' }}
+      COLOUR_THEME: ${{ inputs.colour_theme || 'default' }}
+      BROWSER: ${{ inputs.browser || 'chrome' }}
+      PARALLEL_STREAMS: ${{ inputs.parallel_streams || '2' }}
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
-        with:
-          # Full history: the dashboard dates each bug reference by the commit that added it.
-          fetch-depth: 0
+
+      # The checkout belongs to the runner user, while container steps run as root, so git refuses the repository as
+      # "dubious ownership" unless it is marked safe. The results collector uses git.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Create sensitive data from secrets
         run: |
@@ -153,31 +170,23 @@ jobs:
           echo "SPEC_PATTERN=${SPEC_PATTERN}" >> $GITHUB_OUTPUT
           echo "Selected spec pattern: ${SPEC_PATTERN}"
 
-      - name: Build Docker image
-        run: |
-          docker build \
-            --build-arg LANGUAGE=${{ inputs.language || 'en' }} \
-            --build-arg TARGET_ENV=${{ inputs.target_env || 'dev' }} \
-            --build-arg COLOUR_THEME=${{ inputs.colour_theme || 'default' }} \
-            --build-arg PARALLEL_STREAMS=${{ inputs.parallel_streams || '2' }} \
-            -t cypress-tests .
+      # The image already holds this Cypress version, so its install script finds the binary and skips the download.
+      - name: Install dependencies
+        run: npm ci
 
-      - name: Run Cypress tests in Docker
+      - name: Generate locale and theme files
+        run: npm run pretest
+
+      - name: Run Cypress tests
         id: cypress
-        run: |
-          docker run --rm \
-            -v ${{ github.workspace }}/cypress/reports:/e2e/cypress/reports \
-            -v ${{ github.workspace }}/cypress/sensitive-data:/e2e/cypress/sensitive-data:ro \
-            -e BROWSER=${{ inputs.browser || 'chrome' }} \
-            -e SPEC_PATTERN="${{ steps.spec-pattern.outputs.SPEC_PATTERN }}" \
-            cypress-tests
+        env:
+          SPEC_PATTERN: ${{ steps.spec-pattern.outputs.SPEC_PATTERN }}
+        run: npm run test:parallel
 
       - name: Register flaky tests
         if: always()
         env:
           RESULTS_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
-          TARGET_ENV: ${{ inputs.target_env || 'dev' }}
-          CI: 'true'
           # git commit-tree needs an author/committer identity; actions/checkout
           # does not set one, so provide it here for the ledger push.
           GIT_AUTHOR_NAME: 'github-actions[bot]'
@@ -186,29 +195,11 @@ jobs:
           GIT_COMMITTER_EMAIL: '41898282+github-actions[bot]@users.noreply.github.com'
         run: node scripts/collect-test-results.js --reports-dir cypress/reports/separate-reports
 
-      # The sign-off report and the dashboard join the spec sources with this run's mochawesome
-      # JSON and screenshots (both under the mounted cypress/reports), so they run in this job,
-      # even when tests fail. Scheduled runs have no inputs, so `!= false` builds the dashboard
-      # by default.
-      - name: Set up Node.js for reports
-        if: ${{ always() && (inputs.generate_signoff_report == true || inputs.generate_dashboard != false) }}
-        uses: actions/setup-node@v7
-        with:
-          node-version: '26'
-          cache: 'npm'
-
-      - name: Install report dependencies
-        if: ${{ always() && (inputs.generate_signoff_report == true || inputs.generate_dashboard != false) }}
-        env:
-          # The reports only need the spec parser, not the Cypress binary.
-          CYPRESS_INSTALL_BINARY: '0'
-        run: npm ci
-
+      # The sign-off report joins the spec sources with this run's mochawesome JSON and screenshots
+      # (both under cypress/reports), so it runs in this job, even when tests fail.
       - name: Generate sign-off report
         if: ${{ always() && inputs.generate_signoff_report == true }}
         env:
-          TARGET_ENV: ${{ inputs.target_env || 'dev' }}
-          BROWSER: ${{ inputs.browser || 'chrome' }}
           # Optional repository variables; the script falls back to "Cypress Start".
           APP_NAME: ${{ vars.APP_NAME }}
           APP_DESCRIPTION: ${{ vars.APP_DESCRIPTION }}
@@ -224,36 +215,6 @@ jobs:
         with:
           name: signoff-report-${{ github.run_number }}-${{ github.run_attempt }}
           path: reports/*_signoff-report_*.html
-          if-no-files-found: warn
-          retention-days: 30
-
-      # Runs after "Register flaky tests", so the CI history it fetches includes this run.
-      - name: Build test dashboard
-        if: ${{ always() && inputs.generate_dashboard != false }}
-        env:
-          TARGET_ENV: ${{ inputs.target_env || 'dev' }}
-          BROWSER: ${{ inputs.browser || 'chrome' }}
-          APP_NAME: ${{ vars.APP_NAME }}
-          APP_DESCRIPTION: ${{ vars.APP_DESCRIPTION }}
-          # Optional repository variable, e.g. https://your-tracker/browse/{id}: links ticket and bug ids.
-          DASHBOARD_TICKET_URL: ${{ vars.DASHBOARD_TICKET_URL }}
-          # Optional repository variable: the environment the dashboard leads with (defaultEnv in config.json otherwise).
-          DASHBOARD_DEFAULT_ENV: ${{ vars.DASHBOARD_DEFAULT_ENV }}
-        run: npm run dashboard:build -- --output reports/dashboard.html
-
-      # The run's result, new failures, retries, a probable outage and slower specs, on the run's summary page.
-      - name: Write test summary
-        if: ${{ always() && inputs.generate_dashboard != false }}
-        env:
-          DASHBOARD_DEFAULT_ENV: ${{ vars.DASHBOARD_DEFAULT_ENV }}
-        run: npm run dashboard:summary -- --no-fetch
-
-      - name: Upload test dashboard
-        if: ${{ always() && inputs.generate_dashboard != false }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: test-dashboard-${{ github.run_number }}-${{ github.run_attempt }}
-          path: reports/dashboard.html
           if-no-files-found: warn
           retention-days: 30
 
@@ -273,6 +234,80 @@ jobs:
             cypress/videos/
           retention-days: 30
 
+  generate-dashboard:
+    runs-on: ubuntu-latest
+    needs: cypress-tests
+    # Built by hand only: pushes, pull requests and scheduled runs have no inputs. With the tests turned off it shows the
+    # CI history alone. A separate job, because the test image has no GitHub CLI to read other projects with, and so the
+    # tests never see the token.
+    if: ${{ !cancelled() && inputs.generate_dashboard == true }}
+    permissions:
+      contents: read
+      actions: read
+    env:
+      # The environment and browser of the run whose results the dashboard shows.
+      TARGET_ENV: ${{ inputs.target_env || 'dev' }}
+      BROWSER: ${{ inputs.browser || 'chrome' }}
+      APP_NAME: ${{ vars.APP_NAME }}
+      APP_DESCRIPTION: ${{ vars.APP_DESCRIPTION }}
+      # Optional repository variable, e.g. https://your-tracker/browse/{id}: links ticket and bug ids.
+      DASHBOARD_TICKET_URL: ${{ vars.DASHBOARD_TICKET_URL }}
+      # Optional repository variable: the environment the dashboard leads with (defaultEnv in config.json otherwise).
+      DASHBOARD_DEFAULT_ENV: ${{ vars.DASHBOARD_DEFAULT_ENV }}
+      # Reads the other `projects` of scripts/dashboard/config.json. Private ones need a DASHBOARD_TOKEN secret: a token
+      # with read access to the actions and contents of those repositories.
+      GH_TOKEN: ${{ secrets.DASHBOARD_TOKEN || github.token }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          # Full history: the dashboard dates each bug reference by the commit that added it.
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '>=26.15.1'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      # The results and screenshots of this run, for the "This CI run" tab. Without them that tab is empty.
+      - name: Download this run's results
+        if: ${{ needs.cypress-tests.result != 'skipped' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: cypress-results-${{ github.run_number }}
+          path: cypress
+
+      - name: Build test dashboard
+        run: npm run dashboard:build -- --output reports/dashboard.html
+
+      # The run's result, new failures, retries, a probable outage and slower specs, on the run's summary page.
+      - name: Write test summary
+        run: npm run dashboard:summary
+
+      - name: Upload test dashboard
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-dashboard-${{ github.run_number }}-${{ github.run_attempt }}
+          path: reports/dashboard.html
+          if-no-files-found: error
+          retention-days: 30
+
+      # What the dashboards of other repositories read, always under this name.
+      - name: Upload dashboard model
+        uses: actions/upload-artifact@v7
+        with:
+          name: dashboard-model
+          path: reports/dashboard-model.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
+
   generate-coverage-report:
     runs-on: ubuntu-latest
     # Coverage is derived from static sources (expected/*.json and spec files), not test-run results,
@@ -286,7 +321,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '26'
+          node-version: '>=26.15.1'
           cache: 'npm'
 
       - name: Install dependencies
@@ -318,7 +353,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '26'
+          node-version: '>=26.15.1'
           cache: 'npm'
 
       - name: Install dependencies

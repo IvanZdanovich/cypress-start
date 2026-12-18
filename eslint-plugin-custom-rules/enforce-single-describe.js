@@ -47,8 +47,12 @@ module.exports = {
     const isBlockCallback = (fn) => fn.parent?.type === 'CallExpression' && blockName(fn.parent) !== null && fn.parent.arguments.includes(fn);
     const insideContext = (node) => context.sourceCode.getAncestors(node).some((ancestor) => blockName(ancestor) === 'context');
     // The variable a named helper (`function helper() {}` or `const helper = () => {}`) is bound to, else null.
+    const helperDeclaration = (fn) => {
+      if (fn.type === 'FunctionDeclaration') return fn;
+      return fn.parent?.type === 'VariableDeclarator' && fn.parent.init === fn ? fn.parent : null;
+    };
     const helperVariable = (fn) => {
-      const declaration = fn.type === 'FunctionDeclaration' ? fn : fn.parent?.type === 'VariableDeclarator' && fn.parent.init === fn ? fn.parent : null;
+      const declaration = helperDeclaration(fn);
       return declaration ? (context.sourceCode.getDeclaredVariables(declaration)[0] ?? null) : null;
     };
     // An `it` declared in a helper function is placed by the helper's callers, so the helper must be called, and every call must sit in a context.
