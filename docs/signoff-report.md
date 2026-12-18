@@ -81,10 +81,9 @@ TARGET_ENV=qa BROWSER=chrome npm run report:signoff -- \
 `generate_signoff_report` input (default `false`; scheduled runs skip it). After the tests and the "Register flaky
 tests" step, the `cypress-tests` job, even when tests fail:
 
-1. sets up Node.js and runs `npm ci` (with `CYPRESS_INSTALL_BINARY=0`; only the spec parser is needed);
-2. runs `npm run report:signoff` against `cypress/reports/separate-reports` and `cypress/reports/screenshots`, the
-   folders the Docker run mounts back to the runner, with `TARGET_ENV` and `BROWSER` taken from the workflow inputs;
-3. uploads the `reports/*_signoff-report_*.html` report as the `signoff-report-<run_number>-<run_attempt>` artifact.
+1. runs `npm run report:signoff` against `cypress/reports/separate-reports` and `cypress/reports/screenshots`, the
+   folders the test run writes to, with `TARGET_ENV` and `BROWSER` taken from the workflow inputs;
+2. uploads the `reports/*_signoff-report_*.html` report as the `signoff-report-<run_number>-<run_attempt>` artifact.
 
 Set the optional repository variables `APP_NAME` and `APP_DESCRIPTION` to name the application in the report header;
 without them the report is titled "Cypress Start".

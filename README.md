@@ -329,8 +329,9 @@ Build arguments set the defaults for `LANGUAGE`, `TARGET_ENV`, `COLOUR_THEME`, `
 and script tests, locale and theme validation, and `npm run validate`. It needs no browser and finishes in under a
 minute.
 
-`.github/workflows/weekly-cypress-tests.yml` runs every Sunday at 02:00 UTC and can be started manually. It runs the
-tests in the Docker image above.
+`.github/workflows/weekly-cypress-tests.yml` runs every Sunday at 02:00 UTC and can be started manually. It runs
+the tests inside Cypress's prebuilt Docker image. When you update Cypress, set the image tag in the workflow to the same
+version.
 
 To start it manually:
 
