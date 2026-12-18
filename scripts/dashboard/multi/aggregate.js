@@ -12,52 +12,11 @@ const path = require('node:path');
 const { buildDashboardModel, loadRuns, WORKSPACE } = require('../model');
 const { ghExecFileSync, gitExecFileSync } = require('../../git-exec-lib');
 const { OPEN_BUG } = require('../../bug-references-lib');
+const { redactDeep } = require('../redact');
 
 const DEFAULT_CONFIG_PATH = path.join(__dirname, 'config.json');
 const MAX_CONSOLIDATED_RUNS = 200;
 const RUN_LIST_LIMIT = 15;
-const BEARER_TOKEN_RE = /\bBearer\s+[a-z0-9._~+/=-]+/gi;
-const JWT_RE = /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g;
-
-function redactSensitiveText(text) {
-  if (typeof text !== 'string' || !text) return text || '';
-  return text.replaceAll(BEARER_TOKEN_RE, 'Bearer [REDACTED]').replaceAll(JWT_RE, '[REDACTED_JWT]');
-}
-
-function redactErrorSample(sample) {
-  if (typeof sample === 'string') return redactSensitiveText(sample);
-  if (sample && typeof sample === 'object') {
-    return {
-      ...sample,
-      ...(typeof sample.message === 'string' ? { message: redactSensitiveText(sample.message) } : {}),
-      ...(typeof sample.error === 'string' ? { error: redactSensitiveText(sample.error) } : {}),
-    };
-  }
-  return sample;
-}
-
-function redactProjectModel(model) {
-  if (!model || typeof model !== 'object') return model;
-  const redactRunFailures = (list) => (Array.isArray(list) ? list.map((f) => ({ ...f, error: redactSensitiveText(f.error || '') })) : list);
-  const scopes = {};
-  for (const [name, scope] of Object.entries(model.ci?.scopes || {})) {
-    scopes[name] = {
-      ...scope,
-      tests: (scope.tests || []).map((t) => ({ ...t, errors: (t.errors || []).map(redactErrorSample) })),
-    };
-  }
-  return {
-    ...model,
-    ci: model.ci
-      ? {
-          ...model.ci,
-          runs: (model.ci.runs || []).map((r) => ({ ...r, failures: redactRunFailures(r.failures) })),
-          scopes,
-        }
-      : model.ci,
-    local: model.local ? { ...model.local, failures: redactRunFailures(model.local.failures) } : model.local,
-  };
-}
 
 /**
  * Load the multi-dashboard config.json.
@@ -280,12 +239,13 @@ function assembleMultiModel({ title = 'Consolidated Test Dashboard', generatedAt
   const planByProject = [];
   const planItems = [];
 
-  for (const entry of entries) {
+  // Redact each model once, before anything is copied out of it.
+  for (const entry of entries.map((loaded) => ({ ...loaded, model: redactDeep(loaded.model) }))) {
     const summary = normalizeProject(entry.config, entry);
     projects.push(summary);
     if (!entry.model) continue;
 
-    projectModels[summary.id] = redactProjectModel(entry.model);
+    projectModels[summary.id] = entry.model;
     const projectRef = { projectId: summary.id, projectName: summary.name, repo: summary.repo, repoUrl: summary.repoUrl };
     const { name: scopeName, scope } = selectScope(entry.model, entry.config.defaultEnv);
 
@@ -328,7 +288,7 @@ function assembleMultiModel({ title = 'Consolidated Test Dashboard', generatedAt
         lastBuild: test.lastBuild || '',
         lastBuildUrl: test.lastBuildUrl || null,
         lastEnv: test.lastEnv || '',
-        errors: (test.errors || []).map(redactErrorSample),
+        errors: test.errors || [],
         passedOnRetry: test.passedOnRetry || 0,
         suppressedBy: test.suppressedBy || null,
       });
@@ -354,7 +314,7 @@ function assembleMultiModel({ title = 'Consolidated Test Dashboard', generatedAt
         failures: (run.failures || []).map((f) => ({
           file: f.file || '',
           it: f.it || '',
-          error: redactSensitiveText(f.error || ''),
+          error: f.error || '',
           suppressed: Boolean(f.suppressed),
           isNew: Boolean(f.isNew),
         })),
@@ -435,10 +395,15 @@ function findModelJsonInDir(dir) {
   return null;
 }
 
+/** Workflow runs ordered by creation time, the newest first. */
+function newestFirst(runList) {
+  return runList.toSorted((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+}
+
 /**
  * Download the latest `dashboard-model.json` artifact from a repo's workflow via `gh`.
- * Prefers the most recent `success` run that produced the artifact; falls back to the most recent
- * completed run (since test runs with failures still upload the dashboard under `if: always()`).
+ * Takes the newest completed run that holds the artifact, whatever its result: a run with failed tests still uploads
+ * the model, and preferring a green run would hide newer failures behind older results.
  */
 function fetchFromGitHubArtifact(projectConfig) {
   const { repo, workflow, artifactName = 'dashboard-model' } = projectConfig;
@@ -453,11 +418,9 @@ function fetchFromGitHubArtifact(projectConfig) {
     throw new Error(`No completed runs found for ${repo} (${workflow}).`);
   }
 
-  // Try successful runs first, then other completed runs (e.g. failed test suites that still uploaded the model).
-  const ordered = [...runList.filter((r) => r.conclusion === 'success'), ...runList.filter((r) => r.conclusion !== 'success')];
   let lastError = null;
 
-  for (const candidate of ordered) {
+  for (const candidate of newestFirst(runList)) {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-dashboard-'));
     try {
       ghExecFileSync(['run', 'download', String(candidate.databaseId), '--repo', repo, '--name', artifactName, '--dir', tmpDir], {
@@ -597,8 +560,7 @@ module.exports = {
   assembleMultiModel,
   loadProjectModel,
   parseModelOverrides,
-  redactSensitiveText,
-  redactProjectModel,
+  newestFirst,
   buildMultiDashboardModel,
   selectScope,
 };

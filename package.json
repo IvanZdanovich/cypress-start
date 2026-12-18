@@ -102,22 +102,22 @@
     "@eslint/js": "^10.0.1",
     "@types/node": "^26.6.12",
     "cross-env": "^10.1.0",
-    "cypress": "^16.5.1",
+    "cypress": "^16.6.0",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-chai-friendly": "^1.2.1",
-    "eslint-plugin-cypress": "^7.2.1",
+    "eslint-plugin-cypress": "^7.3.0",
     "eslint-plugin-prettier": "^5.5.7",
     "eslint-plugin-sonarjs": "^4.2.3",
     "espree": "^11.2.0",
-    "glob": "^15.0.3",
+    "glob": "^15.0.8",
     "mochawesome": "^8.1.1",
     "prettier": "^3.10.3"
   },
   "overrides": {
     "glob": "$glob",
     "mocha": {
-      "minimatch": "^11.0.12"
+      "minimatch": "^11.0.18"
     }
   },
   "engines": {

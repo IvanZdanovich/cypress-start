@@ -71,7 +71,7 @@
   };
 
   const isMultiView = () => state.activeProject === 'all' && Boolean(state.multiModel && globalThis.DashboardMultiView);
-  const canEdit = () => LIVE && !isMultiView() && (!state.localProjectId || state.activeProject === state.localProjectId);
+  const canEdit = () => LIVE && !isMultiView() && state.activeProject === state.localProjectId;
 
   // Assigned in the Frame section; declared first so every view can re-render after a change.
   let render = () => {};

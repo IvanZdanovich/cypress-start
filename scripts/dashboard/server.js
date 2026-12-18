@@ -34,6 +34,7 @@ const localRuns = require('../local-runs-lib');
 
 const HOST = '127.0.0.1';
 const MAX_BODY_BYTES = 64 * 1024;
+const LOCAL_CHECKOUT_ID = 'local-checkout';
 
 function argValue(argv, flag, fallback) {
   const index = argv.indexOf(flag);
@@ -127,6 +128,9 @@ function createHandler({
   const projectList = () => {
     try {
       const projects = (readMultiConfig().projects || []).map((p) => ({ id: p.id, name: p.name, repo: p.repo, localSelf: Boolean(p.localSelf) }));
+      // The live page always shows this checkout, so it needs an entry to switch back to even when no configured project
+      // is marked localSelf.
+      if (projects.length > 0 && !projects.some((p) => p.localSelf)) projects.unshift({ id: LOCAL_CHECKOUT_ID, name: 'This checkout', localSelf: true });
       return { localProjectId: projects.find((p) => p.localSelf)?.id || null, projects };
     } catch {
       return { localProjectId: null, projects: [] };

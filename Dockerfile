@@ -1,4 +1,11 @@
+# The Cypress image bundles Node 26.15.0, which CVE-2026-143945 (memory corruption in JSON.parse) affects, so take the
+# fixed binary from the official image. Remove this stage and the COPY below once the Cypress image bundles 26.15.1 or
+# later.
+FROM node:26.15.1-trixie-slim AS node
+
 FROM cypress/browsers:latest
+
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
 
 WORKDIR /e2e
 

@@ -153,7 +153,7 @@
     function timelineStrip(bitsStr) {
       const bits = String(bitsStr || '').slice(-TIMELINE_RUNS);
       if (!bits) return h('span', { class: 'muted' }, '—');
-      return h('span', { class: 'timeline', 'aria-label': `Last ${bits.length} runs` }, ...[...bits].map((bit) => h('span', { class: bit === '1' ? 'tl-fail' : 'tl-pass' })));
+      return h('span', { class: 'timeline', 'aria-label': `Last ${bits.length} runs` }, ...[...bits].map((bit) => h('i', { class: bit === '1' ? 'tl-fail' : 'tl-pass' })));
     }
 
     function selectField(label, value, options, onChange) {

@@ -25,8 +25,10 @@ For each project in `scripts/dashboard/multi/config.json`, `aggregate.js` resolv
 1. **Explicit CLI override:** `--model <project-id-or-repo>=<path>`
 2. **Configured local path:** `localModelPath` in `config.json` (if present on disk)
 3. **Local self-build:** when `localSelf: true` (the repository the dashboard runs in), builds the model directly via `scripts/dashboard/model.js`
-4. **GitHub Actions artifact:** downloads `artifactName` (`dashboard-model`) from the most recent successful run of `workflow` in `repo` via `gh run download` (falling back to the most recent completed run if the latest run had test failures but still uploaded the artifact)
+4. **GitHub Actions artifact:** downloads `artifactName` (`dashboard-model`) from the newest completed run of `workflow` in `repo` that holds it, via `gh run download`, whether that run passed or failed
 5. **`test-results` branch fallback:** reads `dashboard-model.json` from the repository's `test-results` branch if published there
+
+Bearer tokens and JWTs are redacted from every text in the loaded models before they are written or shown.
 
 If a project's model cannot be loaded, the aggregator records the error on that project row instead of failing the build, so all remaining projects still render.
 

@@ -109,7 +109,7 @@ jobs:
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_cypress_tests != false }}
     # The job runs inside the prebuilt image instead of building the Dockerfile, which took over a minute per run.
     # Keep the tag equal to the cypress version in package-lock.json; on a mismatch, npm ci downloads the binary.
-    container: cypress/included:16.5.1
+    container: cypress/included:16.6.0
     defaults:
       run:
         # Steps in a container use sh by default.
@@ -129,6 +129,13 @@ jobs:
         with:
           # Full history: the dashboard dates each bug reference by the commit that added it.
           fetch-depth: 0
+
+      # The image bundles Node 26.15.0, which CVE-2026-143945 (memory corruption in JSON.parse) affects; 26.15.1 fixes it.
+      # Remove this step once the image bundles 26.15.1 or later.
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '>=26.15.1'
 
       # The checkout belongs to the runner user, while container steps run as root, so git refuses the repository as
       # "dubious ownership" unless it is marked safe. The results collector and the dashboard use git.

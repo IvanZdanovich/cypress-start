@@ -756,6 +756,15 @@ test('installFullIntoExistingDirectory copies all template files into an existin
   });
 });
 
+test('the Test Reports module ships every dashboard script of the template, with its tests', () => {
+  const templateScripts = require('../../package.json').scripts;
+  const { scripts, files } = OPTIONAL_MODULES.testReports;
+  for (const [name, command] of Object.entries(templateScripts).filter(([key]) => key.startsWith('dashboard'))) {
+    assert.equal(scripts[name], command, name);
+  }
+  assert.ok(files.includes('scripts/__tests__/multi-dashboard.test.js'));
+});
+
 test('every file listed in OPTIONAL_MODULES exists in the template', () => {
   const root = path.resolve(__dirname, '..', '..');
   const missing = Object.entries(OPTIONAL_MODULES).flatMap(([key, mod]) => (mod.files || []).filter((f) => !fs.existsSync(path.join(root, f))).map((f) => `${key}: ${f}`));
