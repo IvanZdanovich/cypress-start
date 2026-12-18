@@ -1,8 +1,5 @@
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
 
 const specs = require('../spec-suppressions-lib');
 const { referenceProblems, trackerTickets, trackerLabel } = require('../bug-references-lib');
@@ -152,22 +149,6 @@ describe('bug references', () => {
       tickets.map((ticket) => [ticket.label, ticket.checks.map((entry) => entry.title)]),
       [['A-1', ['x', 'y']]],
     );
-  });
-});
-
-describe('the old flaky-suppressions.json', () => {
-  const { legacySuppressionsProblem } = require('../flaky-suppressions-lib');
-
-  test('reports the old file while it exists', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'legacy-'));
-    try {
-      const file = path.join(dir, 'flaky-suppressions.json');
-      assert.equal(legacySuppressionsProblem(file), null);
-      fs.writeFileSync(file, '{}');
-      assert.match(legacySuppressionsProblem(file), /npm run report:flaky:migrate/);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
   });
 });
 

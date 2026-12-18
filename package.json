@@ -63,7 +63,6 @@
     "report:flaky:unsuppress": "node scripts/manage-flaky-suppressions.js --remove",
     "report:flaky:exclude-run": "node scripts/manage-flaky-suppressions.js --exclude-runs",
     "report:flaky:restore-run": "node scripts/manage-flaky-suppressions.js --restore-runs",
-    "report:flaky:migrate": "node scripts/migrate-flaky-suppressions.js",
     "report:flaky:review": "node scripts/manage-flaky-suppressions.js --review",
     "report:flaky:manage": "node scripts/manage-flaky-suppressions.js",
     "report:signoff": "node scripts/generate-signoff-report.js",

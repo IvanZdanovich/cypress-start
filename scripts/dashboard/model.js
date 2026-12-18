@@ -20,7 +20,7 @@ const fs = require('fs');
 const path = require('path');
 const flaky = require('../analyze-flaky-tests');
 const { readLedger, RESULTS_BRANCH } = require('../ledger-lib');
-const { loadExcludedRunsFile, legacySuppressionsProblem, EXCLUDED_RUNS_PATH, todayIso } = require('../flaky-suppressions-lib');
+const { loadExcludedRunsFile, EXCLUDED_RUNS_PATH, todayIso } = require('../flaky-suppressions-lib');
 const { gitExecFileSync } = require('../git-exec-lib');
 const insights = require('./insights');
 const { referenceDates } = require('./references');
@@ -598,7 +598,7 @@ function assembleModel(input) {
     bugs: bugsSummary(sources.bugs, staticChecks),
     trackerBugs: trackerSummary(staticChecks, references.refs),
     // The checks of `npm run check:references`, shown here too in case CI skipped them.
-    referenceProblems: [...referenceProblems({ bugs: sources.bugs, checks: staticChecks, suppressions: sources.suppressionSources.suppressions || [] }), ...(sources.legacyProblem ? [{ kind: 'legacy', message: sources.legacyProblem }] : [])],
+    referenceProblems: referenceProblems({ bugs: sources.bugs, checks: staticChecks, suppressions: sources.suppressionSources.suppressions || [] }),
     plan,
     planByFile: planByFile(plan),
   };
@@ -678,7 +678,6 @@ function buildDashboardModel({ runs, ledgerError = null, excludedRunsPath = EXCL
     runs: runs || [],
     ledgerError,
     suppressionSources: { ...loadExcludedRunsFile(excludedRunsPath), suppressions: suppressionsFromSpecs(staticSpecs, signoff.effectiveReq) },
-    legacyProblem: legacySuppressionsProblem(),
     signoff: attempt('local run', () => quietly(() => signoff.buildModel(localRun ? { ...localRuns.runSources(localRun.id), run: localRun } : {})), null),
     localRuns: saved,
     localRun,

@@ -64,8 +64,8 @@ automatically; run `npm install` afterwards. Answers can be piped, for example
 
 **Mode 3 — Update Existing Project** refreshes a project you already created, in place. It pulls the latest template,
 adds or overwrites managed files, deletes files that are no longer part of the template, and merges `package.json`
-while keeping your custom scripts. It also moves an older `scripts/flaky-suppressions.json` into the specs and then
-removes the one-time migration script; see [Flaky test analysis](docs/flaky-test-analysis.md#migrating-from-flaky-suppressionsjson). Your credentials and project data files (`bug-log/bug-log.json`,
+refreshing the template's scripts and keeping scripts under any other name, so give your own variant of `test` or `lint`
+its own name. Your credentials and project data files (`bug-log/bug-log.json`,
 `scripts/excluded-runs.json`, `scripts/thresholds.json`) are created if missing but never overwritten. Every change
 is staged with `git add -A`, so you can review and roll back individual edits before committing:
 
@@ -93,7 +93,6 @@ repository, and clone it.
 git clone https://github.com/IvanZdanovich/cypress-start.git my-project
 cd my-project
 npm install
-npm run report:flaky:migrate   # once: removes the one-time migration script, after moving any older flaky-suppressions.json
 ```
 
 `npm install` also installs the pre-commit hook (skipped on CI). To install it again, run `npm run hooks:setup`.

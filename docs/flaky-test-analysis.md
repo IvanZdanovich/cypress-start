@@ -311,29 +311,6 @@ Edit the spec's `req` for a test suppression, as shown above. Add excluded runs 
 
 The schema (`scripts/excluded-runs.schema.json`) provides IDE validation.
 
-### Migrating from flaky-suppressions.json
-
-Earlier versions kept both kinds in `scripts/flaky-suppressions.json`. Nothing reads that file any more, so while it
-exists `npm run check:references`, `npm run report:flaky`, and the dashboard fail with a pointer to the migration.
-
-The migration script removes itself: once nothing is left to move, it deletes `scripts/migrate-flaky-suppressions.js`,
-its test, and the `report:flaky:migrate` npm script.
-
-- With the setup CLI there is nothing to do. Every setup and update runs the migration and removes it. An update made
-  before `npm install` keeps the old file and tells you to run `npm install` and then the command below.
-- With a copy of the whole repository, run the command once after copying, whether or not you have the old file:
-
-```bash
-npm run report:flaky:migrate -- --dry-run   # show what would move, change nothing
-npm run report:flaky:migrate                # move it, delete the old file and its schema, then remove the migration
-```
-
-Each test suppression becomes `req({ bugs, suppressed })` on its test, matched by file, title, and context as the old
-report matched it. A rule with no valid expiry gets `until` 30 days after the later of its start and today. Its ticket becomes `bugs` when it is a tracker URL or a `BUG-…` id, or a URL built from `ticketUrl`
-in `scripts/dashboard/config.json` (or `DASHBOARD_TICKET_URL`). Each excluded run moves to `scripts/excluded-runs.json`.
-An entry the script cannot place stays in the old file with the reason printed: fix it in the spec by hand, delete it
-from the file, and run the script again; the migration removes itself only when the old file is gone.
-
 ## Report sections
 
 The header names the period, the run count split by trunk and non-main branches, the environment, and the headline

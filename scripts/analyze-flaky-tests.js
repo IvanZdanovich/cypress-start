@@ -891,13 +891,6 @@ function generateReport(runs, failMap, suppressedMap = new Map(), excludedRuns =
 }
 
 function main() {
-  // Temporary, with migrate-flaky-suppressions.js: an unmigrated old file would silently drop its suppressions.
-  const legacy = require('./flaky-suppressions-lib').legacySuppressionsProblem();
-  if (legacy && !NO_SUPPRESS) {
-    console.error(`  ERROR: ${legacy}`);
-    process.exitCode = 1;
-    return;
-  }
   console.log('Analyzing flaky tests...');
   console.log(`  Source: origin/${RESULTS_BRANCH}:${LEDGER_FILENAME}`);
   console.log(`  Output: ${OUTPUT_PATH}`);
