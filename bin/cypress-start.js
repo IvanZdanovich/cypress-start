@@ -514,6 +514,15 @@ function raiseNodeRequirement(packageJson, templateRange) {
   log(`  Node requirement: ${current || 'none'} → ${templateRange}`, 'yellow');
 }
 
+// Copies the template's npm settings: `overrides`, which keep vulnerable transitive packages out, and `allowScripts`,
+// which lets Cypress install its binary. An update refreshes the template's entries; a setup keeps the project's own.
+function mergeNpmSettings(packageJson, sourcePackageJson, overwrite) {
+  for (const field of ['overrides', 'allowScripts']) {
+    const template = sourcePackageJson[field];
+    if (template) packageJson[field] = overwrite ? { ...packageJson[field], ...template } : { ...template, ...packageJson[field] };
+  }
+}
+
 async function copyOrUpdatePackageJson(projectPath, selectedModules, tempPath, { fullSetup = false, overwriteScripts = false } = {}) {
   logStep('2/2', 'Configuring package.json...');
 
@@ -561,7 +570,10 @@ async function copyOrUpdatePackageJson(projectPath, selectedModules, tempPath, {
     log('  ✓ New package.json created', 'green');
   }
 
-  if (fullSetup) raiseNodeRequirement(packageJson, sourcePackageJson.engines?.node);
+  if (fullSetup) {
+    raiseNodeRequirement(packageJson, sourcePackageJson.engines?.node);
+    mergeNpmSettings(packageJson, sourcePackageJson, overwriteScripts);
+  }
 
   // Write package.json
   fs.writeFileSync(packageJsonPath, JSON.stringify(packageJson, null, 2) + '\n');

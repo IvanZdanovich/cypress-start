@@ -2,6 +2,7 @@
  * One valid and at least one invalid case per custom rule, so every rule is seen failing before it is trusted.
  * Run: npm run test:rules
  */
+const fs = require('fs');
 const path = require('path');
 const { describe, it } = require('node:test');
 const { RuleTester } = require('eslint');
@@ -20,6 +21,9 @@ const tester = new RuleTester({ languageOptions: { ecmaVersion: 'latest', source
 // Spec rules run only on Cypress spec files, so a case without its own filename is linted as a UI spec.
 const asSpec = (item) => ({ filename: UI_SPEC, ...item });
 const run = (name, cases) => tester.run(name, plugin.rules[name], { valid: cases.valid.map(asSpec), invalid: cases.invalid.map(asSpec) });
+// These rules compare a file with the whole suite, so their tests need the example specs, which a project may not have.
+const hasExampleSpecs = [UI_SPEC, API_SPEC].every((file) => fs.existsSync(file));
+const runWithExampleSpecs = hasExampleSpecs ? run : (name) => describe(name, { skip: 'needs the example specs' }, () => {});
 
 const spec = (body) => `describe('CartPage: Given a cart', { testIsolation: false }, () => {\n${body}\n});`;
 
@@ -136,7 +140,7 @@ run('verify-todos-have-links', {
   invalid: [{ code: '// TODO: fix later', errors: 1 }],
 });
 
-run('find-unused-examples', {
+runWithExampleSpecs('find-unused-examples', {
   valid: [
     { code: 'export const cartPage__examples = {\n  indicesOfProducts: [],\n};', filename: at('cypress/integration-examples/ui/cart-page.ui.examples.js') },
     // Keys inside getter, setter and method bodies are code, not example data.
@@ -155,7 +159,7 @@ run('find-unused-examples', {
   ],
 });
 
-run('find-unused-selectors', {
+runWithExampleSpecs('find-unused-selectors', {
   valid: [{ code: 'const cartPage = {\n  title: \'[data-test="title"]\',\n};', filename: at('cypress/selectors/selectors.js') }],
   invalid: [
     {
@@ -173,7 +177,7 @@ run('verify-spec-file-paths', {
 });
 
 // Compares the spec files on disk with app-structure/*.json, so only a valid case fits a code string.
-run('verify-test-title-against-structure', {
+runWithExampleSpecs('verify-test-title-against-structure', {
   valid: [{ code: "describe('RestfulBooker.Booking: Given no preconditions', () => {});", filename: API_SPEC }],
   invalid: [],
 });

@@ -169,6 +169,27 @@ test('copyOrUpdatePackageJson merges into an existing package.json without clobb
   });
 });
 
+test('a full setup adds the npm overrides and allowScripts, and an update refreshes them', async () => {
+  await withTmpCwd(async (tmp) => {
+    const root = path.resolve(__dirname, '..', '..');
+    const template = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    const allModules = Object.fromEntries(Object.keys(OPTIONAL_MODULES).map((key) => [key, true]));
+    const settingsAfter = async (project, options) => {
+      fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify(project));
+      await copyOrUpdatePackageJson(tmp, allModules, root, options);
+      const { overrides, allowScripts } = JSON.parse(fs.readFileSync(path.join(tmp, 'package.json'), 'utf8'));
+      return { overrides, allowScripts };
+    };
+    const { overrides, allowScripts } = template;
+    const own = { overrides: { mocha: { minimatch: '1.0.0' }, mine: '2.0.0' } };
+
+    assert.deepEqual(await settingsAfter({}, { fullSetup: true }), { overrides, allowScripts });
+    assert.deepEqual(await settingsAfter(own, { fullSetup: true }), { overrides: { ...overrides, ...own.overrides }, allowScripts });
+    assert.deepEqual(await settingsAfter(own, { fullSetup: true, overwriteScripts: true }), { overrides: { ...overrides, mine: '2.0.0' }, allowScripts });
+    assert.deepEqual(await settingsAfter({}, {}), { overrides: undefined, allowScripts: undefined }, 'single modules leave npm settings alone');
+  });
+});
+
 test('a full setup or an update raises an older Node requirement and keeps a stricter one', async () => {
   await withTmpCwd(async (tmp) => {
     const root = path.resolve(__dirname, '..', '..');
