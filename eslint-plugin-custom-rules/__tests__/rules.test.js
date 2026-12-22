@@ -2,6 +2,7 @@
  * One valid and at least one invalid case per custom rule, so every rule is seen failing before it is trusted.
  * Run: npm run test:rules
  */
+const fs = require('fs');
 const path = require('path');
 const { describe, it } = require('node:test');
 const { RuleTester } = require('eslint');
@@ -20,6 +21,9 @@ const tester = new RuleTester({ languageOptions: { ecmaVersion: 'latest', source
 // Spec rules run only on Cypress spec files, so a case without its own filename is linted as a UI spec.
 const asSpec = (item) => ({ filename: UI_SPEC, ...item });
 const run = (name, cases) => tester.run(name, plugin.rules[name], { valid: cases.valid.map(asSpec), invalid: cases.invalid.map(asSpec) });
+// These rules compare a file with the whole suite, so their tests need the example specs, which a project may not have.
+const hasExampleSpecs = [UI_SPEC, API_SPEC].every((file) => fs.existsSync(file));
+const runWithExampleSpecs = hasExampleSpecs ? run : (name) => describe(name, { skip: 'needs the example specs' }, () => {});
 
 const spec = (body) => `describe('CartPage: Given a cart', { testIsolation: false }, () => {\n${body}\n});`;
 
@@ -104,10 +108,11 @@ run('verify-req-config', {
     { code: "it('A.B.R: Then x', { req: { bugs: ['BUG-CART-001'], suppressed: { since: '2026-12-07', until: '2027-01-06', reason: 'known' } } }, () => { a(); });" },
   ],
   invalid: [
-    { code: "it('A.B.R: Then x', { req: { suppressed: { since: '2026-12-07' } } }, () => { a(); });", errors: 1 },
+    { code: "it('A.B.R: Then x', { req: { suppressed: { since: '2026-12-07', until: '2027-01-06' } } }, () => { a(); });", errors: 1 },
+    { code: "it('A.B.R: Then x', { req: { bugs: ['BUG-CART-001'], suppressed: { since: '2026-12-07' } } }, () => { a(); });", errors: [{ message: /req\.suppressed\.until is required/ }] },
     { code: "it('A.B.R: Then x', { req: { bugs: ['BUG-CART-001'], suppressed: { until: '2027-01-06' } } }, () => { a(); });", errors: 1 },
     { code: "it('A.B.R: Then x', { req: { bugs: ['BUG-CART-001'], suppressed: { since: '2026-12-07', until: '2026-12-01' } } }, () => { a(); });", errors: 1 },
-    { code: "it('A.B.R: Then x', { req: { bugs: ['BUG-CART-001'], suppressed: { since: '7 Dec', owner: 'me' } } }, () => { a(); });", errors: 2 },
+    { code: "it('A.B.R: Then x', { req: { bugs: ['BUG-CART-001'], suppressed: { since: '7 Dec', owner: 'me' } } }, () => { a(); });", errors: 3 },
     { code: "it('A.B.R: Then x', { req: { p: 'P4' } }, () => { a(); });", errors: 1 },
     { code: "it('A.B.R: Then x', { req: { owner: 'me' } }, () => { a(); });", errors: 1 },
     { code: "it('A.B.R: Then x', { req: { bugs: ['bug-1'] } }, () => { a(); });", errors: 1 },
@@ -135,8 +140,15 @@ run('verify-todos-have-links', {
   invalid: [{ code: '// TODO: fix later', errors: 1 }],
 });
 
-run('find-unused-examples', {
-  valid: [{ code: 'export const cartPage__examples = {\n  indicesOfProducts: [],\n};', filename: at('cypress/integration-examples/ui/cart-page.ui.examples.js') }],
+runWithExampleSpecs('find-unused-examples', {
+  valid: [
+    { code: 'export const cartPage__examples = {\n  indicesOfProducts: [],\n};', filename: at('cypress/integration-examples/ui/cart-page.ui.examples.js') },
+    // Keys inside getter, setter and method bodies are code, not example data.
+    {
+      code: 'export const cartPage__examples = {\n  indicesOfProducts: [],\n  get computed() {\n    const built = {\n      neverReferencedAnywhere: 1,\n    };\n    return built;\n  },\n  set computed(value) {\n    this.store = {\n      neverReferencedAnywhere: value,\n    };\n  },\n  build(overrides) {\n    return {\n      neverReferencedAnywhere: 2,\n      ...overrides,\n    };\n  },\n};',
+      filename: at('cypress/integration-examples/ui/cart-page.ui.examples.js'),
+    },
+  ],
   invalid: [
     {
       code: 'export const cartPage__examples = {\n  neverReferencedAnywhere: 1,\n};',
@@ -147,7 +159,7 @@ run('find-unused-examples', {
   ],
 });
 
-run('find-unused-selectors', {
+runWithExampleSpecs('find-unused-selectors', {
   valid: [{ code: 'const cartPage = {\n  title: \'[data-test="title"]\',\n};', filename: at('cypress/selectors/selectors.js') }],
   invalid: [
     {
@@ -165,7 +177,7 @@ run('verify-spec-file-paths', {
 });
 
 // Compares the spec files on disk with app-structure/*.json, so only a valid case fits a code string.
-run('verify-test-title-against-structure', {
+runWithExampleSpecs('verify-test-title-against-structure', {
   valid: [{ code: "describe('RestfulBooker.Booking: Given no preconditions', () => {});", filename: API_SPEC }],
   invalid: [],
 });

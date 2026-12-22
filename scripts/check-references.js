@@ -11,7 +11,6 @@ const fs = require('fs');
 const path = require('path');
 const { referenceProblems, trackerTickets } = require('./bug-references-lib');
 const { suppressionsFromSpecs } = require('./spec-suppressions-lib');
-const { legacySuppressionsProblem } = require('./flaky-suppressions-lib');
 const signoff = require('./generate-signoff-report');
 
 const WORKSPACE = path.resolve(__dirname, '..');
@@ -21,8 +20,7 @@ function main() {
   const bugs = fs.existsSync(BUG_LOG_PATH) ? JSON.parse(fs.readFileSync(BUG_LOG_PATH, 'utf8')) : [];
   const specs = signoff.parseStaticSpecs();
   const checks = [...specs].flatMap(([file, entries]) => entries.map((check) => ({ file, title: check.title, req: signoff.effectiveReq(check) })));
-  const legacy = legacySuppressionsProblem();
-  const problems = [...referenceProblems({ bugs, checks, suppressions: suppressionsFromSpecs(specs, signoff.effectiveReq) }), ...(legacy ? [{ kind: 'legacy', message: legacy }] : [])];
+  const problems = referenceProblems({ bugs, checks, suppressions: suppressionsFromSpecs(specs, signoff.effectiveReq) });
   if (problems.length === 0) {
     console.log(`OK   ${trackerTickets(checks).length} tracker ticket(s) and ${bugs.length} logged bug(s) agree with the specs' req({ bugs }).`);
     return;

@@ -25,7 +25,7 @@ These bugs have no tracker issue yet, so the log is their only record. If you ke
 FILE_MANUAL_BUGS_IN_TRACKER — File a bug from manual testing, review, or a product report in the issue tracker, and cite its URL in `req.bugs`.
 If you also add it to the bug log, the second copy drifts from the tracker issue. The cost is a long URL in the spec instead of a short id.
 
-CITE_TRACKER_URL — Cite the full tracker URL in `req.bugs` when a tracker issue exists, and a `BUG-…` id only otherwise.
+CITE_TRACKER_URL — Cite the full tracker URL in `req.bugs` when a tracker issue exists, and a `BUG-…` id only otherwise; a `BUG-…` id is temporary and is swapped for the URL, and its entry deleted, once the issue is filed.
 The dashboard, the sign-off report, and `npm run check:references` show the URL under its short name, such as `PROJ-123`. If you write one ticket as two URLs, the check fails. Ticket statuses are not read, so a cited ticket counts as open. The cost is a long line in the spec.
 
 KEEP_ONLY_REFERENCED_BUGS — Keep a bug in the log only while a spec references it, and delete the entry when the bug is fixed or no longer relevant.
@@ -42,6 +42,9 @@ REMOVE_BUG_LINK_ON_FIX — Remove the bug and its suppression from `req.bugs` wh
 
 SET_FAIL_ON_STATUS_CODE_OFF — Set `failOnStatusCode: false` on a request that expects an error response, and assert the status.
 If you leave the default, Cypress fails the command before the assertion runs, and the bug looks like a test crash. The cost is a status assertion you must write yourself.
+
+SUPPRESS_ONLY_OCCASIONAL_FAILURES — Suppress a known failure with `req.suppressed` only when the test fails in at most 25% of runs, with `bugs`, a `since` date, and a required `until` date a few weeks out.
+The flaky rate excl. suppressed then measures QA efficiency without the known noise. Over 25% the test is broken: the dashboard and the commands refuse the suppression, and an existing one shows in Need action, so fix the test or skip it with `req.bugs`. A suppression without `until` masks nothing and fails lint. The cost is extending or removing each suppression when it expires.
 
 # Output Shape
 
@@ -76,6 +79,8 @@ MOVE_STATUS_FORWARD — Move `status` only forward: `Open` when logged, `Resolve
 If you move it backward, nobody can tell whether a fix was ever verified. Following this costs nothing.
 
 # Validation
+
+SUPPRESS_ONLY_OCCASIONAL_FAILURES_CHECK — Confirm every `suppressed` has `bugs`, `since`, and `until` as `YYYY-MM-DD`, `until` not before `since`.
 
 GIVE_ENTRY_ALL_FIELDS_CHECK — Confirm every entry holds all thirteen fields in order, with `dateReported` as `YYYY-MM-DD` and `reproducible` as a boolean.
 SET_ENDPOINT_BY_BUG_KIND_CHECK — Confirm `endpoint` is `METHOD /path` for API bugs and `null` for every other bug.

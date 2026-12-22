@@ -549,14 +549,14 @@ and drifts from the block it describes.
 
 The optional config is `{ req: { p, preconditions, refs, bugs, note, suppressed } }`:
 
-| Field           | Value                                                             |
-| --------------- | ----------------------------------------------------------------- |
-| `p`             | `'P1'` or `'P3'`; omit for `'P2'`, the default                    |
-| `preconditions` | Non-empty array of strings describing required state              |
-| `refs`          | Non-empty array of HTTP or HTTPS links, such as tickets           |
-| `bugs`          | Non-empty array of tracker ticket URLs or `BUG-<CONTEXT>-NNN` IDs |
-| `note`          | Short text that adds meaning the title does not carry             |
-| `suppressed`    | `{ since, until?, reason? }`: a known failure, with `bugs`        |
+| Field           | Value                                                                |
+| --------------- | -------------------------------------------------------------------- |
+| `p`             | `'P1'` or `'P3'`; omit for `'P2'`, the default                       |
+| `preconditions` | Non-empty array of strings describing required state                 |
+| `refs`          | Non-empty array of HTTP or HTTPS links, such as tickets              |
+| `bugs`          | Non-empty array of tracker ticket URLs or `BUG-<CONTEXT>-NNN` IDs    |
+| `note`          | Short text that adds meaning the title does not carry                |
+| `suppressed`    | `{ since, until, reason? }`: a time-boxed known failure, with `bugs` |
 
 Put `req` on the smallest block it is true for: `it` for one outcome, `context` for one action, `describe` for the whole
 file. Omit empty fields. The `verify-req-config` lint rule rejects unknown fields and empty values, and the sign-off

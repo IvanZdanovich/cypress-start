@@ -7,32 +7,31 @@
  * probable outage, specs that got slower, and what needs action across the history. The full detail stays in the
  * dashboard artifact.
  *
+ * When config.json lists other `projects`, a comparison of all of them follows.
+ *
  * The run is the ledger entry of this workflow run (GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT), or the newest one.
  *
  * Usage:
  *   npm run dashboard:summary
  *   npm run dashboard:summary -- --no-fetch --output reports/summary.md
+ *   npm run dashboard:summary -- --model <owner/repo>=<dashboard-model.json>
  */
 
 const fs = require('fs');
 const path = require('path');
 const { buildDashboardModel, loadRuns, currentBuildId, WORKSPACE } = require('./model');
+const { buildMultiDashboardModel, configuredProjects, parseModelOverrides } = require('./multi/aggregate');
+const { renderMultiSummary } = require('./multi/summary');
+const { md } = require('./markdown');
+const { redactDeep } = require('./redact');
 
 const LIST_LIMIT = 10;
-
-/** Text safe inside a Markdown table cell or list item: no markup, no line breaks. */
-function md(value) {
-  return String(value ?? '')
-    .replace(/\s+/g, ' ')
-    .replace(/[\\`*_[\]<>|#]/g, (char) => `\\${char}`)
-    .trim();
-}
 
 /** Inline code: Markdown escapes do not apply inside backticks, so only backticks and line breaks are removed. */
 const code = (value) =>
   `\`${String(value ?? '')
-    .replace(/`/g, "'")
-    .replace(/\s+/g, ' ')
+    .replaceAll('`', "'")
+    .replaceAll(/\s+/g, ' ')
     .trim()}\``;
 const firstLine = (text) => String(text || '').split('\n')[0];
 const seconds = (ms) => `${Math.round((ms || 0) / 1000)}s`;
@@ -41,8 +40,15 @@ const testLabel = (entry) => `**${md(entry.it)}** — ${code(path.basename(entry
 function list(items, render, more) {
   if (items.length === 0) return [];
   const lines = items.slice(0, LIST_LIMIT).map((item) => `- ${render(item)}`);
-  if (items.length > LIST_LIMIT) lines.push(`- …and ${items.length - LIST_LIMIT} more${more ? ` ${more}` : ''}`);
+  const suffix = more ? ' ' + more : '';
+  if (items.length > LIST_LIMIT) lines.push(`- …and ${items.length - LIST_LIMIT} more${suffix}`);
   return lines;
+}
+
+/** Why a test needs action: over the 25% cap (fix or skip), or its current failing streak. */
+function actionLine(test) {
+  const why = test.overCap ? `${Math.round(test.rate * 100)}% fail rate, over the 25% cap: fix or skip` : test.streak + ' failing run(s) in a row';
+  return `${testLabel(test)}: ${why}`;
 }
 
 /**
@@ -65,11 +71,12 @@ function renderSummary(model, { buildId } = {}) {
   const durations = new Map(scope.durations.map((entry) => [entry.file, entry]));
   const slower = scope.durations.filter((entry) => entry.slower);
   const actionable = scope.tests.filter((test) => test.actionable);
-  const review = scope.suppressions.filter((rule) => rule.status === 'expired' || rule.status === 'lapsed');
+  const review = scope.suppressions.filter((rule) => !['active', 'no-failures'].includes(rule.status));
   const main = scope.stats.main;
 
+  const verdict = run.failures.length ? run.failures.length + ' spec file(s) failed' : 'All spec files passed';
   lines.push(
-    `**${run.failures.length ? `${run.failures.length} spec file(s) failed` : 'All spec files passed'}** · ${stats.passed ?? '?'} passed, ${stats.failed ?? '?'} failed, ${stats.pending ?? 0} pending · ${seconds(stats.duration)}`,
+    `**${verdict}** · ${stats.passed ?? '?'} passed, ${stats.failed ?? '?'} failed, ${stats.pending ?? 0} pending · ${seconds(stats.duration)}`,
     '',
     `Branch ${code(run.branch)} · commit ${code(run.commit)} · environment ${code(run.env || 'unknown')} · ${md(run.timestamp.slice(0, 16).replace('T', ' '))} UTC`,
     '',
@@ -94,16 +101,18 @@ function renderSummary(model, { buildId } = {}) {
     lines.push(`### Slower specs (${slower.length})`, '', '| Spec | This run | Median before |', '| --- | --- | --- |');
     lines.push(...slower.slice(0, LIST_LIMIT).map((entry) => `| ${code(entry.file)} | ${seconds(durations.get(entry.file).latest)} | ${seconds(entry.median)} |`), '');
   }
-  lines.push(`### Across the CI history${model.ci.primaryScope !== 'all' ? ` of ${code(model.ci.primaryScope)}, the default environment` : ''}`, '');
-  lines.push(`- Pass rate: ${main ? `${main.averagePassRate}% on ${code(model.ci.mainBranch)} (${scope.mainRuns} runs), ` : ''}${scope.stats.all.averagePassRate}% on all branches (${scope.totalRuns} runs)`);
-  lines.push(`- Flaky result rate: ${scope.stats.all.flakyResultRate}%`);
+  const ofDefault = model.ci.primaryScope === 'all' ? '' : ` of ${code(model.ci.primaryScope)}, the default environment`;
+  const onMain = main ? `${main.averagePassRate}% on ${code(model.ci.mainBranch)} (${scope.mainRuns} runs), ` : '';
+  lines.push(`### Across the CI history${ofDefault}`, '');
+  lines.push(`- Pass rate: ${onMain}${scope.stats.all.averagePassRate}% on all branches (${scope.totalRuns} runs)`);
+  lines.push(`- Flaky result rate: ${scope.stats.all.flakyResultRate}% excl. suppressed (target 0%), ${scope.stats.all.flakyResultRateAll}% incl. suppressed`);
   if (model.ci.environments.length > 1) {
     const envs = model.ci.environments.map((row) => `${md(row.env)} ${row.passRateAll}% (${row.runs} runs)${row.cleanest ? ', cleanest' : ''}`);
     lines.push(`- Pass rate by environment: ${envs.join('; ')}`);
   }
-  lines.push(`- Need action: ${actionable.length}${actionable.length ? '' : ' (nothing failing now)'}`);
-  lines.push(...list(actionable, (test) => `${testLabel(test)}: ${test.streak} failing run(s) in a row`).map((line) => `  ${line}`));
-  lines.push(`- Suppressions to review: ${review.length}`);
+  lines.push(`- Need action (regressions or >25% fail rate): ${actionable.length}${actionable.length ? '' : ' (nothing failing now)'}`);
+  lines.push(...list(actionable, actionLine).map((line) => `  ${line}`));
+  lines.push(`- Total suppressions: ${scope.suppressions.length} (${scope.suppressions.length - review.length} active, ${review.length} to review)`);
   lines.push(...list(review, (rule) => `${md(rule.ticket)}: ${testLabel(rule)} (${rule.status})`).map((line) => `  ${line}`));
   lines.push('', `_Full detail${run.failures.length ? ', with the screenshots of this run' : ''}: download the \`test-dashboard\` artifact of this run and open \`dashboard.html\`._`, '');
   return lines.join('\n');
@@ -116,8 +125,12 @@ function argValue(argv, flag) {
 
 function main() {
   const argv = process.argv.slice(2);
-  const model = buildDashboardModel(loadRuns({ fetch: !argv.includes('--no-fetch') }));
-  const markdown = renderSummary(model, { buildId: currentBuildId() || undefined });
+  const fetch = !argv.includes('--no-fetch');
+  const model = redactDeep(buildDashboardModel(loadRuns({ fetch })));
+  const projects = configuredProjects();
+  const parts = [renderSummary(model, { buildId: currentBuildId() || undefined })];
+  if (projects.others.length) parts.push(renderMultiSummary(buildMultiDashboardModel({ localModel: model, projects, overrides: parseModelOverrides(argv), fetch })));
+  const markdown = parts.join('\n');
   const output = argValue(argv, '--output') ? path.resolve(WORKSPACE, argValue(argv, '--output')) : process.env.GITHUB_STEP_SUMMARY;
   if (!output) {
     process.stdout.write(`${markdown}\n`);
@@ -128,6 +141,6 @@ function main() {
   console.log(`Summary written to ${path.relative(process.cwd(), output) || output}`);
 }
 
-module.exports = { renderSummary, md };
+module.exports = { renderSummary };
 
 if (require.main === module) main();

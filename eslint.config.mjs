@@ -1,5 +1,6 @@
 import cypress from 'eslint-plugin-cypress';
 import chaiFriendly from 'eslint-plugin-chai-friendly';
+import sonarjs from 'eslint-plugin-sonarjs';
 import customPlugin from './eslint-plugin-custom-rules/index.js';
 import js from '@eslint/js';
 import { FlatCompat } from '@eslint/eslintrc';
@@ -24,6 +25,8 @@ export default [
     ignores: ['**/node_modules', '**/dist', '**/cypress/reports', '**/*.d.ts'],
   },
   ...compat.extends('plugin:chai-friendly/recommended', 'plugin:prettier/recommended'),
+  // The SonarQube JavaScript rules (SonarJS), so lint and the pre-commit hook report what a Sonar scan would.
+  sonarjs.configs.recommended,
   {
     plugins: {
       cypress,
@@ -53,5 +56,18 @@ export default [
     rules: {
       'no-magic-numbers': ['warn', { ignore: [0, 1, -1], ignoreArrayIndexes: true }],
     },
+  },
+  // SonarJS rules that do not fit this framework, each for the stated reason:
+  {
+    // The CLI and the parallel runner start npm, npx, and git by name from the user's PATH on purpose; scripts/git-exec-lib.js
+    // resolves git from fixed directories where it matters.
+    files: ['bin/**/*.js', 'scripts/parallel-cypress-runner.js'],
+    rules: { 'sonarjs/no-os-command-from-path': 'off' },
+  },
+  {
+    // Specs assert through commands (verify… helpers), which the rule cannot see, and skip blocked checks with it.skip and
+    // req bugs on purpose.
+    files: ['cypress/integration/**/*.spec.js', 'cypress/e2e/**/*.spec.js'],
+    rules: { 'sonarjs/assertions-in-tests': 'off', 'sonarjs/no-skipped-tests': 'off' },
   },
 ];

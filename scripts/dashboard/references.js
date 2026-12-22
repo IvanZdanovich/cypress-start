@@ -19,9 +19,22 @@ function git(args, cwd) {
   return gitExecFileSync(args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 256 * 1024 * 1024 });
 }
 
-/** A matcher for an id as a whole word: BUG-1 does not match BUG-12. */
+const isWordChar = (char) => /[A-Za-z0-9-]/.test(char || '');
+
+/**
+ * A matcher for an id as a whole word: BUG-1 does not match BUG-12. A plain `indexOf` scan with a boundary check on
+ * each side, so it runs in linear time and the id needs no escaping.
+ * @returns {{ test: (text: string) => boolean }}
+ */
 function idPattern(id) {
-  return new RegExp(`(^|[^A-Za-z0-9-])${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9-])`);
+  return {
+    test(text) {
+      for (let at = text.indexOf(id); at !== -1; at = text.indexOf(id, at + 1)) {
+        if (!isWordChar(text[at - 1]) && !isWordChar(text[at + id.length])) return true;
+      }
+      return false;
+    },
+  };
 }
 
 /**

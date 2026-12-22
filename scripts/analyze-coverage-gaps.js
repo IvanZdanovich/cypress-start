@@ -206,6 +206,13 @@ function parseTestFile(filePath) {
     return callback.body.type === 'BlockStatement' ? callback.body.body.length > 0 : true;
   };
 
+  // A test block whose title names a structure path; skipped when it or a suite around it is, or when it has no body.
+  const recordTest = (node, skipped) => {
+    const title = getStringValue(node.arguments[0]);
+    const structurePath = extractStructurePath(title ?? '');
+    if (structurePath) testBlocks.push({ title, structurePath, isSkipped: skipped || !hasBody(getCallback(node)), filePath });
+  };
+
   const visit = (node, suiteSkipped = false) => {
     if (!node || typeof node !== 'object') {
       return;
@@ -223,28 +230,14 @@ function parseTestFile(filePath) {
       }
 
       if (descriptor?.name === 'it') {
-        const title = getStringValue(node.arguments[0]);
-        const structurePath = extractStructurePath(title ?? '');
-
-        if (structurePath) {
-          testBlocks.push({
-            title,
-            structurePath,
-            isSkipped: suiteSkipped || descriptor.skipped || !hasBody(getCallback(node)),
-            filePath,
-          });
-        }
+        recordTest(node, suiteSkipped || descriptor.skipped);
         return;
       }
     }
 
-    for (const value of Object.values(node)) {
-      if (Array.isArray(value)) {
-        value.forEach((child) => visit(child, suiteSkipped));
-      } else {
-        visit(value, suiteSkipped);
-      }
-    }
+    Object.values(node)
+      .flat()
+      .forEach((child) => visit(child, suiteSkipped));
   };
 
   visit(ast);
@@ -395,66 +388,47 @@ function compareStructures(expected, actual) {
   };
 }
 
+/** The child keys of a structure node, sorted, without its counts. */
+const childKeysOf = (node) =>
+  Object.keys(node)
+    .filter((k) => k !== '__counts')
+    .toSorted((a, b) => a.localeCompare(b));
+
+/**
+ * Compare one path present in both structures: a leaf in one and a branch in the other, or branches with different
+ * children. Returns the issues found and the child keys both have, to compare next.
+ */
+function compareLevel(expectedNode, actualNode, currentPath) {
+  const expectedKeys = childKeysOf(expectedNode);
+  const actualKeys = childKeysOf(actualNode);
+  const expectedIsLeaf = expectedKeys.length === 0;
+  if (expectedIsLeaf !== (actualKeys.length === 0)) {
+    const issue = expectedIsLeaf ? 'Expected leaf but found branch in actual' : 'Expected branch but found leaf in actual';
+    return { issues: [{ path: currentPath, issue, expectedChildren: expectedKeys, actualChildren: actualKeys }], commonKeys: [] };
+  }
+  const expectedSet = new Set(expectedKeys);
+  const actualSet = new Set(actualKeys);
+  const onlyInExpected = expectedKeys.filter((k) => !actualSet.has(k));
+  const onlyInActual = actualKeys.filter((k) => !expectedSet.has(k));
+  const differs = onlyInExpected.length > 0 || onlyInActual.length > 0;
+  return {
+    issues: differs ? [{ path: currentPath, issue: 'Different child structure', onlyInExpected, onlyInActual }] : [],
+    commonKeys: expectedKeys.filter((k) => actualSet.has(k)),
+  };
+}
+
 /**
  * Detect inconsistencies between expected and actual structures
  * Returns paths that exist in both but have different sub-structures
  */
 function detectInconsistencies(expected, actual, pathPrefix = '') {
-  const inconsistencies = [];
-
-  for (const key in expected) {
-    if (key === '__counts') continue;
-
-    const currentPath = pathPrefix ? `${pathPrefix}.${key}` : key;
-
-    if (key in actual) {
-      const expectedKeys = Object.keys(expected[key])
-        .filter((k) => k !== '__counts')
-        .sort((a, b) => a.localeCompare(b));
-
-      const actualKeys = Object.keys(actual[key])
-        .filter((k) => k !== '__counts')
-        .sort((a, b) => a.localeCompare(b));
-
-      // Check if both are leaf nodes or both are branches
-      const expectedIsLeaf = expectedKeys.length === 0;
-      const actualIsLeaf = actualKeys.length === 0;
-
-      if (expectedIsLeaf !== actualIsLeaf) {
-        inconsistencies.push({
-          path: currentPath,
-          issue: expectedIsLeaf ? 'Expected leaf but found branch in actual' : 'Expected branch but found leaf in actual',
-          expectedChildren: expectedKeys,
-          actualChildren: actualKeys,
-        });
-      } else if (!expectedIsLeaf && !actualIsLeaf) {
-        // Both are branches - check for structural differences at this level
-        const expectedSet = new Set(expectedKeys);
-        const actualSet = new Set(actualKeys);
-
-        const onlyInExpected = expectedKeys.filter((k) => !actualSet.has(k));
-        const onlyInActual = actualKeys.filter((k) => !expectedSet.has(k));
-
-        if (onlyInExpected.length > 0 || onlyInActual.length > 0) {
-          inconsistencies.push({
-            path: currentPath,
-            issue: 'Different child structure',
-            onlyInExpected,
-            onlyInActual,
-          });
-        }
-
-        // Recurse into common children
-        const commonKeys = expectedKeys.filter((k) => actualSet.has(k));
-        for (const commonKey of commonKeys) {
-          const subInconsistencies = detectInconsistencies(expected[key][commonKey], actual[key][commonKey], `${currentPath}.${commonKey}`);
-          inconsistencies.push(...subInconsistencies);
-        }
-      }
-    }
-  }
-
-  return inconsistencies;
+  return Object.keys(expected)
+    .filter((key) => key !== '__counts' && key in actual)
+    .flatMap((key) => {
+      const currentPath = pathPrefix ? `${pathPrefix}.${key}` : key;
+      const { issues, commonKeys } = compareLevel(expected[key], actual[key], currentPath);
+      return [...issues, ...commonKeys.flatMap((child) => detectInconsistencies(expected[key][child], actual[key][child], `${currentPath}.${child}`))];
+    });
 }
 
 /**
@@ -471,68 +445,57 @@ function sortedGroupsByTopLevel(paths) {
   return Object.entries(groupByTopLevel(paths)).toSorted(([, a], [, b]) => b.length - a.length);
 }
 
+/** Path coverage of a component: 100% when it is only in the tests, 0% when it is in neither. */
+function pathCoveragePercent(expectedCount, actualPathCount, covered) {
+  if (expectedCount > 0) return (covered / expectedCount) * 100;
+  return actualPathCount > 0 ? 100 : 0;
+}
+
+const roundToTenth = (value) => Math.round(value * 10) / 10;
+
+/** The path and test coverage of one top-level component. */
+function componentCoverage(key, expected, activeActual, actualWithCounts, pathCounts) {
+  const expectedNode = key in expected ? expected[key] : {};
+  const activeNode = key in activeActual ? activeActual[key] : {};
+  const expectedCount = key in expected ? countLeafNodes(expectedNode) : 0;
+  // Count active paths for path coverage and all tests for test health.
+  const actualPathCount = key in activeActual ? countLeafNodes(activeNode) : 0;
+  const actualTestCounts = key in actualWithCounts ? countTestBlocks(actualWithCounts[key], pathCounts, key) : { total: 0, skipped: 0, active: 0 };
+  const { missing: componentMissing, extra: componentExtra } = compareStructures(expectedNode, activeNode);
+  const covered = expectedCount - componentMissing.length;
+  // Test coverage: active tests / total tests
+  const testCoveragePercent = actualTestCounts.total > 0 ? (actualTestCounts.active / actualTestCounts.total) * 100 : 0;
+  return {
+    expected: expectedCount,
+    actualPaths: actualPathCount,
+    covered: covered,
+    percent: roundToTenth(pathCoveragePercent(expectedCount, actualPathCount, covered)),
+    extra: componentExtra.length,
+    status: expectedCount === 0 && actualPathCount > 0 ? 'extra-only' : 'normal',
+    tests: {
+      total: actualTestCounts.total,
+      active: actualTestCounts.active,
+      skipped: actualTestCounts.skipped,
+      coveragePercent: roundToTenth(testCoveragePercent),
+    },
+  };
+}
+
+/** Normal components first, then the worst path coverage first, then by name; extra-only components last. */
+function byCoverageStatus([keyA, a], [keyB, b]) {
+  if (a.status !== b.status) return a.status === 'extra-only' ? 1 : -1;
+  if (a.percent !== b.percent) return a.percent - b.percent;
+  return keyA.localeCompare(keyB);
+}
+
 /**
  * Calculate coverage by top-level component/module
  */
 function calculateCoverageByComponent(expected, activeActual, actualWithCounts, pathCounts) {
-  const coverage = {};
-
   // Get all unique top-level keys from both structures
   const allKeys = new Set([...Object.keys(expected), ...Object.keys(activeActual).filter((k) => k !== '__counts')]);
-
-  for (const key of allKeys) {
-    const expectedCount = key in expected ? countLeafNodes(expected[key]) : 0;
-
-    // Count active paths for path coverage and all tests for test health.
-    const actualPathCount = key in activeActual ? countLeafNodes(activeActual[key]) : 0;
-    const actualTestCounts = key in actualWithCounts ? countTestBlocks(actualWithCounts[key], pathCounts, key) : { total: 0, skipped: 0, active: 0 };
-
-    const { missing: componentMissing, extra: componentExtra } = compareStructures(key in expected ? expected[key] : {}, key in activeActual ? activeActual[key] : {});
-    const covered = expectedCount - componentMissing.length;
-    let percent;
-
-    if (expectedCount === 0 && actualPathCount > 0) {
-      percent = 100;
-    } else if (expectedCount === 0) {
-      percent = 0;
-    } else {
-      percent = (covered / expectedCount) * 100;
-    }
-
-    // Calculate test coverage (active tests / total tests)
-    const testCoveragePercent = actualTestCounts.total > 0 ? (actualTestCounts.active / actualTestCounts.total) * 100 : 0;
-
-    coverage[key] = {
-      expected: expectedCount,
-      actualPaths: actualPathCount,
-      covered: covered,
-      percent: Math.round(percent * 10) / 10,
-      extra: componentExtra.length,
-      status: expectedCount === 0 && actualPathCount > 0 ? 'extra-only' : 'normal',
-      tests: {
-        total: actualTestCounts.total,
-        active: actualTestCounts.active,
-        skipped: actualTestCounts.skipped,
-        coveragePercent: Math.round(testCoveragePercent * 10) / 10,
-      },
-    };
-  }
-
-  // Sort by status (normal first), then percent ascending, then by name
-  return Object.fromEntries(
-    Object.entries(coverage).toSorted(([keyA, a], [keyB, b]) => {
-      // Put extra-only components at the end
-      if (a.status !== b.status) {
-        return a.status === 'extra-only' ? 1 : -1;
-      }
-      // Then sort by percent (worst first)
-      if (a.percent !== b.percent) {
-        return a.percent - b.percent;
-      }
-      // Finally by name
-      return keyA.localeCompare(keyB);
-    }),
-  );
+  const coverage = [...allKeys].map((key) => [key, componentCoverage(key, expected, activeActual, actualWithCounts, pathCounts)]);
+  return Object.fromEntries(coverage.toSorted(byCoverageStatus));
 }
 
 /**
@@ -543,19 +506,8 @@ function generateProgressBar(percent, width = 10) {
   return '[' + '█'.repeat(filled) + '░'.repeat(width - filled) + ']';
 }
 
-/**
- * Generate CLI report
- */
-function generateCLIReport(result) {
-  const { name, summary, gaps, coverageByComponent } = result;
-
-  console.log(colorize('\n╔════════════════════════════════════════════════════════════╗', 'blue'));
-  console.log(colorize('║         Test Coverage Gap Analysis Report                 ║', 'blue'));
-  console.log(colorize('╚════════════════════════════════════════════════════════════╝', 'blue'));
-
-  console.log(colorize(`\nType: ${name}`, 'bright'));
-  console.log(colorize('='.repeat(60), 'cyan'));
-
+/** The summary of the CLI report: structure coverage and test implementation. */
+function printSummary(summary) {
   // Summary
   console.log(colorize('\nSUMMARY', 'bright'));
   console.log(colorize('\nStructure Coverage (test paths vs expected):', 'cyan'));
@@ -580,88 +532,108 @@ function generateCLIReport(result) {
     const testCoverageText = `${summary.testCoveragePercent}%`;
     console.log(`  ${colorize('→ Test Coverage:', 'bright')}     ${colorize(testCoverageText, testCoverageColor)}`);
   }
+}
 
-  // Missing coverage
-  if (gaps.missing.length > 0) {
-    console.log(colorize(`\nMISSING COVERAGE (${gaps.missing.length} paths)`, 'red'));
-    console.log(colorize('-'.repeat(60), 'dim'));
-
-    const sortedGroups = sortedGroupsByTopLevel(gaps.missing);
-
-    for (const [component, paths] of sortedGroups.slice(0, 10)) {
-      console.log(colorize(`\n${component} (${paths.length} missing)`, 'yellow'));
-      paths.slice(0, 5).forEach((p) => {
-        console.log(`  ${colorize('-', 'red')} ${p}`);
-      });
-      if (paths.length > 5) {
-        console.log(colorize(`  ... and ${paths.length - 5} more`, 'dim'));
-      }
-    }
-
-    if (sortedGroups.length > 10) {
-      console.log(colorize(`\n... and ${sortedGroups.length - 10} more components with missing coverage`, 'dim'));
-    }
-  } else {
+/** Missing paths, grouped by component, largest groups first. */
+function printMissing(missing) {
+  if (missing.length === 0) {
     console.log(colorize('\nNo missing coverage.', 'green'));
+    return;
   }
+  console.log(colorize(`\nMISSING COVERAGE (${missing.length} paths)`, 'red'));
+  console.log(colorize('-'.repeat(60), 'dim'));
 
-  if (gaps.skippedOnly.length > 0) {
-    console.log(colorize(`\nSKIPPED-ONLY PATHS (${gaps.skippedOnly.length} paths)`, 'yellow'));
-    console.log(colorize('-'.repeat(60), 'dim'));
-    console.log(colorize('These declared paths have tests, but none are active:\n', 'dim'));
-    gaps.skippedOnly.slice(0, 10).forEach((p) => {
-      console.log(`  ${colorize('~', 'yellow')} ${p}`);
+  const sortedGroups = sortedGroupsByTopLevel(missing);
+
+  for (const [component, paths] of sortedGroups.slice(0, 10)) {
+    console.log(colorize(`\n${component} (${paths.length} missing)`, 'yellow'));
+    paths.slice(0, 5).forEach((p) => {
+      console.log(`  ${colorize('-', 'red')} ${p}`);
     });
-    if (gaps.skippedOnly.length > 10) {
-      console.log(colorize(`  ... and ${gaps.skippedOnly.length - 10} more`, 'dim'));
+    if (paths.length > 5) {
+      console.log(colorize(`  ... and ${paths.length - 5} more`, 'dim'));
     }
   }
 
-  // Extra coverage
-  if (gaps.extra.length > 0) {
-    console.log(colorize(`\nEXTRA COVERAGE (${gaps.extra.length} paths)`, 'yellow'));
-    console.log(colorize('-'.repeat(60), 'dim'));
-    console.log(colorize('These paths exist in actual tests but are not in the expected structure:\n', 'dim'));
-    gaps.extra.slice(0, 10).forEach((p) => {
-      console.log(`  ${colorize('+', 'yellow')} ${p}`);
-    });
-    if (gaps.extra.length > 10) {
-      console.log(colorize(`  ... and ${gaps.extra.length - 10} more`, 'dim'));
+  if (sortedGroups.length > 10) {
+    console.log(colorize(`\n... and ${sortedGroups.length - 10} more components with missing coverage`, 'dim'));
+  }
+}
+
+/** A titled list of paths, the first 10 shown, each after `marker`. */
+function printPathList(paths, heading, marker, note) {
+  if (paths.length === 0) return;
+  console.log(colorize(`\n${heading} (${paths.length} paths)`, 'yellow'));
+  console.log(colorize('-'.repeat(60), 'dim'));
+  console.log(colorize(note, 'dim'));
+  paths.slice(0, 10).forEach((p) => {
+    console.log(`  ${colorize(marker, 'yellow')} ${p}`);
+  });
+  if (paths.length > 10) {
+    console.log(colorize(`  ... and ${paths.length - 10} more`, 'dim'));
+  }
+}
+
+function printParseErrors(parseErrors) {
+  if (parseErrors.length === 0) return;
+  console.log(colorize(`\nPARSE ERRORS (${parseErrors.length} files)`, 'red'));
+  console.log(colorize('-'.repeat(60), 'dim'));
+  parseErrors.forEach(({ filePath, message }) => {
+    console.log(`  ${colorize('!', 'red')} ${filePath}`);
+    console.log(`     ${message}`);
+  });
+}
+
+/** Paths in both structures whose sub-structures differ. */
+function printInconsistencies(inconsistencies) {
+  if (inconsistencies.length === 0) return;
+  console.log(colorize(`\nSTRUCTURAL INCONSISTENCIES (${inconsistencies.length} paths)`, 'magenta'));
+  console.log(colorize('-'.repeat(60), 'dim'));
+  console.log(colorize('These paths exist in both expected and actual structures but have different sub-structures:\n', 'dim'));
+
+  inconsistencies.slice(0, 10).forEach((item) => {
+    console.log(`  ${colorize('!', 'magenta')} ${colorize(item.path, 'yellow')}`);
+    console.log(`     ${colorize(item.issue, 'dim')}`);
+    if (item.onlyInExpected?.length > 0) {
+      console.log(`     ${colorize('Only in expected:', 'dim')} ${item.onlyInExpected.join(', ')}`);
     }
-  }
-
-  if (result.parseErrors.length > 0) {
-    console.log(colorize(`\nPARSE ERRORS (${result.parseErrors.length} files)`, 'red'));
-    console.log(colorize('-'.repeat(60), 'dim'));
-    result.parseErrors.forEach(({ filePath, message }) => {
-      console.log(`  ${colorize('!', 'red')} ${filePath}`);
-      console.log(`     ${message}`);
-    });
-  }
-
-  // Structural inconsistencies
-  if (result.inconsistencies && result.inconsistencies.length > 0) {
-    console.log(colorize(`\nSTRUCTURAL INCONSISTENCIES (${result.inconsistencies.length} paths)`, 'magenta'));
-    console.log(colorize('-'.repeat(60), 'dim'));
-    console.log(colorize('These paths exist in both expected and actual structures but have different sub-structures:\n', 'dim'));
-
-    result.inconsistencies.slice(0, 10).forEach((item) => {
-      console.log(`  ${colorize('!', 'magenta')} ${colorize(item.path, 'yellow')}`);
-      console.log(`     ${colorize(item.issue, 'dim')}`);
-      if (item.onlyInExpected && item.onlyInExpected.length > 0) {
-        console.log(`     ${colorize('Only in expected:', 'dim')} ${item.onlyInExpected.join(', ')}`);
-      }
-      if (item.onlyInActual && item.onlyInActual.length > 0) {
-        console.log(`     ${colorize('Only in actual:', 'dim')} ${item.onlyInActual.join(', ')}`);
-      }
-      console.log('');
-    });
-
-    if (result.inconsistencies.length > 10) {
-      console.log(colorize(`  ... and ${result.inconsistencies.length - 10} more inconsistencies`, 'dim'));
+    if (item.onlyInActual?.length > 0) {
+      console.log(`     ${colorize('Only in actual:', 'dim')} ${item.onlyInActual.join(', ')}`);
     }
-  }
+    console.log('');
+  });
 
+  if (inconsistencies.length > 10) {
+    console.log(colorize(`  ... and ${inconsistencies.length - 10} more inconsistencies`, 'dim'));
+  }
+}
+
+/** ` [bar] 75% (3/4)` for a component's active tests, or nothing when it has none. */
+function testCoverageDisplay(tests) {
+  if (tests.total === 0) return '';
+  const testBar = generateProgressBar(tests.coveragePercent);
+  const testColor = getCoverageColor(tests.coveragePercent);
+  const testPercent = `${tests.coveragePercent}%`.padStart(6);
+  const testCountLabel = `(${tests.active}/${tests.total})`;
+  return ` ${colorize(testBar, testColor)} ${colorize(testPercent, testColor)} ${colorize(testCountLabel, 'dim')}`;
+}
+
+/** One component's line: path coverage and test coverage bars, or a marker for a component only in the tests. */
+function componentLine(component, stats, maxNameLength) {
+  const paddedName = component.padEnd(maxNameLength);
+  if (stats.status === 'extra-only') {
+    // Component exists only in actual, not in expected (all extra coverage)
+    const testInfo = stats.tests.total > 0 ? `${stats.tests.active}/${stats.tests.total} tests` : `${stats.actualPaths} paths`;
+    const testInfoLabel = `(${testInfo})`;
+    return `  ${paddedName} ${colorize('+', 'yellow')} ${colorize('Not in expected', 'yellow')} ${colorize(testInfoLabel, 'dim')}`;
+  }
+  const pathBar = generateProgressBar(Math.min(stats.percent, 100)); // Cap bar at 100%
+  const pathColor = getCoverageColor(stats.percent);
+  const pathPercent = `${stats.percent}%`.padStart(6);
+  return `  ${paddedName} ${colorize(pathBar, pathColor)} ${colorize(pathPercent, pathColor)}${testCoverageDisplay(stats.tests)}`;
+}
+
+function printComponentCoverage(coverageByComponent) {
   // Coverage by component
   console.log(colorize('\nCOVERAGE BY COMPONENT', 'bright'));
   console.log(colorize('-'.repeat(60), 'dim'));
@@ -671,32 +643,7 @@ function generateCLIReport(result) {
   const maxNameLength = Math.max(...entries.map(([name]) => name.length), 20);
 
   for (const [component, stats] of entries.slice(0, 15)) {
-    const paddedName = component.padEnd(maxNameLength);
-
-    if (stats.status === 'extra-only') {
-      // Component exists only in actual, not in expected (all extra coverage)
-      const marker = colorize('+', 'yellow');
-      const testInfo = stats.tests.total > 0 ? `${stats.tests.active}/${stats.tests.total} tests` : `${stats.actualPaths} paths`;
-      const testInfoLabel = `(${testInfo})`;
-      console.log(`  ${paddedName} ${marker} ${colorize('Not in expected', 'yellow')} ${colorize(testInfoLabel, 'dim')}`);
-    } else {
-      // Normal component with expected coverage
-      const pathBar = generateProgressBar(Math.min(stats.percent, 100)); // Cap bar at 100%
-      const pathColor = getCoverageColor(stats.percent);
-      const pathPercent = `${stats.percent}%`.padStart(6);
-
-      // Generate test coverage bar
-      let testDisplay = '';
-      if (stats.tests.total > 0) {
-        const testBar = generateProgressBar(stats.tests.coveragePercent);
-        const testColor = getCoverageColor(stats.tests.coveragePercent);
-        const testPercent = `${stats.tests.coveragePercent}%`.padStart(6);
-        const testCountLabel = `(${stats.tests.active}/${stats.tests.total})`;
-        testDisplay = ` ${colorize(testBar, testColor)} ${colorize(testPercent, testColor)} ${colorize(testCountLabel, 'dim')}`;
-      }
-
-      console.log(`  ${paddedName} ${colorize(pathBar, pathColor)} ${colorize(pathPercent, pathColor)}${testDisplay}`);
-    }
+    console.log(componentLine(component, stats, maxNameLength));
   }
 
   if (entries.length > 15) {
@@ -704,6 +651,28 @@ function generateCLIReport(result) {
   }
 
   console.log('');
+}
+
+/**
+ * Generate CLI report
+ */
+function generateCLIReport(result) {
+  const { name, summary, gaps, coverageByComponent } = result;
+
+  console.log(colorize('\n╔════════════════════════════════════════════════════════════╗', 'blue'));
+  console.log(colorize('║         Test Coverage Gap Analysis Report                 ║', 'blue'));
+  console.log(colorize('╚════════════════════════════════════════════════════════════╝', 'blue'));
+
+  console.log(colorize(`\nType: ${name}`, 'bright'));
+  console.log(colorize('='.repeat(60), 'cyan'));
+
+  printSummary(summary);
+  printMissing(gaps.missing);
+  printPathList(gaps.skippedOnly, 'SKIPPED-ONLY PATHS', '~', 'These declared paths have tests, but none are active:\n');
+  printPathList(gaps.extra, 'EXTRA COVERAGE', '+', 'These paths exist in actual tests but are not in the expected structure:\n');
+  printParseErrors(result.parseErrors);
+  printInconsistencies(result.inconsistencies ?? []);
+  printComponentCoverage(coverageByComponent);
 }
 
 const hasItems = (list) => Array.isArray(list) && list.length > 0;
@@ -962,19 +931,56 @@ function analyzeTestType(type, config) {
   };
 }
 
+/** Why the arguments cannot run, or null. */
+function invalidArgs(args) {
+  if (!['cli', 'markdown', 'both'].includes(args.format)) return `Invalid --format value: ${args.format}. Expected cli, markdown, or both.`;
+  if (args.threshold !== null && (!Number.isFinite(args.threshold) || args.threshold < 0 || args.threshold > 100)) {
+    return `Invalid --threshold value: ${args.threshold}. Expected a finite number from 0 to 100.`;
+  }
+  return null;
+}
+
+/** Print the CLI report and write or print the Markdown report, as --format and --output ask. */
+function writeReports(results, args) {
+  if (args.format === 'cli' || args.format === 'both') {
+    results.forEach((result) => generateCLIReport(result));
+  }
+
+  if (args.format === 'markdown' || args.format === 'both') {
+    const timestamp = new Date().toISOString().replace('T', ' ').substring(0, 19);
+
+    if (args.output) {
+      writeMarkdownFile(args.output, generateMarkdownReport(results, timestamp));
+    } else if (args.format === 'markdown') {
+      // Output to stdout if no file specified
+      console.log(generateMarkdownReport(results, timestamp));
+    }
+  }
+}
+
+/** Exit 1 when the lowest path coverage is below the threshold. */
+function checkThreshold(results, threshold) {
+  const lowestCoverage = Math.min(...results.map((r) => r.summary.coveragePercent));
+
+  console.log(colorize(`\nThreshold check: ${lowestCoverage}% >= ${threshold}%`, 'bright'));
+
+  if (lowestCoverage < threshold) {
+    console.log(colorize(`Coverage below threshold.`, 'red'));
+    process.exit(1);
+  } else {
+    console.log(colorize(`Coverage meets threshold.`, 'green'));
+  }
+}
+
 /**
  * Main execution
  */
 function main() {
   const args = parseArgs();
 
-  if (!['cli', 'markdown', 'both'].includes(args.format)) {
-    console.error(`Invalid --format value: ${args.format}. Expected cli, markdown, or both.`);
-    process.exit(1);
-  }
-
-  if (args.threshold !== null && (!Number.isFinite(args.threshold) || args.threshold < 0 || args.threshold > 100)) {
-    console.error(`Invalid --threshold value: ${args.threshold}. Expected a finite number from 0 to 100.`);
+  const argsError = invalidArgs(args);
+  if (argsError) {
+    console.error(argsError);
     process.exit(1);
   }
 
@@ -1001,34 +1007,9 @@ function main() {
   }
 
   // Generate reports
-  if (args.format === 'cli' || args.format === 'both') {
-    results.forEach((result) => generateCLIReport(result));
-  }
+  writeReports(results, args);
 
-  if (args.format === 'markdown' || args.format === 'both') {
-    const timestamp = new Date().toISOString().replace('T', ' ').substring(0, 19);
-
-    if (args.output) {
-      writeMarkdownFile(args.output, generateMarkdownReport(results, timestamp));
-    } else if (args.format === 'markdown') {
-      // Output to stdout if no file specified
-      console.log(generateMarkdownReport(results, timestamp));
-    }
-  }
-
-  // Check threshold
-  if (args.threshold !== null) {
-    const lowestCoverage = Math.min(...results.map((r) => r.summary.coveragePercent));
-
-    console.log(colorize(`\nThreshold check: ${lowestCoverage}% >= ${args.threshold}%`, 'bright'));
-
-    if (lowestCoverage < args.threshold) {
-      console.log(colorize(`Coverage below threshold.`, 'red'));
-      process.exit(1);
-    } else {
-      console.log(colorize(`Coverage meets threshold.`, 'green'));
-    }
-  }
+  if (args.threshold !== null) checkThreshold(results, args.threshold);
 }
 
 module.exports = { CONFIG, analyzeTestType };

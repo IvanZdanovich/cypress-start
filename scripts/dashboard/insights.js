@@ -10,6 +10,7 @@
  */
 
 const { failureKey, isMainBranch } = require('../analyze-flaky-tests');
+const { redactSensitiveText } = require('./redact');
 
 // An error shared by this many spec files in one run, making up at least half of its failed spec files, is reported as
 // a probable environment problem rather than separate test failures.
@@ -24,20 +25,20 @@ const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
 
 /**
  * The error's first line with the parts that change from run to run masked: URLs, UUIDs, long hex ids and numbers.
- * Selectors and quoted text stay, since they tell two different failures apart.
+ * Tokens are redacted first, as masking or cutting one would leave part of it. Selectors and quoted text stay, since they tell two different failures apart.
  */
 function errorSignature(message) {
   const firstLine =
-    String(message || '')
+    redactSensitiveText(String(message || ''))
       .replace(ANSI, '')
       .split('\n')
       .map((line) => line.trim())
       .find(Boolean) || 'No error message recorded';
   return firstLine
-    .replace(/https?:\/\/\S+/g, '<url>')
-    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<uuid>')
-    .replace(/\b[0-9a-f]{12,}\b/gi, '<id>')
-    .replace(/\d+/g, 'N')
+    .replaceAll(/https?:\/\/\S+/g, '<url>')
+    .replaceAll(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<uuid>')
+    .replaceAll(/\b[0-9a-f]{12,}\b/gi, '<id>')
+    .replaceAll(/\d+/g, 'N')
     .slice(0, 200);
 }
 

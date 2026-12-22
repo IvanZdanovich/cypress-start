@@ -78,7 +78,9 @@ function needsManual(status) {
 
 /** A suppression as one line: `suppressed since 2026-12-01 until 2027-01-01: reason`. */
 function suppressionText(suppressed) {
-  return `suppressed since ${suppressed.since}${suppressed.until ? ` until ${suppressed.until}` : ''}${suppressed.reason ? `: ${suppressed.reason}` : ''}`;
+  const until = suppressed.until ? ' until ' + suppressed.until : '';
+  const reason = suppressed.reason ? ': ' + suppressed.reason : '';
+  return `suppressed since ${suppressed.since}${until}${reason}`;
 }
 
 function reqSummary(req) {

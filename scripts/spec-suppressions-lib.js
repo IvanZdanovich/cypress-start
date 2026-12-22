@@ -1,11 +1,13 @@
 /**
  * Test suppressions written in the spec, next to the test they suppress:
  *
- *   it('Page.ROLE: Then ...', req({ bugs: ['BUG-CART-001'], suppressed: { since: '2026-12-07', until: '2027-01-06', reason: '...' } }), ...)   // Playwright
+ *   it('Page.ROLE: Then ...', req({ bugs: ['https://jira.example.com/browse/CART-1'], suppressed: { since: '2026-12-07', until: '2027-01-06', reason: '...' } }), ...)   // Playwright
  *   it('Page.ROLE: Then ...', { req: { bugs: ['BUG-CART-001'], suppressed: { since: '2026-12-07', until: '2027-01-06', reason: '...' } } }, ...)   // Cypress
  *
- * A suppression keeps a known failure out of the actionable lists of the flaky report and the dashboard until it fails
- * again after `until`. Its ticket is the block's `bugs`, so every suppression points at a bug by construction.
+ * A suppression keeps a known failure out of the flaky result rate (excl. suppressed) of the flaky report and the
+ * dashboard until it fails again after `until`, which is mandatory. Its ticket is the block's `bugs`, so every
+ * suppression points at a bug by construction. A test failing in more than 25% of runs stays in Action Required even
+ * when suppressed, and new suppressions of such a test are refused (analyze-flaky-tests.js MAX_SUPPRESSION_FAIL_RATE).
  *
  * Reading: `suppressionsFromSpecs()` turns the sign-off report's static spec parse into the rule objects the flaky
  * analysis matches (file, context, it, ticket, reason, suppressedAt, expiresAt).
@@ -132,7 +134,8 @@ function parse(source) {
 function locateTest(ast, target) {
   const context = Array.isArray(target.context) ? target.context.join(' > ') : String(target.context || '');
   const matches = findTests(ast).filter((test) => test.title === target.it && (!context || test.path.join(' > ') === context));
-  if (matches.length === 0) throw new SpecEditError(`No test titled "${target.it}" in ${target.file}${context ? ` under "${context}"` : ''}. Was it renamed or moved?`);
+  const under = context ? ` under "${context}"` : '';
+  if (matches.length === 0) throw new SpecEditError(`No test titled "${target.it}" in ${target.file}${under}. Was it renamed or moved?`);
   if (matches.length > 1) throw new SpecEditError(`More than one test titled "${target.it}" in ${target.file}.`);
   return matches[0].node;
 }
@@ -158,10 +161,13 @@ function reqObject(call) {
 // Writing
 // ---------------------------------------------------------------------------
 
-const quote = (value) => `'${String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\r?\n/g, ' ')}'`;
+const quote = (value) => {
+  const escaped = String(value).replaceAll('\\', '\\\\').replaceAll("'", "\\'").replaceAll(/\r?\n/g, ' ');
+  return `'${escaped}'`;
+};
 
 function suppressedText({ since, until, reason }) {
-  const fields = [`since: ${quote(since)}`, until ? `until: ${quote(until)}` : null, reason ? `reason: ${quote(reason)}` : null].filter(Boolean);
+  const fields = [`since: ${quote(since)}`, `until: ${quote(until)}`, reason ? `reason: ${quote(reason)}` : null].filter(Boolean);
   return `suppressed: { ${fields.join(', ')} }`;
 }
 
@@ -189,7 +195,8 @@ function bugEdits(object, bugs) {
   const last = property.value.elements.at(-1);
   if (missing.length === 0) return { needed: [], edits: [] };
   const text = missing.map(quote).join(', ');
-  return { needed: [], edits: [last ? { start: last.range[1], end: last.range[1], text: `, ${text}` } : { start: property.value.range[0], end: property.value.range[1], text: `[${text}]` }] };
+  const edit = last ? { start: last.range[1], end: last.range[1], text: ', ' + text } : { start: property.value.range[0], end: property.value.range[1], text: '[' + text + ']' };
+  return { needed: [], edits: [edit] };
 }
 
 /** Make sure a Playwright spec imports `req` from the support index it already imports from ('../../support' or '.../support/index.js'). */
@@ -201,40 +208,62 @@ function importReqEdit(ast) {
   return [{ start: last.range[1], end: last.range[1], text: ', req' }];
 }
 
-/**
- * Suppress a test: add or replace `suppressed` in its req and add the bug ids to its `bugs`.
- * @param {string} source The spec's text.
- * @param {{ file: string, context: string|string[], it: string }} target
- * @param {{ since: string, until?: string, reason?: string, bugs: string[] }} fields
- * @returns {string} The changed text.
- */
-function setSuppression(source, target, fields, style = REQ_STYLE) {
-  const bugs = (fields.bugs || []).filter(Boolean);
-  const ast = parse(source);
-  const call = locateTest(ast, target);
-  const found = reqObject(call);
-  const object = found?.object || null;
-  const { needed, edits: addBugs } = bugEdits(object, bugs);
-  if (!object && bugs.length === 0) throw new SpecEditError('A suppression needs a bug id: the test has no req bugs, so name the bug that makes it fail.');
-  if (object && !object.properties.some((property) => keyOf(property) === 'bugs') && bugs.length === 0) throw new SpecEditError('A suppression needs a bug id: the test has no req bugs, so name the bug that makes it fail.');
-  const newFields = [needed.length ? `bugs: [${needed.map(quote).join(', ')}]` : null, suppressedText(fields)].filter(Boolean);
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const NEEDS_BUG = 'A suppression needs a bug id: the test has no req bugs, so name the bug that makes it fail.';
 
-  if (object) {
-    const suppressedEdits = upsertProperty(source, object, 'suppressed', suppressedText(fields));
-    const bugsProperty = needed.length ? upsertProperty(source, object, 'bugs', `bugs: [${needed.map(quote).join(', ')}]`) : [];
-    // Both inserts may land after the same last property; join them into one edit so their order is fixed.
-    if (bugsProperty.length && suppressedEdits[0].start === bugsProperty[0].start && suppressedEdits[0].end === bugsProperty[0].end) {
-      return applyEdits(source, [...addBugs, { ...suppressedEdits[0], text: bugsProperty[0].text + suppressedEdits[0].text }]);
-    }
-    return applyEdits(source, [...addBugs, ...bugsProperty, ...suppressedEdits]);
-  }
-  const body = `{ ${newFields.join(', ')} }`;
+/** A suppression is time-boxed: `until` is a date, not before `since`. */
+function assertTimeBoxed({ since, until }) {
+  if (!until) throw new SpecEditError('A suppression needs an end date (until): the date its bug should be fixed by.');
+  if (!DATE.test(until) || Number.isNaN(Date.parse(until))) throw new SpecEditError(`The end date must be YYYY-MM-DD, not "${until}".`);
+  if (since && until < since) throw new SpecEditError(`The end date ${until} is before the start date ${since}.`);
+}
+
+/** A suppression points at a bug: the given ids, or the `bugs` the test's req already has. */
+function assertHasBugs(object, bugs) {
+  const hasBugs = object?.properties.some((property) => keyOf(property) === 'bugs');
+  if (bugs.length === 0 && !hasBugs) throw new SpecEditError(NEEDS_BUG);
+}
+
+/** Edits to a req object literal the test already has: the missing bug ids, and `suppressed` added or replaced. */
+function updateExistingReq(source, object, fields, bugs) {
+  const { needed, edits: addBugs } = bugEdits(object, bugs);
+  const suppressedEdits = upsertProperty(source, object, 'suppressed', suppressedText(fields));
+  const bugsProperty = needed.length ? upsertProperty(source, object, 'bugs', `bugs: [${needed.map(quote).join(', ')}]`) : [];
+  // Both inserts may land after the same last property; join them into one edit so their order is fixed.
+  const sameSpot = bugsProperty[0]?.start === suppressedEdits[0].start && bugsProperty[0]?.end === suppressedEdits[0].end;
+  if (sameSpot) return applyEdits(source, [...addBugs, { ...suppressedEdits[0], text: bugsProperty[0].text + suppressedEdits[0].text }]);
+  return applyEdits(source, [...addBugs, ...bugsProperty, ...suppressedEdits]);
+}
+
+/** Edits that give a test with no req object literal a new one. */
+function addNewReq({ source, ast, call, found, target, body, style }) {
   if (found?.call) return applyEdits(source, [{ start: found.call.range[0], end: found.call.range[1], text: `req(${body})` }]);
   if (found?.config) return applyEdits(source, [{ start: found.config.range[0] + 1, end: found.config.range[0] + 1, text: ` req: ${body},` }]);
   const callback = call.arguments[1];
   if (!callback) throw new SpecEditError(`The test "${target.it}" has no body to suppress.`);
   if (style === 'call') return applyEdits(source, [...importReqEdit(ast), { start: callback.range[0], end: callback.range[0], text: `req(${body}), ` }]);
   return applyEdits(source, [{ start: callback.range[0], end: callback.range[0], text: `{ req: ${body} }, ` }]);
+}
+
+/**
+ * Suppress a test: add or replace `suppressed` in its req and add the bug ids to its `bugs`. A suppression is
+ * time-boxed, so `until` is required.
+ * @param {string} source The spec's text.
+ * @param {{ file: string, context: string|string[], it: string }} target
+ * @param {{ since: string, until: string, reason?: string, bugs: string[] }} fields
+ * @returns {string} The changed text.
+ */
+function setSuppression(source, target, fields, style = REQ_STYLE) {
+  assertTimeBoxed(fields);
+  const bugs = (fields.bugs || []).filter(Boolean);
+  const ast = parse(source);
+  const call = locateTest(ast, target);
+  const found = reqObject(call);
+  const object = found?.object || null;
+  assertHasBugs(object, bugs);
+  if (object) return updateExistingReq(source, object, fields, bugs);
+  const body = `{ bugs: [${bugs.map(quote).join(', ')}], ${suppressedText(fields)} }`;
+  return addNewReq({ source, ast, call, found, target, body, style });
 }
 
 /** Edits that remove one property from an object literal with its separating comma. */
@@ -281,9 +310,13 @@ function extendSuppression(source, target, until) {
 // Disk
 // ---------------------------------------------------------------------------
 
-/** Resolve a spec path from the ledger or the model to a file inside the workspace, refusing anything else. */
+/**
+ * Resolve a spec path from the ledger or the model to a file inside the workspace, refusing anything else. A path
+ * with a leading slash is read from the workspace root: Mochawesome records specs as `/cypress/...`.
+ */
 function specPath(file, cwd = WORKSPACE) {
-  const resolved = path.resolve(cwd, file);
+  const relative = String(file).replace(/^[/\\]+/, '');
+  const resolved = path.resolve(cwd, relative);
   if (!resolved.startsWith(cwd + path.sep) || !resolved.endsWith('.spec.js')) throw new SpecEditError(`Not a spec file in this repository: ${file}`);
   return resolved;
 }

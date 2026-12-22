@@ -54,13 +54,18 @@ const rootOf = (cwd) => path.join(cwd, LAYOUT.root);
 const stamp = (date) =>
   date
     .toISOString()
-    .replace(/[-:]/g, '')
+    .replaceAll(/[-:]/g, '')
     .replace(/\.\d+Z$/, 'Z');
-const slug = (value) =>
-  String(value || '')
-    .replace(/[^\w.-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 40);
+/** Trim leading and trailing '-' by index, in linear time. */
+function trimDashes(text) {
+  let start = 0;
+  let end = text.length;
+  while (start < end && text[start] === '-') start += 1;
+  while (end > start && text[end - 1] === '-') end -= 1;
+  return text.slice(start, end);
+}
+
+const slug = (value) => trimDashes(String(value || '').replaceAll(/[^\w.-]+/g, '-')).slice(0, 40);
 
 /** Files under `entry` (a file or a folder) changed at or after `since`. */
 function changedFiles(entry, since) {

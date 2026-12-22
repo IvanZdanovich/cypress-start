@@ -21,10 +21,6 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const TOP_LEVEL = new Set(fs.readdirSync(ROOT).filter((name) => !name.startsWith('.') || name === '.claude' || name === '.github'));
 const PLACEHOLDER = /[<>*{}[\]]|\.\.\./;
-// Files and npm scripts that migration notes still name after they are gone: the old flaky-suppressions.json, and the
-// migration script that removes itself once it has run. Temporary, removed with the migration they describe.
-const RETIRED = ['scripts/flaky-suppressions.json', 'scripts/flaky-suppressions.schema.json', 'scripts/migrate-flaky-suppressions.js'];
-const RETIRED_SCRIPTS = ['report:flaky:migrate'];
 // Locations created on demand (by an authoring skill), by a run (reports), or by a generator (git-ignored key unions);
 // a fresh checkout does not have them yet.
 const CREATED_ON_DEMAND = ['.claude/agents/', 'reports/', 'cypress/reports/', 'cypress/sensitive-data/', 'cypress/localization/l10n.json', 'cypress/colours/colours.json', 'cypress/support/l10n.d.ts', 'cypress/support/colours.d.ts'];
@@ -36,7 +32,7 @@ function markdownFiles() {
 }
 
 function stripFences(text) {
-  return text.replace(/```[\s\S]*?```/g, (block) => block.replace(/[^\n]/g, ' '));
+  return text.replaceAll(/```[\s\S]*?```/g, (block) => block.replaceAll(/[^\n]/g, ' '));
 }
 
 function lineOf(text, index) {
@@ -74,16 +70,50 @@ const LINT_RULE_IDS = lintRuleIds();
 function looksLikeRepoPath(token) {
   if (PLACEHOLDER.test(token) || /\s/.test(token) || token.startsWith('http') || LINT_RULE_IDS.has(token)) return false;
   if (CREATED_ON_DEMAND.some((dir) => token.startsWith(dir))) return false;
-  if (RETIRED.includes(token)) return false;
   const first = token.replace(/^\.\//, '').split('/')[0];
   if (!token.includes('/')) return TOP_LEVEL.has(first) && /\.\w+$/.test(first);
   return TOP_LEVEL.has(first);
 }
 
+/** The quoted list items (`- 'playwright/**'`) of a file's YAML frontmatter, read line by line in linear time. */
 function frontmatterGlobs(text) {
-  const frontmatter = text.match(/^---\n([\s\S]*?)\n---/);
-  if (!frontmatter) return [];
-  return [...frontmatter[1].matchAll(/^\s*-\s*'([^']+)'/gm)].map((match) => match[1]);
+  if (!text.startsWith('---\n')) return [];
+  const end = text.indexOf('\n---', 3);
+  if (end === -1) return [];
+  return text
+    .slice(4, end)
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith('-'))
+    .map((line) => line.slice(1).trim())
+    .filter((item) => item.startsWith("'") && item.indexOf("'", 1) > 1)
+    .map((item) => item.slice(1, item.indexOf("'", 1)));
+}
+
+/** Every `npm run <script>` names a script in package.json, or one retired on purpose. */
+function checkScripts(text, scripts, report) {
+  for (const match of text.matchAll(/npm run ([\w:-]+)/g)) {
+    if (!scripts.has(match[1])) report(match.index, `npm script "${match[1]}" is not defined in package.json`);
+  }
+}
+
+/** Every backticked repo path outside fenced examples exists, and every command-shaped name is a real command. */
+function checkTokens(prose, commands, report) {
+  for (const match of prose.matchAll(/`([^`\n]+)`/g)) {
+    const token = match[1].trim().replace(/:\d+(:\d+)?$/, '');
+    if (looksLikeRepoPath(token) && !fs.existsSync(path.join(ROOT, token))) report(match.index, `path "${token}" does not exist`);
+    if (PLACEHOLDER.test(token)) continue;
+    for (const ident of token.matchAll(/\b([a-z][a-zA-Z0-9]*__[a-zA-Z0-9]+(?:__[A-Z]+)?)\b/g)) {
+      if (!commands.has(ident[1])) report(match.index, `command "${ident[1]}" is not a Cypress command or an export under cypress/`);
+    }
+  }
+}
+
+function checkRuleGlobs(text, report) {
+  // A rule may list globs for files that appear later (such as disabled *.spec.skip.js specs); it is broken only
+  // when no glob in its list matches a file, because then it never loads.
+  const patterns = frontmatterGlobs(text).filter((pattern) => !CREATED_ON_DEMAND.some((dir) => pattern.startsWith(dir)));
+  if (patterns.length > 0 && patterns.every((pattern) => glob(pattern).length === 0)) report(0, `no paths glob matches a file: ${patterns.join(', ')}`);
 }
 
 function main() {
@@ -93,26 +123,10 @@ function main() {
 
   for (const file of markdownFiles()) {
     const text = fs.readFileSync(path.join(ROOT, file), 'utf8');
-    const prose = stripFences(text);
     const report = (index, message) => problems.push(`${file}:${lineOf(text, index)}  ${message}`);
-
-    for (const match of text.matchAll(/npm run ([\w:-]+)/g)) {
-      if (!scripts.has(match[1]) && !RETIRED_SCRIPTS.includes(match[1])) report(match.index, `npm script "${match[1]}" is not defined in package.json`);
-    }
-    for (const match of prose.matchAll(/`([^`\n]+)`/g)) {
-      const token = match[1].trim().replace(/:\d+(:\d+)?$/, '');
-      if (looksLikeRepoPath(token) && !fs.existsSync(path.join(ROOT, token))) report(match.index, `path "${token}" does not exist`);
-      if (PLACEHOLDER.test(token)) continue;
-      for (const ident of token.matchAll(/\b([a-z][a-zA-Z0-9]*__[a-zA-Z0-9]+(?:__[A-Z]+)?)\b/g)) {
-        if (!commands.has(ident[1])) report(match.index, `command "${ident[1]}" is not a Cypress command or an export under cypress/`);
-      }
-    }
-    if (file.startsWith('.claude/rules/')) {
-      // A rule may list globs for files that appear later (such as disabled *.spec.skip.js specs); it is broken only
-      // when no glob in its list matches a file, because then it never loads.
-      const patterns = frontmatterGlobs(text).filter((pattern) => !CREATED_ON_DEMAND.some((dir) => pattern.startsWith(dir)));
-      if (patterns.length > 0 && patterns.every((pattern) => glob(pattern).length === 0)) report(0, `no paths glob matches a file: ${patterns.join(', ')}`);
-    }
+    checkScripts(text, scripts, report);
+    checkTokens(stripFences(text), commands, report);
+    if (file.startsWith('.claude/rules/')) checkRuleGlobs(text, report);
   }
 
   if (problems.length > 0) {

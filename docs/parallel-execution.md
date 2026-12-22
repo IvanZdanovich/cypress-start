@@ -160,7 +160,7 @@ are weighed with the `custom` per-test cost.
   `cypress/integration/**/*.spec.js`.
 - **`BROWSER`** — browser passed to `cypress run`. Default `chrome`. The CI workflow offers `chrome` and `edge`.
 - **`WORKSPACE_ROOT`** — project root directory. Default `process.cwd()`, e.g. `/e2e` in Docker.
-- **`CI`** — when `true`, the runner starts one Xvfb display per stream. The Docker image sets it.
+- **`CI`** — when `true`, the runner starts one Xvfb display per stream. The Docker image and the CI workflow set it.
 - **`SPEC_OVERHEAD_SECONDS`** — estimated fixed cost of one spec file. Default `3`.
 - **`SECONDS_PER_TEST`** — JSON object of estimated seconds per `it` block, by type. Keys you leave out keep their
   defaults; unknown keys and negative values are ignored with a warning. Example: `{"e2eUi":1.2}`.

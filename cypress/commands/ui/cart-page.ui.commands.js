@@ -27,7 +27,7 @@ Cypress.Commands.add('cartPage__validateChosenProductTitles', (chosenProducts, b
       .then((title) => {
         if (title === buggyProductData.wrongTitle) return;
         const found = chosenProducts.find((p) => p && p.title === title);
-        expect(found, `Product "${title}" should be in chosen products`).to.not.eq(undefined);
+        expect(found, `Product "${title}" should be in chosen products`).to.be.an('object');
       });
   });
 });
