@@ -1,4 +1,4 @@
-FROM cypress/browsers:latest
+FROM cypress/browsers:26.15.1
 
 WORKDIR /e2e
 
