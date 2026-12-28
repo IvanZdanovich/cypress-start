@@ -56,9 +56,10 @@ const OPTIONAL_MODULES = {
   },
   parallelRunner: {
     name: 'Parallel Test Execution',
-    description: 'Script for running tests in parallel with custom configuration',
+    description: 'Script for running tests in parallel, with Cypress workers or its own streams',
     // The runner saves each whole run for the dashboard's Local runs tab through local-runs-lib.js.
-    files: ['scripts/parallel-cypress-runner.js', 'scripts/local-runs-lib.js', 'scripts/git-exec-lib.js', 'scripts/__tests__/parallel-runner.test.js'],
+    // It reads recorded spec durations through ledger-lib.js.
+    files: ['scripts/parallel-cypress-runner.js', 'scripts/local-runs-lib.js', 'scripts/ledger-lib.js', 'scripts/git-exec-lib.js', 'scripts/__tests__/parallel-runner.test.js'],
     scripts: { 'test:parallel': 'node scripts/parallel-cypress-runner.js', 'test:scripts': 'node --test scripts/__tests__' },
     // espree counts the `it` blocks in each spec file to balance chunks by estimated duration.
     devDependencies: ['glob', 'espree'],

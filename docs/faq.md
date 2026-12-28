@@ -502,7 +502,7 @@ Speed comes from:
 - Preconditions created through API commands rather than the UI, wherever the application has an API.
 - One random value instead of loops over test data.
 - No BDD mapping layer.
-- Parallel runs: `npm run test:parallel` runs spec files in streams, set by `PARALLEL_STREAMS` (default 3).
+- Parallel runs: `npm run test:parallel` runs up to `PARALLEL_STREAMS` spec files at once (default 3).
 
 ## 15. Why avoid test management tools?
 

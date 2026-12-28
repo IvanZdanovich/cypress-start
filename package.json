@@ -1,6 +1,6 @@
 {
   "name": "cypress-start",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "description": "Cypress + JavaScript test automation starter built on the Constraints → Examples → Specs approach, with a create-cypress-start CLI",
   "repository": {
     "type": "git",
@@ -99,7 +99,7 @@
     "@eslint/js": "^10.0.1",
     "@types/node": "^26.6.12",
     "cross-env": "^10.1.0",
-    "cypress": "^16.6.0",
+    "cypress": "^16.7.0",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-chai-friendly": "^1.2.1",

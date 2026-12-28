@@ -85,6 +85,11 @@ function setupScreenshotOrdering(on, config) {
   });
 }
 
+// With SHARD=2/4 the machine's index goes into its report names, so reports of all machines fit in one folder: two specs
+// that share a name before the first dot get the same report name when they run on different machines.
+const [shardIndex] = (process.env.SHARD || '').split('/');
+const shardSuffix = shardIndex ? `-shard-${shardIndex}` : '';
+
 // Tests that needed more than one attempt, one JSON file per spec. mochawesome reports a test that passed on a retry
 // as a plain pass, so this is the only record that it failed first; collect-test-results.js reads it into the ledger.
 const RETRIES_DIR = 'cypress/reports/retries';
@@ -139,7 +144,6 @@ const baseConfig = {
     video: false,
     videosFolder: './cypress/reports/videos',
     screenshotsFolder: './cypress/reports/screenshots',
-    allowCypressEnv: false,
     viewportWidth: 1600,
     viewportHeight: 1200,
     modifyObstructiveCode: false,
@@ -158,7 +162,7 @@ const baseConfig = {
     reporter: 'mochawesome',
     reporterOptions: {
       reportDir: 'cypress/reports/separate-reports',
-      reportFilename: '[status]_[datetime]-[name]-report',
+      reportFilename: `[status]_[datetime]-[name]-report${shardSuffix}`,
       overwrite: false,
       json: true,
       html: false,
@@ -182,7 +186,7 @@ function getSpecPattern(customSpec) {
     return customSpec;
   }
 
-  return ['cypress/integration/ui/**/*.ui.spec.js', 'cypress/integration/api/**/*.api.spec.js', 'cypress/e2e/**/*.ui.spec.js'];
+  return ['cypress/integration/ui/**/*.ui.spec.js', 'cypress/integration/api/**/*.api.spec.js', 'cypress/e2e/**/*.api.spec.js', 'cypress/e2e/**/*.ui.spec.js'];
 }
 
 module.exports = {

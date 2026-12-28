@@ -1,47 +1,67 @@
 # Parallel execution
 
-Use this page to run the Cypress suite in parallel streams, locally or in Docker. `npm run test:parallel` runs
-`scripts/parallel-cypress-runner.js`, which splits spec files into chunks of near-equal estimated duration, runs up to
-`PARALLEL_STREAMS` chunks at once (default 3), and prints each stream's buffered output in order when all streams finish.
-Each spec file's duration is estimated from its number of `it` blocks and its test type; see
-[Chunk balancing](#chunk-balancing).
+Use this page to run the Cypress suite in parallel, on one machine or split across several CI machines. `npm run test:parallel` runs
+`scripts/parallel-cypress-runner.js`, which estimates how long each spec file takes and runs up to `PARALLEL_STREAMS`
+at once (default 3).
+
+## Parallel engines
+
+`PARALLEL_ENGINE` chooses what runs the specs:
+
+- **`native`** — one `cypress run --workers`, which needs Cypress 16.7.0 or later but not Cypress Cloud. Each worker (a
+  Cypress process) takes the next spec when it finishes one. The runner passes the specs heaviest first, so a long spec
+  does not start last. Each spec's output appears when that spec finishes.
+- **`cypress-start`** — one `cypress run` per stream, each with a fixed chunk of specs of near-equal estimated duration.
+  Output appears stream by stream after all streams finish. Choose it for `CHUNK_STRATEGY=domain` or an older Cypress.
+
+```bash
+PARALLEL_ENGINE=cypress-start npm run test:parallel
+```
+
+If you leave `PARALLEL_ENGINE` empty, the runner uses `native`, except in two cases where it uses `cypress-start`:
+
+- `CHUNK_STRATEGY=domain` is set.
+- The installed Cypress is older than 16.7.0. The runner prints a warning.
+
+If you set `PARALLEL_ENGINE=native` with an older Cypress, or an unknown engine, the runner stops with exit code 1.
+
+With the `native` engine, `setupNodeEvents` runs in every worker, so a variable set there is not shared between workers.
+`before:run` and `after:run` fire once. See the
+[Cypress parallelization guide](https://docs.cypress.io/app/guides/parallelization).
+
+## Several CI machines
+
+`SHARD=index/total` makes a machine run one share of the specs. It works with both engines and needs no Cypress Cloud.
+Start each machine with its own index, counted from 1:
+
+```bash
+SHARD=1/2 npm run test:parallel   # first machine
+SHARD=2/2 npm run test:parallel   # second machine
+```
+
+The runner balances the shares by [estimates from the test count](#estimates-from-the-test-count), where Cypress's own
+`--shard` counts files. It does not use recorded durations for this split. Each machine computes the split alone, and two
+machines that read different ledgers could both leave out the same spec. Give every machine the same `SPEC_PATTERN`,
+`SPEC_OVERHEAD_SECONDS`, and `SECONDS_PER_TEST`.
+
+- A machine without specs passes. This happens when there are more machines than spec files.
+- Pre-setup specs run on every machine.
+- Report names end in `-shard-<index>`, so you can copy the reports of all machines into one folder.
+
+In GitHub Actions, set the `machines` input of the weekly workflow. Its `collect-results` job merges the results, then
+records one ledger entry and builds the sign-off report. In another CI system, run `scripts/collect-test-results.js`
+once, after merging. If each machine runs it with the same run id, the ledger keeps only the first machine's results.
+
+Each machine adds its own startup time. Add machines when the tests take much longer than that startup.
 
 ## Execution Flow
 
-```
-1. Pre-setup phase (sequential, optional)
-   └─ Runs specs matching PRE_SETUP_PATTERN; skipped when the pattern is empty (default)
-
-2. Discovery phase
-   └─ Find all spec files matching SPEC_PATTERN or the default domain patterns
-   └─ Filter out pre-setup files (already executed)
-
-3. Weighing phase
-   └─ Count the `it` blocks in each spec file and classify its type
-   └─ Estimate its duration: spec overhead + tests × seconds per test of its type
-
-4. Chunking Phase (based on CHUNK_STRATEGY), balanced by estimated duration
-
-   A. Unified Strategy (default):
-      └─ Combine all discovered tests (mixed domains)
-      └─ Pack into N chunks: heaviest file first, each into the lightest chunk
-
-   B. Domain-Separated Strategy:
-      └─ Pack each domain independently into chunks
-      └─ Keeps domain tests isolated; queues the longest chunks first
-
-5. Parallel Execution Phase (Buffered Output)
-   ├─ Stream 1 → test chunk
-   ├─ Stream 2 → test chunk
-   ├─ Stream 3 → test chunk
-   └─ (up to PARALLEL_STREAMS concurrent)
-
-6. Sequential Output Display
-   └─ Show each stream's complete output in order
-
-7. Execution Summary
-   └─ Duration, pass/fail stats
-```
+1. **Pre-setup** (optional): runs the specs matching `PRE_SETUP_PATTERN`; skipped when the pattern is empty (default).
+2. **Discovery**: finds the spec files matching `SPEC_PATTERN`, or the default domain patterns.
+3. **Sharding** (optional): keeps this machine's share of the specs when `SHARD` is set.
+4. **Weighing**: estimates each spec's duration from recorded runs, or from its number of `it` blocks and its type.
+5. **Execution**: `native` orders the specs heaviest first; `cypress-start` packs them into chunks by `CHUNK_STRATEGY`.
+6. **Summary**: prints the result and sets the [exit code](#exit-codes).
 
 ## Usage
 
@@ -59,7 +79,7 @@ npm run test:parallel
 PARALLEL_STREAMS=6 npm run test:parallel
 ```
 
-**Domain-separated chunking:**
+**Domain-separated chunking (uses the `cypress-start` engine):**
 
 ```bash
 CHUNK_STRATEGY=domain npm run test:parallel
@@ -77,7 +97,7 @@ SPEC_PATTERN="cypress/integration/api/**/*.spec.js" npm run test:parallel
 PARALLEL_STREAMS=4 CHUNK_STRATEGY=domain npm run test:parallel
 ```
 
-**Preview the chunk plan without running Cypress:**
+**Preview the spec order or chunk plan without running Cypress:**
 
 ```bash
 DRY_RUN=true PARALLEL_STREAMS=4 npm run test:parallel
@@ -154,17 +174,22 @@ are weighed with the `custom` per-test cost.
 
 ### Environment Variables
 
-- **`PARALLEL_STREAMS`** — number of parallel execution streams. Default `3`, e.g. `6`.
-- **`CHUNK_STRATEGY`** — chunking strategy, `unified` or `domain`. Default `unified`.
+- **`PARALLEL_ENGINE`** — `native` or `cypress-start`. Empty by default; see [Parallel engines](#parallel-engines).
+- **`PARALLEL_STREAMS`** — number of specs that run at once: streams, or workers with `native`. Default `3`, e.g. `6`.
+- **`SHARD`** — share of the specs this machine runs, e.g. `2/4`. Empty by default, which runs all specs; see
+  [Several CI machines](#several-ci-machines).
+- **`CHUNK_STRATEGY`** — chunking strategy of the `cypress-start` engine, `unified` or `domain`. Default `unified`.
 - **`SPEC_PATTERN`** — custom glob pattern for test discovery. Default all domains, e.g.
   `cypress/integration/**/*.spec.js`.
 - **`BROWSER`** — browser passed to `cypress run`. Default `chrome`. The CI workflow offers `chrome` and `edge`.
 - **`WORKSPACE_ROOT`** — project root directory. Default `process.cwd()`, e.g. `/e2e` in Docker.
-- **`CI`** — when `true`, the runner starts one Xvfb display per stream. The Docker image and the CI workflow set it.
+- **`CI`** — when `true` on Linux, the `cypress-start` engine starts one Xvfb display (a virtual screen) per stream, and the runner
+  fetches the ledger before reading durations. The Docker image and the CI workflow set it.
 - **`SPEC_OVERHEAD_SECONDS`** — estimated fixed cost of one spec file. Default `3`.
 - **`SECONDS_PER_TEST`** — JSON object of estimated seconds per `it` block, by type. Keys you leave out keep their
-  defaults; unknown keys and negative values are ignored with a warning. Example: `{"e2eUi":1.2}`.
-- **`DRY_RUN`** — when `true`, prints the chunk plan and exits without starting Cypress.
+  defaults; unknown keys and negative values are ignored with a warning. Example: `{"e2eUi":1.2}`. When it is set, the
+  runner ignores [recorded durations](#recorded-durations).
+- **`DRY_RUN`** — when `true`, prints the spec order or chunk plan and exits without starting Cypress.
 
 To run setup specs before the parallel phase, set `PRE_SETUP_PATTERN` at the top of
 `scripts/parallel-cypress-runner.js` to their glob. If a pre-setup spec fails, the runner stops before the parallel
@@ -200,7 +225,18 @@ phase.
 ### 3. Chunk balancing
 
 Round-robin by file count balances poorly: an 8-test e2e spec and a 60-test integration UI spec can take the same time.
-The runner instead estimates each spec file's duration and packs chunks so their totals are close.
+The runner instead estimates each spec file's duration. The `cypress-start` engine packs chunks so their totals are close;
+the `native` engine starts the heaviest specs first.
+
+#### Recorded durations
+
+CI records how long each spec ran in the [test-run ledger](flaky-test-analysis.md). The estimate is
+`SPEC_OVERHEAD_SECONDS` plus the median of the spec's latest five recorded durations. A local run reads the copy of the
+ledger that git fetched last; to update it, run `git fetch origin test-results`.
+
+#### Estimates from the test count
+
+The runner uses this estimate for a spec without a recorded duration, such as a new one.
 
 **Estimated cost of a spec file** = `SPEC_OVERHEAD_SECONDS` + number of `it` blocks × seconds per test of its type.
 
@@ -227,7 +263,7 @@ files are grouped by type, then sorted by path.
 
 ### 4. Chunking Strategies
 
-The runner supports two chunking strategies controlled by `CHUNK_STRATEGY`:
+These strategies apply to the `cypress-start` engine only. It supports two chunking strategies controlled by `CHUNK_STRATEGY`:
 
 #### A. Unified Strategy (default: `CHUNK_STRATEGY=unified`)
 
@@ -290,12 +326,11 @@ concurrently. Remaining tasks queue, longest estimated first, and execute as str
 
 ### 5. Parallel Execution
 
-- Executes up to PARALLEL_STREAMS chunks concurrently
-- Buffers output from each stream (prevents interleaving)
-- Each stream uses unique Xvfb display number (:99, :100, :101, etc.)
-- Stream-specific artifact folders prevent overwrites
+- Runs up to `PARALLEL_STREAMS` specs (`native`) or chunks (`cypress-start`) at once
+- `cypress-start` buffers each stream's output, and in CI gives each stream its own Xvfb display
+- All streams write to the same report and screenshot folders; each spec gets its own files
 
-### 6. Sequential Output Display
+### 6. Sequential Output Display (`cypress-start`)
 
 - After all streams complete, displays buffered output
 - Each stream's output shown completely and separately
@@ -304,9 +339,11 @@ concurrently. Remaining tasks queue, longest estimated first, and execute as str
 ## Exit Codes
 
 - **`0`** — all tests passed.
-- **`1`** — pre-setup tests failed, or one or more parallel tasks failed.
+- **`1`** — a test failed, a pre-setup test failed, or the runner could not start with the given settings.
 
-The execution summary counts at the **spec-file level** (parsed from Cypress's `N of M failed` line), matching the
+Cypress itself exits with the number of failed tests; the runner returns `1` with either engine.
+
+With `cypress-start`, the execution summary counts at the **spec-file level** (parsed from Cypress's `N of M failed` line), matching the
 flaky-test analysis. Task (stream) failures are shown alongside for context.
 
 ## Troubleshooting
@@ -317,8 +354,7 @@ flaky-test analysis. Task (stream) failures are shown alongside for context.
 
 **Cause:** `PRE_SETUP_PATTERN` points to a file that does not exist.
 
-**Solution:** Fix the glob, or set `PRE_SETUP_PATTERN` back to `''` to skip the phase. The runner unsets `SPEC_PATTERN`
-for every stream, so a custom `SPEC_PATTERN` never overrides the pre-setup pattern.
+**Solution:** Fix the glob, or set `PRE_SETUP_PATTERN` back to `''` to skip the phase.
 
 ### Tests Failing in Parallel but Not Sequential
 
@@ -343,16 +379,15 @@ for every stream, so a custom `SPEC_PATTERN` never overrides the pre-setup patte
 
 ### Output Not Displaying
 
-**Cause:** Stream buffering issue.
+**Cause:** The `cypress-start` engine prints each stream's output after all streams finish.
 
-**Solution:** Check that `stdio: 'pipe'` is properly configured for buffered streams in the runner script.
+**Solution:** Wait for the run to end, or use `PARALLEL_ENGINE=native`, which prints each spec when it finishes.
 
 ### Streams Finish at Very Different Times
 
-**Cause:** The cost model does not match your suite, for example e2e tests that are much slower than the default
-estimate.
+**Cause:** The `cypress-start` engine fixes its chunks before the run, and the estimates do not match your suite.
 
-**Solution:** Compare each stream's `Duration` with its estimate in the plan, recalibrate `SECONDS_PER_TEST` (see
+**Solution:** Use `PARALLEL_ENGINE=native`, where a free worker takes the next spec. To stay on `cypress-start`, compare each stream's `Duration` with its estimate in the plan, recalibrate `SECONDS_PER_TEST` (see
 [Chunk balancing](#chunk-balancing)), and check the new plan with `DRY_RUN=true`.
 
 ## Best Practices
@@ -361,4 +396,3 @@ estimate.
 - **Keep tests independent** — no shared state or dependencies
 - **Use unique test data** — random names/IDs prevent conflicts
 - **Monitor resource usage** — optimize stream count based on metrics
-- **Check stream-specific artifacts** — each stream has its own folders

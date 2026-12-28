@@ -1,0 +1,115 @@
+name: Parallel Runner Tests
+
+# Runs both parallel engines on two generated specs, so a Cypress update or a runner change cannot break the engine that
+# the weekly run does not use. Path-filtered: other changes never trigger it.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/parallel-cypress-runner.js'
+      - 'config/**'
+      - 'package-lock.json'
+      - '.github/workflows/parallel-runner-tests.yml'
+  pull_request:
+    paths:
+      - 'scripts/parallel-cypress-runner.js'
+      - 'config/**'
+      - 'package-lock.json'
+      - '.github/workflows/parallel-runner-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  engines:
+    runs-on: ubuntu-latest
+    # Keep the tag equal to the cypress version in package-lock.json, as in weekly-cypress-tests.yml.
+    container: cypress/included:16.7.0
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [native, cypress-start]
+    env:
+      CI: 'true'
+      PARALLEL_ENGINE: ${{ matrix.engine }}
+      PARALLEL_STREAMS: '2'
+      # Outside the default spec folders, so the custom SPEC_PATTERN path is covered too.
+      SPEC_PATTERN: 'cypress/runner-check/*.spec.js'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate locale and theme files
+        run: npm run pretest
+
+      - name: Generate two specs
+        run: |
+          mkdir -p cypress/runner-check
+          for name in a b; do
+            echo "it('passes in $name', () => { expect(true).to.equal(true); });" > "cypress/runner-check/$name.spec.js"
+          done
+
+      - name: Run both specs in parallel
+        run: npm run test:parallel
+
+      - name: Check that both specs were reported
+        run: test "$(ls cypress/reports/separate-reports/*.json | wc -l)" -eq 2
+
+      - name: Run the specs as two machines would
+        run: |
+          rm -rf cypress/reports/separate-reports
+          SHARD=1/2 npm run test:parallel
+          SHARD=2/2 npm run test:parallel
+
+      - name: Check that each machine reported one spec
+        run: |
+          test "$(ls cypress/reports/separate-reports/*-shard-1*.json | wc -l)" -eq 1
+          test "$(ls cypress/reports/separate-reports/*-shard-2*.json | wc -l)" -eq 1
+
+  windows:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [native, cypress-start]
+    defaults:
+      run:
+        shell: bash
+    env:
+      PARALLEL_ENGINE: ${{ matrix.engine }}
+      PARALLEL_STREAMS: '2'
+      SPEC_PATTERN: 'cypress/runner-check/*.spec.js'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '>=26.15.1'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate locale and theme files
+        run: npm run pretest
+
+      - name: Generate two specs
+        run: |
+          mkdir -p cypress/runner-check
+          for name in a b; do
+            echo "it('passes in $name', () => { expect(true).to.equal(true); });" > "cypress/runner-check/$name.spec.js"
+          done
+
+      - name: Run both specs in parallel
+        run: npm run test:parallel
+
+      - name: Check that both specs were reported
+        run: test "$(ls cypress/reports/separate-reports/*.json | wc -l)" -eq 2
