@@ -1,4 +1,4 @@
-# Technique and oracle by kind of rule
+# Test technique for each kind of business rule
 
 Measured on a project-management app with 40 planted business-rule defects, 14 correct look-alike behaviours, and 3 ambiguous rules,
 through the Playwright 1.65.2 request API and a Cypress 16.5.1 port.

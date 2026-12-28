@@ -15,7 +15,7 @@ FLOW: FRAME → PROBE → [WALK] → VERIFY → RANK → TRACE
 FRAME — Frame the work as key tasks, their users, and the pages and steps of each task.
 Done when each task lists its steps, the build, the runner and browser versions, and the viewport. If you test pages instead of tasks, findings cannot name what they block.
 
-PROBE — Probe each task with the state and flow classes in `references/probe-classes.md`, forcing each state from outside.
+PROBE — Probe each task with the state and flow classes in `references/interface-state-and-user-flow-probe-classes.md`, forcing each state from outside.
 Done when every class ran on each task, or the report says why it could not. If you only click the happy path, back, refresh, slow, failed, and double-submit defects stay hidden.
 
 WALK — Walk each task three times with an agent or a person, judging what the probes cannot.
@@ -28,53 +28,76 @@ RANK — Rank findings by the blocked task and journey, then rate them 0 to 4 wi
 Done when every finding has a rank and a rating. If you rank by rating alone, rater disagreement moves findings between fix-now and later.
 
 TRACE — Trace each confirmed finding into a spec through the Constraints → Examples → Specs layers.
-Done when the rule's limit sits in `cypress/constants/{api,ui}/` and the failing case is a named instance in the spec's examples file. The spec title states the requirement, with the bug in `req({ bugs })`. A finding that cannot be automated is a skipped spec whose `req()` note names why. If you stop at the report, the fix can regress unseen and the sign-off report never lists the check.
+Done when the rule's limit sits in `cypress/constants/{api,ui}/` and the failing case is a named instance in the spec's examples file. The spec title states the requirement, with the bug in `req.bugs`. A finding that cannot be automated is a skipped spec whose `req.note` says why. If you stop at the report, the fix can regress unseen.
 
 # Reasoning Principles
 
-SCRIPT_STATE_AND_FLOW_CHECKS — Script every state-and-flow check in the browser runner the project already uses.
-On a shop with 40 planted defects, 21 generic probes found all 31 that a script can detect, in Playwright and in Cypress. They flagged none of 12 correct look-alike features. Nine agent reviews together missed six of the 31. If you rely on a review alone, back, refresh, double submit, and slow submits go unseen. The cost is about two minutes per full run.
+EVERY_STATE_AND_FLOW_CHECK_SCRIPTED_IN_BROWSER_RUNNER — Cypress and Playwright did equally well in the test below.
+Wrong: rely on a review alone. Back, refresh, double submit, and slow submits go unseen.
+Check: each state and flow class has a script.
+Why: on a shop with 40 planted defects, 21 generic probes found all 31 that a script can detect and flagged none of 12 correct look-alike features. Nine agent reviews together missed six of the 31. A full run took about two minutes.
 
-DETECT_FEEDBACK_INSIDE_PAGE — Detect feedback timing with an observer installed in the page before the action.
-Reading the page after a pending form submission missed a 3 s submit with no feedback. A MutationObserver (a browser API that reports page changes) installed through `cy.document()`, with its flag kept in the spec, found both planted cases. If you poll after the click, the slowest defects pass. The cost is an observer per probe.
+FEEDBACK_TIMING_BY_MUTATIONOBSERVER_BEFORE_ACTION — Install the observer through `cy.document()` before the click, and keep its flag in the spec.
+Wrong: poll after the click. The slowest defects pass.
+Check: no probe reads the page only after the click.
+Why: reading the page after a pending form submission missed a 3 s submit with no feedback. The observer found both planted cases.
 
-CLICK_TWICE_WITH_REAL_EVENTS — Click twice 300 ms apart with real mouse or native events, and count the write requests.
-`locator.click`, `dblclick`, and `cy.click` wait out the pending navigation, so the first probe saw one POST. `page.mouse.click` twice found both planted duplicates. If you double-click through the locator, duplicate orders pass. The cost is a request counter.
+DOUBLE_SUBMIT_BY_TWO_PAGE_MOUSE_CLICKS_300MS_APART — Use real mouse or native events, and count the write requests.
+Wrong: use `locator.click`, `dblclick`, or `cy.click`. They wait out the pending navigation, so duplicate orders pass.
+Check: double-submit probes count write requests after two real clicks.
+Why: the first probe saw one POST. `page.mouse.click` twice found both planted duplicates.
 
-WAIT_FOR_WRITE_RESPONSE — Wait for the write request's response before timing an action.
-The first quantity probe waited for its own typed value and timed by luck. If you wait for the input, timing checks pass at random. Following this costs nothing.
+ACTION_TIMED_AFTER_WRITE_RESPONSE_NOT_TYPED_VALUE — Wait for the write request's response first.
+Wrong: wait for the input. Timing checks pass at random.
+Check: each timing starts after a response.
 
-DRIVE_BROWSER_IN_WALKS — Drive the browser through each task in an agent walk, and give any HTTP call a cookie jar.
-Two of three agent runs told they had Playwright never started a browser and read pages with curl. All three reported a session artefact as a defect. If you only allow the browser, the agent reviews source instead. The cost is a longer, slower walk.
+AGENT_WALK_DRIVES_BROWSER_HTTP_CALLS_HAVE_COOKIE_JAR — Tell the agent to use the browser for every step, not only that it may.
+Wrong: only allow the browser. The agent reviews source instead.
+Check: each agent walk drove the browser through every task.
+Why: two of three agent runs told they had Playwright never started a browser and read pages with curl. All three reported a session artefact as a defect.
 
-GIVE_CODE_AND_APP_TOGETHER — Give a walkthrough the served code and the running app, and use screenshots only for layout and wording.
-Agent reviews given the served code found 22 to 23 of 40 planted defects, with no false findings. Reviews given only screenshots found 9 to 10, with 3 to 5 false findings per run. If you review from screenshots, correct features get flagged. The cost is that code shows no timing.
+WALKTHROUGH_GETS_CODE_AND_RUNNING_APP_NOT_SCREENSHOTS — Use screenshots only for layout and wording; code shows no timing.
+Wrong: review from screenshots. Correct features get flagged.
+Check: each walk had both.
+Why: agent reviews given the served code found 22 to 23 of 40 planted defects, with no false findings. Reviews given only screenshots found 9 to 10, with 3 to 5 false findings per run.
 
-KEEP_LEADS_APART — Keep new problems a walk finds apart from regression checks until a person confirms them.
-Beyond the 40 planted defects, agents reported 7 to 12 real problems per run, such as a coupon never applied to totals. If you turn leads into checks unconfirmed, a design choice becomes a failing test. The cost is a lead list to triage.
+WALK_FINDINGS_ARE_LEADS_UNTIL_A_PERSON_CONFIRMS — Keep them apart from regression checks.
+Wrong: turn leads into checks unconfirmed. A design choice becomes a failing test.
+Check: no unconfirmed lead became a check.
+Why: beyond the 40 planted defects, agents reported 7 to 12 real problems per run, such as a coupon never applied to totals.
 
-ACCEPT_UNDO_AS_CONFIRMATION — Accept an undo control shown after a destructive action as a valid alternative to a confirmation dialog.
-Undo protects the user as well as a dialog does, and costs less to use. Unguided agent reviews found a one-click account deletion in 9 of 9 runs. They also flagged a correct remove-with-undo design as a defect in 7 of 9. If you demand a dialog, correct designs reach the owner as defects. The cost is one probe that waits for the undo control.
+UNDO_AFTER_DESTRUCTIVE_ACTION_PASSES_LIKE_CONFIRMATION — Undo protects the user as well as a dialog does, and costs less to use.
+Wrong: demand a dialog. Correct designs reach the owner as defects.
+Check: the probe waits for an undo control before it reports a defect.
+Why: unguided agent reviews found a one-click account deletion in 9 of 9 runs. They also flagged a correct remove-with-undo design as a defect in 7 of 9.
 
-WALK_BACK_WITH_PAGE_LINKS — Walk back with the page's own links and reload at every step of a multi-step flow.
-Lost answers on back and a restart on refresh were found only by the probes. Browser back may restore form state from the cache. If you use browser back alone, the defect can hide. The cost is two probes per step.
+PAGE_BACK_LINK_AND_RELOAD_AT_EVERY_FLOW_STEP — Browser back may restore form state from the cache.
+Wrong: use browser back alone. The defect can hide.
+Check: each step has both probes.
 
-COMPARE_PRIMARY_ACTIONS_ONLY — Compare only the primary step action when checking label consistency across a journey.
-Comparing every first button flagged a coupon "Apply" against step "Continue" on the correct build. If you compare all buttons, the check raises false alarms. Following this costs nothing.
+LABEL_CONSISTENCY_ON_PRIMARY_STEP_ACTION_ONLY — A coupon "Apply" beside the step's "Continue" is correct.
+Wrong: compare all buttons. The check raises false alarms.
+Check: the check reads one button per step.
 
-IGNORE_APP_ERRORS_PER_TEST — Ignore the app's own uncaught errors only inside the Cypress error-state test, and record what Cypress cannot force.
-An unhandled rejection failed the Cypress error-state test, and a forced network error leaves `navigator.onLine` true. If you ignore errors globally, real failures pass. The cost is a note per probe Cypress cannot match.
+APP_ERRORS_IGNORED_ONLY_IN_CYPRESS_ERROR_STATE_TEST — An unhandled rejection fails that test; also record what Cypress cannot force.
+Wrong: ignore errors globally. Real failures pass.
+Check: no global handler ignores errors.
+Why: a forced network error leaves `navigator.onLine` true.
 
-SEND_UNDERSTANDING_TO_USERS — Send understanding and task completion to user testing, by default with five users per round.
-Neither probes nor agents measured whether people understand the flow. Two judgement defects were found by nothing. If you treat scripts and walks as enough, comprehension gaps ship. The cost is a study round per question.
+COMPREHENSION_GOES_TO_FIVE_USER_TEST — Neither probes nor agents measure whether people understand the flow.
+Wrong: treat scripts and walks as enough. Comprehension gaps ship.
+Check: each question about understanding names a study round.
+Why: two judgement defects were found by nothing.
 
-KEEP_LIMITS_IN_CONSTRAINTS — Keep every budget, limit, and expected rule value from a finding in a constraint, not as a literal in a spec or command.
-A constraint is the one place a reader and the sign-off report look for an agreed limit. If you copy a threshold into a spec, it drifts from the agreed limit and no requirement backs it. The cost is one import in every consumer.
+AUDIT_LIMIT_IN_CONSTRAINT_FILE_NOT_IN_SPEC_OR_COMMAND — Readers and the sign-off report look there for the agreed limit.
+Wrong: type a budget or rule value into the spec. It drifts, and no requirement backs it.
+Check: each limit from a finding is imported from `cypress/constants/`.
 
 # Output Shape
 
-SHAPE_UX_FINDING — Shape each UX finding with these fields.
-Each field lets the owner reproduce the finding and see what it blocks. If you leave out the check type, judgement findings get treated as regressions. The cost is longer findings.
+UX_FINDING_FIELDS — Each field lets the owner reproduce the finding and see what it blocks, as below.
+Wrong: leave out the check type. Judgement findings get treated as regressions.
+Check: every finding fills every field.
 
 ```text
 task and user blocked; page, step, and state
@@ -87,9 +110,8 @@ regression check that guards it, or the review or user-testing question
 
 # Validation
 
-PROBE_CHECK — Confirm every class in `references/probe-classes.md` ran on each key task or has a stated reason.
-CLICK_TWICE_WITH_REAL_EVENTS_CHECK — Verify double-submit probes count write requests after two real clicks.
+POINT_CHECKS_PASS_CHECK — Confirm the `Check:` line passes for each point used.
+PROBE_CHECK — Confirm every class in `references/interface-state-and-user-flow-probe-classes.md` ran on each key task or has a stated reason.
 FORCED_STATES_CHECK — Confirm error, empty, offline, and slow states were forced, not waited for.
-DRIVE_BROWSER_IN_WALKS_CHECK — Confirm each agent walk drove the browser through every task.
 VERIFY_CHECK — Confirm every walkthrough finding was reproduced in the browser or marked as a lead.
-TRACE_CHECK — Verify every confirmed finding has a traced spec, or a skipped spec whose `req()` note names the blocker.
+TRACE_CHECK — Verify every confirmed finding has a traced spec, or a skipped spec whose `req.note` names the blocker.

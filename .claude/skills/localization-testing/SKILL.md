@@ -13,13 +13,13 @@ When entries conflict or none applies, choose the option that keeps one key per 
 FLOW: CHECK → LIST → EDIT → REGENERATE → REFRESH → VALIDATE
 
 CHECK — Check the locale files for drift with `node scripts/l10n.js sync --check` before you edit a key.
-Done when the check reports no drift, or `node scripts/l10n.js sync` fixed it in a separate change. If you edit drifted files, your change and the old drift land in one diff, and a reviewer cannot tell them apart.
+Done when it reports no drift, or `node scripts/l10n.js sync` fixed it in a separate change. If you edit drifted files, a reviewer cannot tell your change from the old drift.
 
-LIST — List the keys near the new concept with `node scripts/l10n.js list --prefix=<prefix> --json` before adding one.
-Done when you know whether a key for the concept already exists, and you reuse it if it does. If you skip the search, a near-duplicate key splits one concept in two.
+LIST — List the keys near the new concept with `node scripts/l10n.js list --prefix=<prefix> --json` before you add one.
+Done when you know whether a key for the concept exists, and you reuse it if it does. If you skip the search, a near-duplicate key splits one concept in two.
 
-EDIT — Edit keys only through `node scripts/l10n.js`, previewing each change with `--dry-run`.
-Done when every locale file in `cypress/localization/` holds the change in sorted position, and every usage reads a key that exists. The CLI writes every locale file the same way. If you edit a file by hand, one language misses the key or the sort breaks.
+EDIT — Edit keys only through `node scripts/l10n.js`, and preview each change with `--dry-run`.
+Done when every file in `cypress/localization/` holds the change in sorted position, and every usage reads a key that exists. If you edit a file by hand, one language misses the key or the sort breaks.
 
 ```text
 node scripts/l10n.js add <key> <english-value> [--<lang>="value"]
@@ -28,36 +28,40 @@ node scripts/l10n.js remove <key> [<key> ...]
 ```
 
 REGENERATE — Regenerate `cypress/support/l10n.d.ts` with `npm run l10n:gen-types` after any add, rename, remove, or sync.
-Done when the `L10nKey` union lists exactly the keys of `en-localization.json`. If you skip it, the editor offers keys that no longer exist. `checkJs` is off, so nothing fails at build time.
+Done when the `L10nKey` union lists exactly the keys of `en-localization.json`. `checkJs` is off, so nothing fails at build time. If you skip it, the editor offers keys that no longer exist.
 
-REFRESH — Refresh the active map with `LANGUAGE=en npm run pretest` before running specs that read a changed string.
-Done when `cypress/localization/l10n.json` holds the new strings. If you only regenerate types, specs still read the old strings.
+REFRESH — Refresh the active map with `LANGUAGE=en npm run pretest` before you run specs that read a changed value.
+Done when `cypress/localization/l10n.json` holds the new values. If you only regenerate types, specs still read the old ones.
 
 VALIDATE — Validate the locale files with `node scripts/l10n.js validate`.
-Done when it reports no problem. It checks grammar, flatness, sort order, prefix collisions, and values in every language. The type union is built from English only, so if you skip this, drift in another language goes unseen.
+Done when it reports no problem with grammar, flatness, sort order, prefix collisions, or values in any language. The types come from English only, so if you skip this, drift in another language goes unseen.
 
 # Reasoning Principles
 
-REPLACE_LITERAL_TEXT — Replace every literal UI string in a spec or command with an `l10n['key']` lookup, adding the key when none exists.
-The key is the contract between the frontend and the tests. If you keep a literal, it skips the active language and breaks when the wording changes. The cost is a key lookup on every text assertion.
+LITERAL_UI_TEXT_REPLACED_BY_L10N_KEY — Add the key when none exists; it is the contract between the frontend and the tests.
+Wrong: keep the literal. It ignores the active language and breaks when the wording changes.
+Check: no spec or command compares visible text with a string literal.
 
-READ_WITH_LITERAL_BRACKETS — Read strings with a literal bracket key, such as `l10n['itemList.title']`, never through `t()`, `tGroup()`, nested access, a built key, or a fallback.
-Only a literal key is checked against `L10nKey`, so a renamed key fails while you edit. If you write `l10n[key] || ''`, a missing key hides until the assertion fails. Following this costs nothing.
+L10N_READ_BY_LITERAL_BRACKET_KEY_NO_FALLBACK — Write `l10n['itemList.title']`; only a literal key is checked against `L10nKey`.
+Wrong: write `l10n[key] || ''`. A missing key hides until the assertion compares against an empty string.
+Check: specs and commands hold no `t()`, `tGroup()`, nested `l10n.` access, built key, or fallback.
 
-LEAVE_ACTIVE_MAP_GENERATED — Leave `cypress/localization/l10n.json` to the generator, and read it through the global `l10n`.
-Pretest copies the `LANGUAGE` locale file there, and `cypress/support/strict-map.js` makes a read of an unknown key throw. If you edit it by hand, the next run overwrites your change. Following this costs nothing.
+L10N_JSON_IS_GENERATED_NEVER_HAND_EDITED — Pretest copies the `LANGUAGE` file to `cypress/localization/l10n.json`; read it through the global `l10n`.
+Wrong: edit it by hand. The next run overwrites your change.
+Check: no commit changes that file, and no spec imports it.
+Why: `cypress/support/strict-map.js` makes a read of an unknown key throw.
 
-KEEP_ONE_KEY_PER_CONCEPT — Keep one key per concept, and point every usage at it.
-If two keys hold one concept, a wording change fixes half the usages and leaves the rest stale. To merge duplicates, point every usage at the survivor first, then remove the others. The cost is a merge pass when duplicates appear.
+ONE_KEY_PER_CONCEPT_DUPLICATES_MERGED — Point every usage at the key that stays, then remove the others.
+Wrong: keep two keys for one concept. A wording change fixes half the usages and leaves the rest stale.
+Check: no two keys share one concept, and no key is named after its English text.
 
-PICK_ONE_SPELLING — Pick one spelling per concept, and log a real wording defect in `bug-log/`.
-Use `toast` over `toaster`, `common.list.noResults` over result-not-found variants, `create` over `creation`, and `{{var}}` over `{var}`. If you keep mixed spellings, one concept splits across several keys. The cost is a bug entry for each product wording defect.
+ONE_SPELLING_PER_CONCEPT_WORDING_DEFECT_IN_BUG_LOG — Use `toast` over `toaster`, `common.list.noResults`, `create` over `creation`, and `{{var}}` over `{var}`.
+Wrong: keep mixed spellings. One concept splits across several keys.
+Check: each concept uses one spelling, and each real wording defect has a `bug-log/` entry.
 
-UPDATE_OR_SPLIT_KEY — Update the value when the frontend changes the text, and split the key when its meaning splits.
-If one key keeps two meanings, one of them shows the wrong string. The cost is a rename pass for the usages that move.
-
-PROMOTE_SHARED_STRINGS — Promote a string to `common.*` only when it is identical everywhere and tied to a reusable component or a domain noun.
-Otherwise keep it under the owning feature. If you promote a string that only looks shared, `common` fills with strings no other page uses. The cost is a judgement on what is truly shared.
+COMMON_KEY_ONLY_IF_TEXT_IS_IDENTICAL_EVERYWHERE — It must also belong to a reusable component or a domain noun; otherwise keep it under its feature.
+Wrong: move a string that only looks shared. `common` fills with strings no other page uses.
+Check: every `common.*` key has usages on two or more pages.
 
 ```text
 common.button.*                  identical buttons
@@ -68,16 +72,23 @@ common.status.*, common.priority.*, common.language.*, common.accessLevel.*, com
 common.toast.title.*             generic toast titles
 ```
 
-REMOVE_DEAD_KEY — Remove a key only after a search shows that no spec, command, or frontend file uses it.
-If you keep dead keys, nobody can tell which strings the tests really cover. If you remove a used key, the type check fails. The cost is one search per removal.
+VALUE_UPDATED_IF_PRODUCT_CHANGED_KEY_SPLIT_IF_MEANING — Update the value when the app changes the string; split the key when its meaning splits.
+Wrong: keep two meanings under one key. One of them gets the wrong value.
+Check: every usage of the key means the same thing.
 
-ASSERT_LANGUAGE_FROM_ACTIVE_MAP — Assert `l10n['key']` in a language-switch spec run with the target `LANGUAGE`.
-The expected text then comes from the active language, so one spec covers every language. If you assert a literal translation, the spec needs a branch per language. Following this costs nothing.
+KEY_REMOVED_ONLY_AFTER_SEARCH_FINDS_NO_USAGE — Search specs, commands, and the frontend if you have it.
+Wrong: keep dead keys. Nobody can tell which strings the tests really cover.
+Check: a search for the key finds nothing outside the locale files.
+
+LANGUAGE_SWITCH_SPEC_RUN_WITH_TARGET_LANGUAGE — Assert `l10n['key']`, so the expected text comes from the active language.
+Wrong: assert a literal translation. The spec needs a branch per language.
+Check: no spec has a branch or a string for one language.
 
 # Output Shape
 
-SHAPE_KEY_AS_FEATURE_PATH — Shape each key as `feature.area.element[.role]`, in `lowerCamelCase` segments, with at most 5 segments.
-Use five segments only for table headers and option groups, and group every string of one field under `feature.area.field.*`. If you name a key after its English text, it loses its meaning when the wording changes. The cost is a longer key.
+L10N_KEY_FEATURE_AREA_ELEMENT_ROLE_MAX_5_SEGMENTS — Write `feature.area.element[.role]` in `lowerCamelCase`; use five only for table headers and option groups.
+Wrong: name a key after its English text. The name is false once the wording changes.
+Check: every string of one field sits under `feature.area.field.*`, and no key has more than 5 segments.
 
 ```text
 presentational  title, label, placeholder, hint, tooltip, message, option, column, tab, empty
@@ -86,10 +97,6 @@ validation      required, maxLength, minLength, duplicate, invalid, specialChars
 
 # Validation
 
-SHAPE_KEY_AS_FEATURE_PATH_CHECK — Confirm every key matches `feature.area.element[.role]` with at most 5 segments.
-KEEP_ONE_KEY_PER_CONCEPT_CHECK — Confirm no two keys share one concept and no key is named after its English text.
-REPLACE_LITERAL_TEXT_CHECK — Confirm no spec or command compares visible text with a string literal.
-READ_WITH_LITERAL_BRACKETS_CHECK — Confirm no `t()`, `tGroup()`, nested `l10n.` access, fallback, or built key remains in specs or commands.
-PICK_ONE_SPELLING_CHECK — Confirm each concept uses one spelling and each wording defect has a `bug-log/` entry.
-REGENERATE_CHECK — Confirm `l10n.d.ts` was regenerated after the last key change.
+POINT_CHECKS_PASS_CHECK — Confirm the `Check:` line passes for each point used.
 VALIDATE_CHECK — Run `node scripts/l10n.js validate` and confirm it reports no problem.
+TYPES_CHECK — Confirm `l10n.d.ts` was regenerated after the last key change.

@@ -1,4 +1,4 @@
-# WCAG 2.2 AA criteria by check type
+# WCAG criteria by check type
 
 Which check can settle each A and AA success criterion, measured on a five-page fixture with 55 seeded failures and 34
 correct twins, and on the GOV.UK accessibility tool audit. The last column says what found the seeded case; a dash means
