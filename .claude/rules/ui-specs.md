@@ -13,106 +13,115 @@ When entries conflict or none applies, choose the form whose failure names one a
 
 # Reasoning Principles
 
-PLACE_SPEC_BY_SCOPE — Place one page or component in `cypress/integration/ui/`, and a journey across pages in `cypress/e2e/ui/`.
-`custom/verify-spec-file-paths` checks the folder and the extension, but not the scope. If you put a journey in an integration spec, a failure no longer names the page that broke. The cost is a second spec when one requirement spans two scopes.
+ONE_PAGE_IN_INTEGRATION_UI_JOURNEY_IN_E2E_UI — `custom/verify-spec-file-paths` checks the folder and extension, not the scope.
+Wrong: put a journey in an integration spec. A failure no longer names the page that broke.
+Check: an integration spec drives one page or component, and journeys sit in `cypress/e2e/ui/`.
 
-PASS_TEST_ISOLATION_FALSE — Pass `{ testIsolation: false }` to the top `describe`.
-Each `context` builds on the session and data the one before it left. If you keep isolation on, Cypress clears them between tests, and later contexts repeat setup or fail. The cost is cleaning up shared state yourself.
+TOP_DESCRIBE_TESTISOLATION_FALSE — Each `context` builds on the session and data the one before it left.
+Wrong: keep isolation on. Cypress clears them between tests, and later contexts repeat setup or fail.
+Check: the top `describe` passes `{ testIsolation: false }`.
 
-START_SESSION_FOR_TITLE_ROLE — Start a session for each role in the titles before its first `context`, with `cy.common__getSessionUI(userRoles.<ROLE>)` or `cy.loginPage__logIn`.
-If you leave the session out or comment it out, the spec runs as the last cached user. A role title can then pass for another role. The cost is one login for each role change.
+SESSION_FOR_TITLE_ROLE_BEFORE_ITS_FIRST_CONTEXT — Use `cy.common__getSessionUI(userRoles.<ROLE>)` or `cy.loginPage__logIn`, once for each role change.
+Wrong: leave the session out or comment it out. The spec runs as the last cached user, and a role title passes for another role.
+Check: each USER_ROLE in the titles has a session or login before its first `context`.
 
-GIVE_EACH_ACTION_A_CONTEXT — Give each user action whose outcome is verified its own `context`, and run it in that context's `after` when the action leaves the page.
-Navigation to the state the action needs stays in the same `before`, and a scroll to the asserted element stays in the `it`. If you run two actions in one `before`, a failure cannot say which action broke. The cost is one `context` per action.
+ONE_VERIFIED_USER_ACTION_PER_CONTEXT — Navigation to the needed state stays in the same `before`; an action that leaves the page runs in `after`.
+Wrong: run two actions in one `before`. A failure cannot say which one broke.
+Check: each `before` or `after` that acts performs one verified action.
 
-KEEP_IT_TO_ASSERTIONS — Keep each `it` body to the assertions of one outcome, with the user action in the `before` of its `context`.
-A failure then names one outcome of one action. If you act inside an `it`, the next `it` repeats the action or depends on the order of the `it` blocks. Mocha runs no hook of a `context` without tests, so give such a context an `it`. The cost is one `context` per action.
+ACTION_IN_CONTEXT_BEFORE_IT_ONLY_ASSERTS_ONE_OUTCOME — Mocha runs no hook of a `context` without tests, so give each one a running `it`.
+Wrong: act inside an `it`. The next `it` repeats the action or depends on the order.
+Check: no `it` clicks, types, sends a request, or calls a command that acts; a scroll to the asserted element may stay.
 
-CREATE_PRECONDITIONS_THROUGH_API — Create preconditions through API commands, and use the UI only for the behaviour under test.
-If you build data through the UI, the spec fails for reasons that have nothing to do with the page under test. The cost is an API command for each kind of setup data.
+PRECONDITIONS_BY_API_COMMAND_UI_ONLY_FOR_TESTED_ACTION — Each kind of setup data needs its own API command.
+Wrong: build data through the UI when an API exists. The spec fails for reasons outside the page under test.
+Check: no `context` creates setup data by clicking when an API command can do it.
 
-OPEN_PAGE_WITH_PAGE_URLS — Open the page under test with `cy.visit(urls.pages.<page>)`.
-Click through menus only when navigation is the behaviour under test. If you reach the page by menu clicks, every page spec breaks when the menu changes. The cost is a separate `context` for navigation coverage.
+PAGE_OPENED_BY_CY_VISIT_URLS_PAGES — Click through menus only when navigation is the behaviour under test.
+Wrong: reach the page by menu clicks. Every page spec breaks when the menu changes.
+Check: every `context` that opens a page uses `cy.visit(urls.pages...)` or `cy.visit('/')`, unless its title names navigation.
 
-LOCATE_WITH_SELECTOR_VARIABLES — Locate elements with the global selector variables, such as `cartPage` or `headerComp`, named `elementPurposeElementType`.
-For a locator that depends on a value, add a selector function to `cypress/selectors/selectors.js`. If you write a literal CSS string, it breaks without warning when the markup changes. The cost is a selector entry for each element.
+LOCATOR_FROM_GLOBAL_SELECTOR_VARIABLES_NOT_CSS_STRING — Use `cartPage` or `headerComp`; for a locator that depends on a value, add a function to `cypress/selectors/selectors.js`.
+Wrong: write a literal CSS string. It breaks without warning when the markup changes.
+Check: every `cy.get()` takes a selector variable or function.
 
-SCOPE_ASSERTIONS_TO_PARENT — Scope assertions to the parent element of the component under test with `.within()` or a chained `.find()`.
-If you query the whole page, the query can match a twin element elsewhere, and the test passes for the wrong reason. The cost is a longer chain.
+ASSERTION_SCOPED_BY_WITHIN_OR_FIND_ON_PARENT — The parent is the component under test.
+Wrong: query the whole page. The query matches a twin element elsewhere, and the test passes for the wrong reason.
+Check: each assertion on a repeated element starts from its component.
 
-ASSERT_PRESENCE_BEFORE_ABSENCE — Assert the element with `should('be.visible')` before the action that should remove it, then assert `should('not.exist')`.
-If you check only `not.exist`, it passes when the element never rendered or the selector is wrong. The cost is one extra assertion before the action.
+BE_VISIBLE_BEFORE_ACTION_THEN_NOT_EXIST_AFTER — This applies to every action that removes an element.
+Wrong: check only `not.exist`. It passes when the element never rendered or the selector is wrong.
+Check: every `not.exist` that follows an action comes after a `be.visible` on the same element.
 
-WRITE_TITLE_AS_REQUIREMENT — Write each title as the requirement in words of meaning, such as `at max length`, rather than the literal value.
-The lint rules check the Given, When, and Then form, but not what the words say. If you put `255 characters` in a title, it goes stale when the constraint changes. The cost is a title that does not show the exact value.
+TITLE_SAYS_AT_MAX_LENGTH_NOT_255_CHARACTERS — Lint checks the Given, When, and Then form, not what the words say.
+Wrong: put the literal value in a title. It goes stale when the constraint changes.
+Check: no title holds a literal boundary value, length, or price.
 
-MATCH_ASSERTIONS_TO_TITLE — Match each `it` assertion to everything its title claims.
-The title is what the sign-off report lists as verified. If you assert less than the title says, the report shows a requirement as proven that no check proves. The cost is a second `it` when one title claims two outcomes.
+IT_ASSERTS_EVERYTHING_ITS_TITLE_CLAIMS — The sign-off report lists the title as verified.
+Wrong: assert less than the title says. The report shows a requirement as proven that no check proves.
+Check: each claim in a title has an assertion; two outcomes need two `it` blocks.
 
-SPLIT_CONTEXT_PER_USER_TYPE — Split a behaviour that takes a different code path per role or account type into one `context` per user type from `cypress/constants/user-roles.js`.
-The USER_ROLE segment of the title then names the path under test. If one shared `context` covers every role, it proves only the path its user takes. The cost is a role entry and a test user per path.
+ONE_CONTEXT_PER_USER_TYPE_WITH_DIFFERENT_CODE_PATH — Take the type from `cypress/constants/user-roles.js`; the USER_ROLE title segment names the path.
+Wrong: cover every role with one `context`. It proves only the path its user takes.
+Check: every USER_ROLE in a title is a `userRoles` key.
 
-ADD_TITLE_SEGMENT_FOR_SCOPE — Add a middle title segment only for a component or a cross-functional requirement, such as `Page.Accessibility.USER_ROLE`.
-Offline, Localization, and Accessibility qualify even when they name a condition. The When text already names a data state or a navigation step. If you add a segment for one, a page splits into many report groups. The cost is a judgement on what counts as a requirement.
+MIDDLE_TITLE_SEGMENT_ONLY_COMPONENT_OR_REQUIREMENT — For example `Page.Accessibility.USER_ROLE`; Offline and Localization qualify too.
+Wrong: add a segment for a data state or a navigation step. One page splits into many report groups.
+Check: no middle title segment names a data state or a navigation step.
 
-TAKE_VALUES_FROM_SOURCES — Take every value the spec types, sends, or asserts from a constraint, a named example read as `examples.group.instance`, `l10n`, or `colours`.
-Literals may stay only for chainer, attribute, or property names and structural states. If you type a value into the spec or read it through a local alias, it drifts from its source. It also hides which rule the spec checks. The cost is an examples entry for each value.
+VALUES_FROM_CONSTRAINT_EXAMPLE_L10N_COLOURS_NO_LITERALS — Literals may stay only for chainer, attribute, or property names and structural states.
+Wrong: type a value or read it through a local alias. It drifts, and it hides which rule the spec checks.
+Check: every typed, sent, or asserted value resolves to a constraint, `examples.group.instance`, an `l10n` key, or a `colours` key.
 
-ASSERT_ON_SETUP_SOURCE — Assert against the same example instance or command result that the setup used.
-If you build the expected value from a different source, the assertion checks a state the setup never produced. It can then pass on a defect. Following this costs nothing.
+EXPECTED_VALUE_FROM_SAME_INSTANCE_THE_SETUP_USED — The result of the setup command counts too.
+Wrong: build it from another source. The assertion can pass on a state the setup never produced.
+Check: each expected value and its setup read the same instance or result.
 
-KEEP_RUNTIME_VALUES_IN_SPEC — Keep values measured during the run, such as viewport sizes or cell texts, in spec-scope `let` variables.
-If you write them onto the imported examples object, later contexts read them as stale shared state. Runtime entity IDs are the exception, covered by `ASSIGN_SOURCE_ID_ONCE`. Following this costs nothing.
+RUN_MEASUREMENTS_IN_SPEC_LET_NOT_ON_EXAMPLES — This covers viewport sizes and cell texts, but not runtime entity IDs.
+Wrong: write them onto the imported examples object. Later contexts read them as stale shared state.
+Check: the spec writes nothing to the examples object except runtime entity IDs.
 
-ASSIGN_SOURCE_ID_ONCE — Assign an ID created through the API once to the source example, as `examples.group.source.id = response.body.id`, and let dependents read it through their getter.
-If you copy the ID into a second instance, that copy falls out of step when the entity is created again. The cost is a getter on each dependent instance.
+CREATED_ID_ASSIGNED_ONCE_TO_SOURCE_EXAMPLE — Write `examples.group.source.id = response.body.id`; dependents read it through their getter.
+Wrong: copy the ID into a second instance. That copy is stale when the entity is created again.
+Check: each runtime ID is assigned once.
 
-REUSE_COMPONENT_COMMANDS — Reuse the shared component commands, such as `headerComp__resetAppState` or `footerComp__verifyCopyright`, before writing a step by hand.
-If you copy a shared flow inline, the copy misses the timing fixes in the command and fails at random. The cost is reading the component file before writing a step.
+SHARED_COMPONENT_COMMAND_BEFORE_HANDWRITTEN_STEP — For example `headerComp__resetAppState` or `footerComp__verifyCopyright`.
+Wrong: copy the flow inline. The copy misses the timing fixes in the command and fails at random.
+Check: no step repeats what a command in the component's file already does.
 
-EXTRACT_REPEATED_SEQUENCES — Extract a multi-step sequence or a multi-assertion check into a command only once a second spec needs it.
-A single `.click()`, `.type()`, or one-line assertion stays inline. If you wrap one action in a command, the reader learns a new name and no duplication goes away. The cost is a command file to maintain once you extract.
+COMMAND_EXTRACTED_ONLY_WHEN_SECOND_SPEC_NEEDS_IT — It must hold several steps or several assertions; a single `.click()` or `.type()` stays inline.
+Wrong: wrap one action in a command. The reader learns a new name, and no duplication goes away.
+Check: each new command has more than one step and two calling specs.
 
-RESTORE_STATE_IN_AFTER — Restore in the context's `after` any page state the next `context` does not expect, such as an open dropdown or a typed filter.
-If you leave the state, the next `context` passes or fails because of the previous one. The cost is one hook per `context` that changes shared state.
+STATE_NEXT_CONTEXT_DOES_NOT_EXPECT_RESET_IN_AFTER — An open dropdown or a typed filter is such a state; place the hook right after its `before`.
+Wrong: leave the state. The next `context` passes or fails because of the previous one.
+Check: each `context` that changes shared page state restores it.
 
-CLEAN_UP_BY_NAME_PREFIX — Clean up by the examples file's name prefix through the API in the top `before` and `after`.
-Every created record's name starts with that prefix. Where the app has no API, reset its state instead, as `headerComp__resetAppState` does. If you clean up only by the IDs this run created, leftovers from a crashed run make later specs pass falsely or fail at random. The cost is a bulk-delete command per module.
+CLEANUP_BY_NAMEPREFIX_VIA_API_IN_TOP_BEFORE_AND_AFTER — Every created record's name starts with the prefix; without an API, use `headerComp__resetAppState`.
+Wrong: delete only the IDs this run created. Leftovers of a crashed run make later specs fail at random.
+Check: both hooks clean up or reset state, and the spec passes when run alone.
 
-PICK_EDGE_CASES_BY_VALUE — Pick edge cases a user or the business could hit and notice, such as a real role, account state, failure, or boundary.
-If you check an incidental detail, such as an element order no user relies on, the check breaks on harmless refactors and proves nothing. Leave out placeholders for UI the page does not have. The cost is a judgement a reviewer may challenge.
+EDGE_CASE_A_USER_WOULD_NOTICE — Choose a real role, account state, failure, or boundary.
+Wrong: check an element order no user relies on, or UI the page does not have. The check proves nothing.
+Check: for each edge case you can say who would notice the defect.
 
-SPECIFY_EDGE_CASES_NOW — Specify each valuable edge case as its own block now, skipped with a `req.note` naming the blocker when it cannot run yet.
-The sign-off report lists every skipped check for manual validation. Put a product defect in `req.bugs` and any other blocker in `req.refs`. If you keep the case only in a ticket, it is lost. The cost is more pending checks in the report.
+BLOCKED_EDGE_CASE_IT_SKIP_WITH_REQ_NOTE — Name the blocker in `req.note`; put a product defect in `req.bugs` and any other blocker in `req.refs`.
+Wrong: keep the case only in a ticket. It never reaches the sign-off report.
+Check: every skipped `it` has a `req.note`, with `req.bugs` or `req.refs`.
 
-STATE_INTENT_IN_NOTE — State in `req.note` only what the title cannot carry: the risk guarded, the rule protected, or what the block does not prove.
-If you leave the note out, a reviewer cannot tell whether a check still matters. If you repeat the title in it, the note drifts from the title. Leave it out when the outcome is self-evident. The cost is a note to keep true when the block changes.
+REQ_NOTE_ONLY_WHAT_THE_TITLE_CANNOT_SAY — That is the risk guarded, the rule protected, or what the block does not prove.
+Wrong: repeat the title. The two texts drift apart.
+Check: no `req.note` repeats its title, and a self-evident outcome has none.
 
-RECORD_PATH_STATE — Record in `req.preconditions` the account or data state that selects the code path under test.
-A company setting, a feature flag, or data the user already has decides which code runs. If you leave it out, a green run reads as proof for paths it never took. The cost is reading the app code to learn which state matters.
+REQ_PRECONDITIONS_HOLD_STATE_THAT_SELECTS_CODE_PATH — A company setting, a feature flag, or existing data can decide which code runs.
+Wrong: leave it out. A green run reads as proof for paths it never took.
+Check: each block whose outcome depends on such state lists it in `req.preconditions`.
 
-PUT_REQ_ON_NEAREST_BLOCK — Put requirement facts in the `{ req: { p, preconditions, refs, bugs, note } }` config of the smallest block they are true for.
-Use `it` for one outcome, `context` for one action, and the top `describe` for the file. If you write `// P1` or a ticket in a comment, the lint rule and the reporter cannot see it. Following this costs nothing.
+REQ_CONFIG_ON_SMALLEST_BLOCK_IT_IS_TRUE_FOR — Write `{ req: { p, preconditions, refs, bugs, note } }` on `it`, `context`, or the top `describe`.
+Wrong: write `// P1` or a ticket in a comment. The lint rule and the reporter cannot see it.
+Check: no priority, ticket, or bug sits in a comment, and no `req` field repeats on a child.
 
 # Validation
 
-PLACE_SPEC_BY_SCOPE_CHECK — Confirm an integration spec drives one page or component, and every journey across pages sits in `cypress/e2e/ui/`.
-PASS_TEST_ISOLATION_FALSE_CHECK — Confirm the top `describe` passes `{ testIsolation: false }`.
-START_SESSION_FOR_TITLE_ROLE_CHECK — Confirm each USER_ROLE in the titles has a session or login for that role before its first `context`.
-GIVE_EACH_ACTION_A_CONTEXT_CHECK — Confirm each `before` or `after` that acts performs one verified user action.
-KEEP_IT_TO_ASSERTIONS_CHECK — Confirm no `it` clicks, types, sends a request, or calls a command that acts, and each `it` asserts one outcome.
-OPEN_PAGE_WITH_PAGE_URLS_CHECK — Confirm every `context` that opens the page uses `cy.visit(urls.pages...)` or `cy.visit('/')`, unless its title names navigation.
-LOCATE_WITH_SELECTOR_VARIABLES_CHECK — Confirm every `cy.get()` takes a selector variable or selector function, not a string literal.
-ASSERT_PRESENCE_BEFORE_ABSENCE_CHECK — Confirm every `not.exist` that follows an action comes after a `be.visible` on the same element.
-WRITE_TITLE_AS_REQUIREMENT_CHECK — Confirm no title holds a literal boundary value, length, or price.
-SPLIT_CONTEXT_PER_USER_TYPE_CHECK — Confirm every USER_ROLE in a title is a `userRoles` key.
-ADD_TITLE_SEGMENT_FOR_SCOPE_CHECK — Confirm no middle title segment names a data state or a navigation step.
-TAKE_VALUES_FROM_SOURCES_CHECK — Confirm every typed, sent, or asserted value resolves to a constraint, a named example field, an `l10n` key, or a `colours` key.
-KEEP_RUNTIME_VALUES_IN_SPEC_CHECK — Confirm the spec writes nothing to the examples object except runtime entity IDs.
-ASSIGN_SOURCE_ID_ONCE_CHECK — Confirm each runtime ID is assigned once, and every other reader uses a getter.
-CLEAN_UP_BY_NAME_PREFIX_CHECK — Confirm the top `before` and `after` both clean up or reset state, and the spec passes when run alone.
-SPECIFY_EDGE_CASES_NOW_CHECK — Confirm every skipped `it` carries a `req.note` naming its blocker, with `req.bugs` or `req.refs`.
-STATE_INTENT_IN_NOTE_CHECK — Confirm no `req.note` repeats its block's title.
-RECORD_PATH_STATE_CHECK — Confirm a block whose outcome depends on account or data state lists that state in `req.preconditions`.
-PUT_REQ_ON_NEAREST_BLOCK_CHECK — Confirm no priority, ticket, or bug sits in a comment, and no `req` field repeats on a child of the block that holds it.
+POINT_CHECKS_PASS_CHECK — Confirm the `Check:` line of every point above passes for the spec.
 LINT_CHECK — Run `npm run lint` and confirm no `custom/*` rule, nor `cypress/no-unnecessary-waiting` or another `cypress/*` rule, reports the spec.

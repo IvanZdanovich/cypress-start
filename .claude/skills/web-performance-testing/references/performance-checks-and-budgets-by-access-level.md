@@ -1,4 +1,4 @@
-# Performance checks by access level and load
+# Performance checks and budgets by access level
 
 Each check, the evidence it reads, the access it needs, and the traffic it adds per page measured. Budgets are the ones
 that found all 27 seeded defects on a five-page shop fixture with no false alarms on the good build. "Low-rate" means

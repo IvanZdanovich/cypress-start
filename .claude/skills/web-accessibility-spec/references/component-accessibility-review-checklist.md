@@ -1,4 +1,4 @@
-# Accessibility review checklist for UI changes
+# Component accessibility review checklist
 
 Each line is a WCAG 2.2 AA requirement that engines miss or that agent-written UI breaks most often.
 

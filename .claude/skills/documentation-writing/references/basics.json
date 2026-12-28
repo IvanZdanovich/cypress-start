@@ -1,0 +1,15 @@
+[
+  {
+    "tag": "NAME_HEADINGS_BY_TOPIC",
+    "title": "Name each heading by its topic or task, never with a generic label such as Notes, Other, Details, or Miscellaneous.",
+    "why": "Headings that name content let readers jump from heading to heading, the fastest way to scan.",
+    "result": "If you use a generic heading, it hides its section from that scan.",
+    "cost": "longer headings.",
+    "fix": "Name the heading by its topic or task.",
+    "files": ["*.md"],
+    "find": "^#{1,6}\\s+(?:Notes?|Other|Details|Misc(?:ellaneous)?)\\s*$",
+    "bad": "## Notes\n",
+    "good": "## Retry limits\n",
+    "example": "src/app.md"
+  }
+]

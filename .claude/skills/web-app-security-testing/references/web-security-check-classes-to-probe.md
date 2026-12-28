@@ -1,4 +1,4 @@
-# Check classes by access level
+# Web security check classes to probe
 
 What an outside check can confirm for each class, measured on a seeded Express 5 shop with 37 removed defences and on
 OWASP Juice Shop 20.5.0. Black-box means the running app, its traffic, and the accounts the environment hands out.

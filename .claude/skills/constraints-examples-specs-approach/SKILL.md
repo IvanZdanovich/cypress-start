@@ -12,10 +12,10 @@ When entries conflict or none applies, choose the option that keeps one owner pe
 
 FLOW: CONSTRAIN → COMPOSE → SPECIFY → RUN → REPORT ↺ SPECIFY
 
-CONSTRAIN — Add each boundary, format, enum, or required-field list the requirement tests to `cypress/constants/{api,ui}/` before composing examples.
+CONSTRAIN — Add each boundary, format, enum, or required-field list the requirement tests to `cypress/constants/{api,ui}/` before you compose examples.
 Done when each value exists once, in the file of the module or page that owns it. If you compose examples first, they invent boundary values that no constraint owns.
 
-COMPOSE — Compose every case and request the spec needs as a named instance in the spec's own examples file before writing the spec.
+COMPOSE — Compose every case and request the spec needs as a named instance in the spec's own examples file before you write the spec.
 Done when each instance sits under `cypress/integration-examples/` or `cypress/e2e-examples/` and reads its limits from the constraints. If you write the spec first, payloads scatter across When blocks.
 
 SPECIFY — Write the spec so every title states the requirement and every assertion reads an example field or a constraint.
@@ -29,37 +29,47 @@ Done when `reports/<App>_signoff-report_<run details>.html` exists and lists eve
 
 # Reasoning Principles
 
-TREAT_SPEC_AS_REQUIREMENT — Treat the titles of the top `describe` (Given), each `context` (When), and each `it` (Then) as the requirement of record.
-No separate requirement document or mapping matrix exists. If you write a vague title, the requirement is vague. The cost is title wording that must state a business outcome, not mechanics.
+GIVEN_WHEN_THEN_TITLES_ARE_THE_REQUIREMENT_OF_RECORD — They are the top `describe`, each `context`, and each `it`; no other requirement document exists.
+Wrong: write a title about mechanics, such as "clicks the button". The requirement itself is then vague.
+Check: each title states an outcome the business would recognise.
 
-KEEP_SPECS_AS_SINGLE_SOURCE — Keep every valuable check in the specs, skipping a case that cannot be automated yet with a `req.note` saying why.
-The sign-off report turns every check that did not pass into a manual check. If you keep a case outside the specs, it never reaches the report. The cost is more pending checks to sign off by hand.
+EVERY_VALUABLE_CASE_IN_SPECS_LIVE_OR_SKIPPED_WITH_NOTE — Skip a case that cannot be automated yet, and say why in `req.note`.
+Wrong: keep the case outside the specs. It never reaches the sign-off report as a manual check.
+Check: every case of the requirement is a spec block, and each skipped one names its blocker.
 
-KEEP_ONE_OWNER_PER_VALUE — Keep each boundary and fixed enum in a constraint, each named test-data instance in an example, and each requirement in a spec.
-If you keep a second copy, it drifts, and no reader knows which one is canonical. The cost is an import in every consumer.
+LIMIT_IN_CONSTRAINT_DATA_IN_EXAMPLE_REQUIREMENT_IN_SPEC — Each value has one owner.
+Wrong: keep a second copy. The two drift apart, and no reader knows which one is right.
+Check: no boundary literal sits in an example, and no payload is rebuilt in a spec.
 
-TRACE_EVERY_ASSERTED_VALUE — Trace every asserted value from a constraint, through an example field, into the spec title and the assertion.
-ESLint does not enforce `no-magic-numbers`, so a clean lint run proves nothing about the trace. If a literal appears mid-chain, no requirement backs it and no boundary governs it. The cost is an import or an example field per value.
+ASSERTED_VALUE_TRACED_CONSTRAINT_TO_EXAMPLE_TO_TITLE — ESLint does not enforce `no-magic-numbers`, so a clean lint run proves nothing here.
+Wrong: type a literal in the middle of the chain. No requirement backs it, and no boundary governs it.
+Check: every asserted value leads back through an example field to a constraint.
 
-IMPORT_BY_NAME — Import constraints and examples by name from their owning file, as `import { PRICE } from '../../constants/api/rb.booking.api.constraints';`.
-The import path then shows the owning module, page, or spec. If you expose them as globals, a misspelt name is `undefined` at run time instead of a lint error. Following this costs nothing.
+CONSTRAINTS_AND_EXAMPLES_IMPORTED_BY_NAME — For example `import { PRICE } from '../../constants/api/rb.booking.api.constraints';`.
+Wrong: expose them as globals. A misspelt name is `undefined` at run time instead of a lint error.
+Check: no constraint or example is read from a global.
 
-GIVE_EACH_SPEC_OWN_EXAMPLES — Give each spec its own examples file, and never import another spec's examples.
-If you share examples across specs, one spec's change breaks another, and the specs stop running alone. The cost is a spec that creates its own instance through an API command.
+OWN_EXAMPLES_FILE_PER_SPEC_NEVER_IMPORTED_BY_ANOTHER — A spec that needs an entity creates it through an API command.
+Wrong: share examples between specs. A change for one spec breaks the other, and neither runs alone.
+Check: no spec imports another spec's examples file.
 
-MAP_INSTANCE_TO_WHEN — Map each named example instance to one `context` (When) block, whose `before` performs the action of that case.
-The tested case and the stated requirement then always agree. If one `context` runs several instances, a failure cannot name its case. The cost is a When block per case, even for small cases.
+ONE_EXAMPLE_INSTANCE_PER_WHEN_CONTEXT — The `before` of that `context` performs the action of the case.
+Wrong: run several instances in one `context`. A failure cannot name its case.
+Check: each `context` uses one named instance.
 
-KEEP_MODULE_DATA_WITH_MODULE — Keep each module's constraints and examples with that module, and let a multi-module spec import from all of them.
-If you copy another module's data next to your spec, that data gets two owners. The cost is several imports in a multi-module spec.
+MODULE_DATA_STAYS_WITH_MODULE_MULTI_MODULE_SPEC_IMPORTS — Such a spec imports from every module it touches.
+Wrong: copy another module's data next to your spec. That data then has two owners.
+Check: no constraint or example restates a value of another module.
 
-NAME_RISKS_BEFORE_ASSERTING — Name the false-confidence risks before writing assertions: untraced literals, shadowed examples, rebuilt payloads, order dependence, and misleading titles.
-Each can pass green while the spec no longer verifies its title. If you look for them only after the spec is green, nothing prompts the search. The cost is a short review before each spec.
+FIVE_FALSE_PASS_RISKS_NAMED_BEFORE_ASSERTIONS — Look for untraced literals, shadowed examples, rebuilt payloads, order dependence, and misleading titles.
+Wrong: look for them after the spec is green. Nothing prompts the search any more.
+Check: each of the five was ruled out for the new spec.
 
 # Output Shape
 
-PRODUCE_ONE_ARTIFACT_PER_LAYER — Produce each layer's files at the paths below, in the chain direction shown.
-If you place a value in the wrong layer, the trace breaks for every consumer. The cost is three files for one requirement.
+EACH_LAYER_FILE_AT_ITS_FIXED_PATH — One requirement usually touches the three layers below.
+Wrong: place a value in the wrong layer. The trace breaks for every consumer.
+Check: each new value sits in the layer the diagram gives it.
 
 ```text
 constraints  cypress/constants/{api,ui}/*.{api,ui}.constraints.js                  boundary values
@@ -71,14 +81,13 @@ PRICE.MIN = 1                                            constraint
     → context/it titles + expect(...).to.eq(PRICE.MIN)    spec
 ```
 
-DELIVER_HTML_SIGNOFF_REPORT — Deliver the sign-off report as the self-contained `reports/<App>_signoff-report_<environment>_<browser>_<branch>_<commit>_<build>_<execution start>.html`.
-A reader gets a PDF from its Print / Save PDF button. In CI it is the `signoff-report-<run_number>-<run_attempt>` artifact when `generate_signoff_report` is set. If you hand over the raw mochawesome JSON instead, the reader cannot see which checks need manual sign-off. Following this costs nothing.
+SIGNOFF_REPORT_DELIVERED_AS_HTML_NOT_RAW_JSON — A reader gets a PDF from its Print / Save PDF button.
+Wrong: hand over the mochawesome JSON. The reader cannot see which checks need manual sign-off.
+Check: the file is `reports/<App>_signoff-report_<environment>_<browser>_<branch>_<commit>_<build>_<execution start>.html`.
+Why: in CI it is the `signoff-report-<run_number>-<run_attempt>` artifact, when `generate_signoff_report` is set.
 
 # Validation
 
-TRACE_EVERY_ASSERTED_VALUE_CHECK — Confirm every asserted value resolves from a constraint through an example field to the assertion.
-KEEP_ONE_OWNER_PER_VALUE_CHECK — Confirm no boundary literal sits in an example, no payload is rebuilt in a spec, and no value is defined in two layers.
-GIVE_EACH_SPEC_OWN_EXAMPLES_CHECK — Confirm no spec imports another spec's examples file.
-KEEP_SPECS_AS_SINGLE_SOURCE_CHECK — Confirm every valuable case of the requirement is a spec block, live or skipped with a `req.note` naming the blocker.
-RULE_CHECK — Confirm each constraint, example, and spec file passes the `# Validation` checks of its rule in `.claude/rules/`.
+POINT_CHECKS_PASS_CHECK — Confirm the `Check:` line passes for each point used.
+RULE_CHECK — Confirm each constraint, example, and spec file passes the `Check:` lines of its rule in `.claude/rules/`.
 REPORT_CHECK — Run `npm run report:signoff` and confirm the report lists every executed spec.
