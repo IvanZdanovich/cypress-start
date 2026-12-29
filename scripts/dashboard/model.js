@@ -272,7 +272,7 @@ function primaryScopeOf(scopes, envs, defaultEnv) {
 }
 
 function buildCi(runs, suppressionSources, links, today, defaultEnv = '') {
-  const envs = [...new Set(runs.map((run) => String(run.env || '').toLowerCase()).filter(Boolean))].toSorted();
+  const envs = [...new Set(runs.map((run) => String(run.env || '').toLowerCase()).filter(Boolean))].toSorted((a, b) => a.localeCompare(b));
   const scopes = { all: analyzeScope(runs, suppressionSources, links, today) };
   if (envs.length > 1) {
     for (const env of envs)
@@ -294,7 +294,7 @@ function buildCi(runs, suppressionSources, links, today, defaultEnv = '') {
     defaultEnvMissing: Boolean(defaultEnv) && envs.length > 0 && !envs.includes(defaultEnv),
     primaryScope: primaryScopeOf(scopes, envs, defaultEnv),
     environments: environmentSummaries(envs, scopes, runs, defaultEnv),
-    branches: [...new Set(runs.map((run) => run.branch).filter(Boolean))].toSorted(),
+    branches: [...new Set(runs.map((run) => run.branch).filter(Boolean))].toSorted((a, b) => a.localeCompare(b)),
     mainBranch: flaky.MAIN_BRANCH,
     runs: runs.map((run) => describeRun(run, links, runRules.get(run.commit), suppressedKeys, novelty.get(run.runId))).toReversed(),
     scopes,
@@ -546,29 +546,29 @@ function bugsSummary(bugs, staticChecks) {
 /** The ticket link template if it is an https URL with an `{id}` placeholder; anything else turns ticket links off. */
 function ticketTemplate(value) {
   const template = String(value || '').trim();
-  return /^https:\/\/[^\s]+$/.test(template) && template.includes('{id}') ? template : null;
+  return /^https:\/\/\S+$/.test(template) && template.includes('{id}') ? template : null;
 }
 
 /**
- * Pure assembly of the dashboard model from already-read sources.
- * @param {object} sources
- * @param {Array<object>} sources.runs Ledger runs, oldest first.
- * @param {{ message: string, code: string }|null} sources.ledgerError Why the ledger could not be read, if it could not.
- * @param {object} sources.suppressionSources `{ suppressions, excludedRuns }`: the specs' suppressions and the excluded
+ * Pure assembly of the dashboard model from already-read input.
+ * @param {object} input
+ * @param {Array<object>} input.runs Ledger runs, oldest first.
+ * @param {{ message: string, code: string }|null} input.ledgerError Why the ledger could not be read, if it could not.
+ * @param {object} input.suppressionSources `{ suppressions, excludedRuns }`: the specs' suppressions and the excluded
  *   runs of excluded-runs.json.
- * @param {object|null} sources.signoff The sign-off report model, for the latest local run.
- * @param {Array<object>} sources.coverageResults `analyzeTestType()` results.
- * @param {Map<string, Array<object>>} sources.staticSpecs `parseStaticSpecs()` result.
- * @param {Function} sources.effectiveReq The sign-off report's `effectiveReq()`.
- * @param {Array<object>} sources.bugs Parsed bug log.
- * @param {object} sources.project `{ name, repository, branch, commit }`.
- * @param {string} sources.generatedAt ISO timestamp.
- * @param {string} sources.today ISO date used for suppression expiry.
- * @param {{ refs: object, error: string|null }} [sources.references] Bug id → where and when it was added (references.js).
- * @param {{ ticketUrl?: string, defaultEnv?: string, planGroupBy?: 'file'|'item' }} [sources.config] scripts/dashboard/config.json.
- * @param {string|null} [sources.currentBuildId] The CI build whose results are the local results (see currentBuildId).
- * @param {Array<object>} [sources.localRuns] Saved local runs, newest first (local-runs-lib.js `listLocalRuns`).
- * @param {object|null} [sources.localRun] The saved run the local results come from; null for the results in place.
+ * @param {object|null} input.signoff The sign-off report model, for the latest local run.
+ * @param {Array<object>} input.coverageResults `analyzeTestType()` results.
+ * @param {Map<string, Array<object>>} input.staticSpecs `parseStaticSpecs()` result.
+ * @param {Function} input.effectiveReq The sign-off report's `effectiveReq()`.
+ * @param {Array<object>} input.bugs Parsed bug log.
+ * @param {object} input.project `{ name, repository, branch, commit }`.
+ * @param {string} input.generatedAt ISO timestamp.
+ * @param {string} input.today ISO date used for suppression expiry.
+ * @param {{ refs: object, error: string|null }} [input.references] Bug id → where and when it was added (references.js).
+ * @param {{ projects?: Array<object>, ticketUrl?: string, defaultEnv?: string, planGroupBy?: 'file'|'item' }} [input.config] scripts/dashboard/config.json.
+ * @param {string|null} [input.currentBuildId] The CI build whose results are the local results (see currentBuildId).
+ * @param {Array<object>} [input.localRuns] Saved local runs, newest first (local-runs-lib.js `listLocalRuns`).
+ * @param {object|null} [input.localRun] The saved run the local results come from; null for the results in place.
  */
 function assembleModel(input) {
   const sources = { ...input, suppressionSources: { suppressions: [], excludedRuns: [], ...input.suppressionSources } };
@@ -721,4 +721,4 @@ function loadRuns({ fetch = true } = {}) {
   }
 }
 
-module.exports = { assembleModel, buildDashboardModel, planByFile, loadConfig, loadRuns, localProject, parseGitHubRemote, linkBuilder, suppressionStatus, ticketTemplate, currentBuildId, LOCAL_RUN, WORKSPACE };
+module.exports = { assembleModel, buildDashboardModel, planByFile, loadConfig, loadRuns, localProject, parseGitHubRemote, linkBuilder, ticketTemplate, currentBuildId, LOCAL_RUN, WORKSPACE };

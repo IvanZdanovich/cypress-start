@@ -239,6 +239,10 @@ function cleanupXvfbServers() {
   for (const server of xvfbServers) server.kill();
 }
 
+// Code-unit order, the default sort order: unlike localeCompare it does not depend on the machine's locale, so every
+// shard sees the specs in the same order.
+const byCodeUnit = (a, b) => Number(a > b) - Number(a < b);
+
 /**
  * Discover test files matching a glob pattern
  * @param {string} pattern - Glob pattern to match files
@@ -248,7 +252,7 @@ async function discoverTestFiles(pattern) {
   try {
     // Patterns and spec paths keep forward slashes on Windows too: glob reads a backslash as an escape.
     const files = await glob(pattern, { cwd: WORKSPACE_ROOT, nodir: true, posix: true });
-    return files.toSorted();
+    return files.toSorted(byCodeUnit);
   } catch (error) {
     console.error(`Error discovering files for pattern ${pattern}:`, error.message);
     return [];
@@ -410,7 +414,7 @@ function balanceIntoChunks(specs, numChunks) {
   const chunks = Array.from({ length: chunkCount }, () => ({ specs: [], cost: 0, tests: 0 }));
 
   for (const spec of heaviestFirst(specs)) {
-    const lightest = chunks.reduce((min, chunk) => (chunk.cost < min.cost ? chunk : min));
+    const lightest = chunks.reduce((min, chunk) => (chunk.cost < min.cost ? chunk : min), chunks[0]);
     lightest.specs.push(spec);
     lightest.cost += spec.cost;
     lightest.tests += spec.tests;

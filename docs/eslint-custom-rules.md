@@ -31,7 +31,8 @@ Lint also runs the recommended SonarQube JavaScript rules (`eslint-plugin-sonarj
 your editor report what a SonarQube or SonarCloud scan would: cognitive complexity, nested template literals and
 ternaries, slow regular expressions, and the rest. `eslint.config.mjs` turns three of them off where they do not fit,
 each with its reason: assertions and skipped tests in specs (specs assert through commands and skip blocked checks with
-`req` bugs), and commands run by name in the CLI and the parallel runner.
+`req` bugs), and commands run by name in the CLI and the parallel runner. `sonar-project.properties` sets the same
+exceptions for a scanner run.
 
 ## Rules by concern
 

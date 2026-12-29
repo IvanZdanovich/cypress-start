@@ -305,7 +305,7 @@ function parseAllTestFiles(testDir, testPattern) {
   const skippedOnlyPaths = Object.entries(allStructure.pathCounts)
     .filter(([, counts]) => counts.active === 0 && counts.skipped > 0)
     .map(([structurePath]) => structurePath)
-    .toSorted();
+    .toSorted((a, b) => a.localeCompare(b));
 
   return {
     structure: allStructure.structure,
