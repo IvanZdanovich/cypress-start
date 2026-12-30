@@ -114,6 +114,9 @@ describe('LoginPage: Given authenticate page opened', { testIsolation: false }, 
       cy.get(loginPage.username).type(standardUser.username, { delay: 0 });
       cy.get(loginPage.login).click();
     });
+    after(() => {
+      cy.get(loginPage.username).clear();
+    });
     it('LoginPage.STANDARD: Then error message text says password is required', () => {
       cy.get(loginPage.errorMessage).should('have.text', l10n['loginPage.errors.passwordIsRequired']).and('be.visible');
     });
@@ -135,15 +138,15 @@ describe('LoginPage: Given authenticate page opened', { testIsolation: false }, 
     it('LoginPage.STANDARD: Then password field contains error icon', () => {
       cy.get(loginPage.password).parent().find(loginPage.errorIcon).should('be.visible');
     });
-    after(() => {
-      cy.get(loginPage.username).clear();
-    });
   });
 
   context('LoginPage.STANDARD: When user types actual password without username', () => {
     before(() => {
       cy.get(loginPage.password).type(standardUser.password, { log: false, delay: 0 });
       cy.get(loginPage.login).click();
+    });
+    after(() => {
+      cy.get(loginPage.password).clear();
     });
     it('LoginPage.STANDARD: Then error message text says username is required', () => {
       cy.get(loginPage.errorMessage).should('have.text', l10n['loginPage.errors.usernameIsRequired']).and('be.visible');
@@ -166,14 +169,15 @@ describe('LoginPage: Given authenticate page opened', { testIsolation: false }, 
     it('LoginPage.STANDARD: Then password field contains error icon', { req: { bugs: ['BUG-LOGIN-002'] } }, () => {
       cy.get(loginPage.password).parent().find(loginPage.errorIcon).should('be.visible');
     });
-    after(() => {
-      cy.get(loginPage.password).clear();
-    });
   });
 
   context('LoginPage.STANDARD: When user types valid username and invalid password', () => {
     before(() => {
       cy.loginPage__logIn({ username: standardUser.username, password: examples.invalidCredentials.password });
+    });
+    after(() => {
+      cy.get(loginPage.username).clear();
+      cy.get(loginPage.password).clear();
     });
     it('LoginPage.STANDARD: Then error message text says credentials do not match any existing user', () => {
       cy.get(loginPage.errorMessage).should('have.text', l10n['loginPage.errors.userNotFound']).and('be.visible');
@@ -195,10 +199,6 @@ describe('LoginPage: Given authenticate page opened', { testIsolation: false }, 
     });
     it('LoginPage.STANDARD: Then password field contains error icon', () => {
       cy.get(loginPage.password).parent().find(loginPage.errorIcon).should('be.visible');
-    });
-    after(() => {
-      cy.get(loginPage.username).clear();
-      cy.get(loginPage.password).clear();
     });
   });
 
@@ -233,6 +233,9 @@ describe('LoginPage: Given authenticate page opened', { testIsolation: false }, 
     before(() => {
       cy.visit(urls.pages.inventory, { failOnStatusCode: false });
     });
+    after(() => {
+      cy.get(loginPage.errorClose).click();
+    });
     it('LoginPage.STANDARD: Then URL is the authenticate page', () => {
       cy.url().should('eq', urls.pages.login);
     });
@@ -259,9 +262,6 @@ describe('LoginPage: Given authenticate page opened', { testIsolation: false }, 
     });
     it('LoginPage.STANDARD: Then password field contains error icon', () => {
       cy.get(loginPage.password).parent().find(loginPage.errorIcon).should('be.visible');
-    });
-    after(() => {
-      cy.get(loginPage.errorClose).click();
     });
   });
 });

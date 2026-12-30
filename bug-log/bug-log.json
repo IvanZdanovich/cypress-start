@@ -53,7 +53,7 @@
     "status": "Open",
     "description": "API accepts negative price values which violates business logic",
     "expectedBehavior": "Should return 400 Bad Request - price must be positive number",
-    "actualBehavior": "Accepts negative values or returns 500 error",
+    "actualBehavior": "Returns 200 OK and creates the booking with the negative price",
     "endpoint": "POST /booking",
     "reproducible": true,
     "dateReported": "2025-11-11",

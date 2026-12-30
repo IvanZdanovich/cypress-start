@@ -1,8 +1,6 @@
-Cypress.Commands.add('cartPage__validateProductDetails', (chosenProducts, buggyProductData) => {
+/** Asserts the title, description and price of every chosen product, on the Cart page and on the Checkout Overview page. */
+Cypress.Commands.add('cartPage__validateProductDetails', (chosenProducts) => {
   chosenProducts.forEach((product) => {
-    if (product.title === buggyProductData.correctTitle) {
-      return;
-    }
     cy.get(cartPage.item.title)
       .contains(product.title)
       .parent()
@@ -16,19 +14,11 @@ Cypress.Commands.add('cartPage__validateProductDetails', (chosenProducts, buggyP
   });
 });
 
-/**
- * Iterates over cart item titles and asserts each one exists in the given chosenProducts array.
- * Skips the known buggy product title (BUG-INVENTORY-001).
- */
-Cypress.Commands.add('cartPage__validateChosenProductTitles', (chosenProducts, buggyProductData) => {
-  cy.get(cartPage.item.title).each(($title) => {
-    cy.wrap($title)
-      .invoke('text')
-      .then((title) => {
-        if (title === buggyProductData.wrongTitle) return;
-        const found = chosenProducts.find((p) => p && p.title === title);
-        expect(found, `Product "${title}" should be in chosen products`).to.be.an('object');
-      });
+/** Asserts that the cart lists exactly the chosen products, by title and in any order. */
+Cypress.Commands.add('cartPage__validateChosenProductTitles', (chosenProducts) => {
+  cy.get(cartPage.item.title).should(($titles) => {
+    const titles = $titles.get().map((title) => title.innerText);
+    expect(titles).to.have.members(chosenProducts.map((product) => product.title));
   });
 });
 

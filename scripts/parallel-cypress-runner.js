@@ -2,12 +2,13 @@
 /**
  * Parallel Cypress Test Runner
  *
- * Discovers Cypress test files by naming patterns and executes them in parallel chunks
- * within a single Docker container. Chunks are balanced by estimated duration: each spec
- * file is weighed by its `it` count and its test type (integration/e2e × ui/api).
+ * Discovers Cypress spec files by naming patterns, estimates how long each one takes, and runs
+ * them in parallel on one machine with one of two engines (PARALLEL_ENGINE):
+ *   native         one `cypress run --workers N`, given the specs heaviest first
+ *   cypress-start  N `cypress run` processes, each given a chunk of near-equal estimated duration
  */
 
-const { spawn, exec } = require('child_process');
+const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { finished } = require('stream');
@@ -23,12 +24,23 @@ const localRuns = (() => {
   }
 })();
 
+// Reads recorded spec durations. Absent when the Test Reports module is not installed.
+const ledger = (() => {
+  try {
+    return require('./ledger-lib');
+  } catch {
+    return null;
+  }
+})();
+
 // Configuration
 const WORKSPACE_ROOT = process.env.WORKSPACE_ROOT || process.cwd();
 const PARALLEL_STREAMS = Math.max(1, parseInt(process.env.PARALLEL_STREAMS || '3', 10));
 const SPEC_PATTERN = process.env.SPEC_PATTERN || '';
 const IS_CI = process.env.CI === 'true';
 const CHUNK_STRATEGY = process.env.CHUNK_STRATEGY || 'unified'; // 'unified' or 'domain'
+const REQUESTED_ENGINE = process.env.PARALLEL_ENGINE || ''; // 'native', 'cypress-start', or empty to choose
+const SHARD = process.env.SHARD || ''; // 'index/total': the share of the specs this machine runs, such as '2/4'
 const DRY_RUN = process.env.DRY_RUN === 'true'; // print the chunk plan without running Cypress
 
 // Estimated cost model, in seconds. A spec file costs SPEC_OVERHEAD_SECONDS (Cypress
@@ -44,6 +56,13 @@ const DEFAULT_SECONDS_PER_TEST = {
   e2eUi: 0.5,
   custom: 0.3,
 };
+
+// `cypress run --workers` first shipped in this version.
+const NATIVE_MIN_VERSION = '16.7.0';
+const ENGINES = ['native', 'cypress-start'];
+
+// A spec's recorded duration is the median of its latest runs in the ledger, so one slow run does not skew the plan.
+const RECORDED_RUNS_USED = 5;
 
 // Pre-setup tests that must run first
 const PRE_SETUP_PATTERN = '';
@@ -69,42 +88,111 @@ const TEST_DOMAINS = {
 };
 
 /**
- * Start Xvfb servers for CI environment
- * @param {number} count - Number of Xvfb servers to start
- * @returns {Promise<void>}
+ * Compare a version with a minimum, by major, minor and patch. A pre-release suffix is ignored.
+ * @param {string} version
+ * @param {string} minimum
+ * @returns {boolean}
  */
-function startXvfbServers(count) {
+function isAtLeast(version, minimum) {
+  const parts = (text) => text.split('-')[0].split('.').map(Number);
+  const actual = parts(version);
+  const wanted = parts(minimum);
+  const index = wanted.findIndex((part, i) => actual[i] !== part);
+  return index === -1 || actual[index] > wanted[index];
+}
+
+/**
+ * The Cypress installed for the workspace: its version, and the script that starts it.
+ * @returns {{ version: string, bin: string }|null} null when it is not installed
+ */
+function findCypress() {
+  try {
+    const packageFile = require.resolve('cypress/package.json', { paths: [WORKSPACE_ROOT] });
+    const { version, bin } = JSON.parse(fs.readFileSync(packageFile, 'utf8'));
+    return { version, bin: path.join(path.dirname(packageFile), bin.cypress) };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Read SHARD, the share of the specs this machine runs.
+ * @param {string} value - 'index/total', counted from 1, such as '2/4'; empty for all specs
+ * @returns {{ index: number, total: number }|null}
+ * @throws {Error} When the value is malformed or out of range
+ */
+function parseShard(value) {
+  if (!value) return null;
+  const [, index, total] = (/^(\d+)\/(\d+)$/.exec(value) || []).map(Number);
+  if (!(index >= 1 && index <= total)) throw new Error(`SHARD="${value}" is not valid. Use index/total counted from 1, such as 2/4.`);
+  return { index, total };
+}
+
+/**
+ * Choose the parallel engine. An explicit request is honoured or refused, never swapped for the other engine.
+ * @param {{ requested: string, cypressVersion: string, chunkStrategy: string }} options
+ * @returns {{ engine: string, warnings: string[] }}
+ * @throws {Error} When the requested engine is unknown, or needs a newer Cypress
+ */
+function resolveEngine({ requested, cypressVersion, chunkStrategy }) {
+  if (requested && !ENGINES.includes(requested)) throw new Error(`PARALLEL_ENGINE="${requested}" is not known. Use ${ENGINES.join(' or ')}.`);
+  const nativeSupported = Boolean(cypressVersion) && isAtLeast(cypressVersion, NATIVE_MIN_VERSION);
+  const found = cypressVersion || 'not installed';
+
+  if (requested === 'native') {
+    if (!nativeSupported) throw new Error(`PARALLEL_ENGINE=native needs Cypress ${NATIVE_MIN_VERSION} or later (found: ${found}). Update Cypress, or set PARALLEL_ENGINE=cypress-start.`);
+    const warnings = chunkStrategy === 'domain' ? ['CHUNK_STRATEGY=domain has no effect with PARALLEL_ENGINE=native; use PARALLEL_ENGINE=cypress-start to keep domains apart'] : [];
+    return { engine: 'native', warnings };
+  }
+  if (requested === 'cypress-start' || chunkStrategy === 'domain') return { engine: 'cypress-start', warnings: [] };
+  if (!nativeSupported) return { engine: 'cypress-start', warnings: [`Cypress ${NATIVE_MIN_VERSION} or later is needed for the native engine (found: ${found}); using cypress-start`] };
+  return { engine: 'native', warnings: [] };
+}
+
+const XVFB_READY_TIMEOUT_MS = 10000;
+const xvfbServers = [];
+
+/**
+ * Start one Xvfb server on a free display. Xvfb writes the display number to `-displayfd` once it accepts connections,
+ * so the number also signals that the server is ready.
+ * @returns {Promise<number>} Display number
+ */
+function startXvfbServer() {
   return new Promise((resolve, reject) => {
-    if (!IS_CI) {
-      console.log('Not in CI environment, skipping Xvfb setup');
-      resolve();
-      return;
-    }
+    const server = spawn('Xvfb', ['-displayfd', '3', '-screen', '0', '1280x1024x24', '-ac', '-nolisten', 'tcp', '-nolisten', 'unix'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe'] });
+    xvfbServers.push(server);
+    const timer = setTimeout(() => reject(new Error(`Xvfb was not ready after ${XVFB_READY_TIMEOUT_MS / 1000}s`)), XVFB_READY_TIMEOUT_MS);
+    const fail = (message) => {
+      clearTimeout(timer);
+      reject(new Error(message));
+    };
+    server.once('error', (error) => fail(error.message));
+    server.once('exit', (code) => fail(`Xvfb exited with code ${code}`));
 
-    console.log(`Starting ${count} Xvfb server(s) for parallel execution...`);
-
-    const commands = [];
-    for (let i = 99; i < 99 + count; i++) {
-      commands.push(`Xvfb :${i} -screen 0 1280x1024x24 -ac -nolisten tcp -nolisten unix > /dev/null 2>&1 &`);
-    }
-
-    // Use newlines to properly separate background commands
-    const startCommand = commands.join('\nsleep 0.1\n') + '\nsleep 0.5';
-
-    exec(startCommand, { shell: '/bin/bash' }, (error) => {
-      if (error) {
-        console.error('Failed to start Xvfb servers:', error.message);
-        reject(error);
-        return;
-      }
-
-      // Give Xvfb servers time to initialize
-      setTimeout(() => {
-        console.log(`Xvfb servers started on displays :99 to :${98 + count}`);
-        resolve();
-      }, 500);
+    let output = '';
+    server.stdio[3].setEncoding('utf8');
+    server.stdio[3].on('data', (data) => {
+      output += data;
+      if (!output.includes('\n')) return;
+      clearTimeout(timer);
+      // The server outlives this function; it must not keep Node running after the tests end.
+      server.stdio[3].destroy();
+      server.unref();
+      resolve(Number(output.trim()));
     });
   });
+}
+
+/**
+ * Start one Xvfb server per stream in CI on Linux. Elsewhere, Cypress uses the display it finds.
+ * @param {number} count - Number of Xvfb servers to start
+ * @returns {Promise<Array<number|null>>} One display per stream; null keeps the current display
+ */
+async function startXvfbServers(count) {
+  if (!IS_CI || process.platform !== 'linux') return Array(count).fill(null);
+  const displays = await Promise.all(Array.from({ length: count }, startXvfbServer));
+  console.log(`Xvfb servers ready on displays :${displays.join(', :')}`);
+  return displays;
 }
 
 const STDOUT_WRITE_CHUNK_SIZE = 64 * 1024;
@@ -146,18 +234,14 @@ function waitForStreamsToFinish(streams) {
   );
 }
 
-/**
- * Cleanup Xvfb servers on exit
- */
+/** Stop the Xvfb servers this process started. */
 function cleanupXvfbServers() {
-  if (!IS_CI) return;
-
-  exec('pkill -f Xvfb', (error) => {
-    if (error) {
-      console.error('Failed to cleanup Xvfb servers:', error.message);
-    }
-  });
+  for (const server of xvfbServers) server.kill();
 }
+
+// Code-unit order, the default sort order: unlike localeCompare it does not depend on the machine's locale, so every
+// shard sees the specs in the same order.
+const byCodeUnit = (a, b) => Number(a > b) - Number(a < b);
 
 /**
  * Discover test files matching a glob pattern
@@ -166,14 +250,9 @@ function cleanupXvfbServers() {
  */
 async function discoverTestFiles(pattern) {
   try {
-    const absolutePattern = path.join(WORKSPACE_ROOT, pattern);
-    const files = await glob(absolutePattern, {
-      nodir: true,
-      absolute: false,
-    });
-
-    // Convert to relative paths from workspace root
-    return files.map((file) => path.relative(WORKSPACE_ROOT, file)).toSorted();
+    // Patterns and spec paths keep forward slashes on Windows too: glob reads a backslash as an escape.
+    const files = await glob(pattern, { cwd: WORKSPACE_ROOT, nodir: true, posix: true });
+    return files.toSorted(byCodeUnit);
   } catch (error) {
     console.error(`Error discovering files for pattern ${pattern}:`, error.message);
     return [];
@@ -270,15 +349,56 @@ function countTests(source) {
 }
 
 /**
- * Estimate how long a spec file takes to run.
+ * The median recorded duration of each spec file, from its latest runs in the ledger.
+ * @param {Array<{ specDurations?: Object<string, number> }>} runs - Ledger runs, oldest first, durations in ms
+ * @returns {Object<string, number>} Seconds by spec path
+ */
+function recordedSeconds(runs) {
+  const byFile = {};
+  for (const run of runs.toReversed()) {
+    for (const [file, ms] of Object.entries(run.specDurations || {})) {
+      byFile[file] ??= [];
+      if (ms > 0 && byFile[file].length < RECORDED_RUNS_USED) byFile[file].push(ms);
+    }
+  }
+  const median = (values) => values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)];
+  return Object.fromEntries(
+    Object.entries(byFile)
+      .filter(([, values]) => values.length > 0)
+      .map(([file, values]) => [file, median(values) / 1000]),
+  );
+}
+
+/**
+ * Recorded durations for this run's plan. An explicit SECONDS_PER_TEST replaces them. Only CI contacts the remote;
+ * a local run reads the ledger copy fetched last.
+ * @returns {Object<string, number>} Seconds by spec path, empty when nothing is recorded
+ */
+function readRecordedSeconds() {
+  if (!ledger || process.env.SECONDS_PER_TEST) return {};
+  try {
+    return recordedSeconds(ledger.readLedger({ cwd: WORKSPACE_ROOT, fetch: IS_CI }));
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Estimate how long a spec file takes to run: its recorded duration when there is one, else its tests times the
+ * per-test cost of its type, plus the spec overhead.
  * @param {{ file: string, domain: string, tests: number }} spec
- * @param {{ specOverhead: number, secondsPerTest: Object<string, number> }} costModel
+ * @param {{ specOverhead: number, secondsPerTest: Object<string, number>, recorded?: Object<string, number> }} costModel
  * @returns {{ file: string, domain: string, tests: number, cost: number }}
  */
 function weighSpec(spec, costModel) {
+  const recorded = costModel.recorded?.[spec.file.replaceAll('\\', '/')];
+  if (recorded !== undefined) return { ...spec, cost: costModel.specOverhead + recorded };
   const perTest = costModel.secondsPerTest[spec.domain] ?? costModel.secondsPerTest.custom;
   return { ...spec, cost: costModel.specOverhead + spec.tests * perTest };
 }
+
+/** Order specs heaviest first; ties break on file path, so the same specs always give the same order. */
+const heaviestFirst = (specs) => specs.toSorted((a, b) => b.cost - a.cost || a.file.localeCompare(b.file));
 
 /**
  * Pack weighted spec files into at most numChunks chunks of near-equal estimated duration,
@@ -292,10 +412,9 @@ function weighSpec(spec, costModel) {
 function balanceIntoChunks(specs, numChunks) {
   const chunkCount = Math.min(Math.max(1, numChunks), specs.length);
   const chunks = Array.from({ length: chunkCount }, () => ({ specs: [], cost: 0, tests: 0 }));
-  const heaviestFirst = specs.toSorted((a, b) => b.cost - a.cost || a.file.localeCompare(b.file));
 
-  for (const spec of heaviestFirst) {
-    const lightest = chunks.reduce((min, chunk) => (chunk.cost < min.cost ? chunk : min));
+  for (const spec of heaviestFirst(specs)) {
+    const lightest = chunks.reduce((min, chunk) => (chunk.cost < min.cost ? chunk : min), chunks[0]);
     lightest.specs.push(spec);
     lightest.cost += spec.cost;
     lightest.tests += spec.tests;
@@ -305,6 +424,19 @@ function balanceIntoChunks(specs, numChunks) {
     ...chunk,
     specs: chunk.specs.toSorted((a, b) => a.domain.localeCompare(b.domain) || a.file.localeCompare(b.file)),
   }));
+}
+
+/**
+ * The files of one shard. Every machine computes the split alone, so it may depend only on the checkout and the cost
+ * settings: with recorded durations, a ledger update between two machines could leave a spec out of both shares.
+ * @param {Array<{ file: string, domain: string, tests: number }>} specs - All specs of the run
+ * @param {{ index: number, total: number }} shard
+ * @param {{ specOverhead: number, secondsPerTest: Object<string, number> }} costModel
+ * @returns {Set<string>} Empty when there are more machines than specs
+ */
+function shardFiles(specs, shard, { specOverhead, secondsPerTest }) {
+  const weighted = specs.map((spec) => weighSpec(spec, { specOverhead, secondsPerTest }));
+  return new Set((balanceIntoChunks(weighted, shard.total)[shard.index - 1]?.specs ?? []).map((spec) => spec.file));
 }
 
 /**
@@ -351,7 +483,7 @@ function classifyFilesIntoDomains(files) {
 function warnUnmatchedFiles(unmatchedFiles) {
   if (unmatchedFiles.length === 0) return;
 
-  console.warn(`Warning: ${unmatchedFiles.length} file(s) did not match any domain pattern and will be ignored:`);
+  console.warn(`Warning: ${unmatchedFiles.length} file(s) did not match any domain pattern and will run as the custom group:`);
   for (const file of unmatchedFiles) console.warn(`  - ${file}`);
   console.warn('  Expected patterns:');
   console.warn('    - cypress/integration/api/**/*.api.spec.js');
@@ -362,44 +494,73 @@ function warnUnmatchedFiles(unmatchedFiles) {
 }
 
 /**
+ * Start `cypress run`. SPEC_PATTERN replaces specPattern in the config, and Cypress only runs a `--spec` file that
+ * specPattern matches, so the child process gets the pattern its files were discovered with.
+ * @param {string[]} args - Arguments after `cypress run`
+ * @param {{ specPattern?: string, display?: number|null, stdio: string }} options
+ * @returns {import('child_process').ChildProcess}
+ */
+function spawnCypress(args, { specPattern = SPEC_PATTERN, display = null, stdio }) {
+  const env = { ...process.env };
+  if (specPattern) env.SPEC_PATTERN = specPattern;
+  else delete env.SPEC_PATTERN;
+  if (display !== null) env.DISPLAY = `:${display}`;
+
+  // Started through Node, not npx: Node refuses to spawn npx.cmd on Windows without a shell.
+  return spawn(process.execPath, [findCypress().bin, 'run', ...args], { stdio, cwd: WORKSPACE_ROOT, env });
+}
+
+const browserArgs = () => ['--browser', process.env.BROWSER || 'chrome'];
+
+/**
+ * The `cypress run` arguments of the native engine. Workers take specs in `--spec` order, so the heaviest start first
+ * and no long spec is left running alone at the end.
+ * @param {Array<{ file: string, cost: number }>} specs
+ * @param {number} workers
+ * @returns {string[]}
+ */
+function nativeArgs(specs, workers) {
+  const files = heaviestFirst(specs).map((spec) => spec.file);
+  return ['--workers', String(workers), '--spec', files.join(',')];
+}
+
+/**
+ * Run all specs in one `cypress run --workers`, which prints each spec's output and the summary itself.
+ * @param {Array<{ file: string, cost: number }>} specs
+ * @returns {Promise<number>} 0 when every spec passed, else 1 (Cypress itself exits with the number of failed tests)
+ */
+function runNative(specs) {
+  return new Promise((resolve) => {
+    const child = spawnCypress([...browserArgs(), ...nativeArgs(specs, PARALLEL_STREAMS)], { stdio: 'inherit' });
+    child.once('error', (error) => {
+      console.error(`Could not start Cypress: ${error.message}`);
+      resolve(1);
+    });
+    child.once('close', (exitCode) => resolve(exitCode === 0 ? 0 : 1));
+  });
+}
+
+/**
  * Execute Cypress for a specific set of spec files
  * @param {string[]} specFiles - Array of spec file paths
  * @param {string} chunkName - Name identifier for this chunk
- * @param {number} displayNumber - Unique display number for Xvfb (99+)
+ * @param {number|null} display - Xvfb display of this stream; null keeps the current display
  * @param {boolean} bufferOutput - Whether to buffer output for sequential display
+ * @param {string} [specPattern] - Pattern the files were discovered with
  * @returns {Promise<{exitCode: number, output: string, duration: number, chunkName: string, specFiles: string[]}>} Result object
  */
-function executeCypressChunk(specFiles, chunkName, displayNumber, bufferOutput = false) {
+function executeCypressChunk(specFiles, chunkName, display, bufferOutput = false, specPattern = SPEC_PATTERN) {
   return new Promise((resolve) => {
     const specArg = specFiles.join(',');
     const startTime = Date.now();
-    const browser = process.env.BROWSER || 'chrome';
 
     if (!bufferOutput) {
-      console.log(`[${chunkName}] Starting execution with ${specFiles.length} file(s) on display :${displayNumber}`);
+      console.log(`[${chunkName}] Starting execution with ${specFiles.length} file(s)`);
     }
 
     let outputBuffer = '';
 
-    const cypressArgs = ['cypress', 'run', '--spec', specArg, '--browser', browser];
-
-    // Prepare environment variables - always unset SPEC_PATTERN to prevent cypress.config.js override
-    const processEnv = { ...process.env };
-    delete processEnv.SPEC_PATTERN;
-
-    // Determine the correct npx command for cross-platform compatibility
-    // On Windows, npx is a .cmd file that requires shell or explicit .cmd extension
-    const isWindows = process.platform === 'win32';
-    const npxCommand = isWindows ? 'npx.cmd' : 'npx';
-
-    const cypressProcess = spawn(npxCommand, cypressArgs, {
-      stdio: bufferOutput ? 'pipe' : 'inherit',
-      cwd: WORKSPACE_ROOT,
-      env: {
-        ...processEnv,
-        DISPLAY: `:${displayNumber}`, // Assign unique display to avoid Xvfb conflicts
-      },
-    });
+    const cypressProcess = spawnCypress(['--spec', specArg, ...browserArgs()], { specPattern, display, stdio: bufferOutput ? 'pipe' : 'inherit' });
 
     // Buffer output if requested
     if (bufferOutput) {
@@ -505,9 +666,10 @@ function countFailedSpecFiles(result) {
 
 /**
  * Execute pre-setup tests sequentially before parallel execution
+ * @param {number|null} display - Xvfb display to use; null keeps the current display
  * @returns {Promise<{exitCode: number, preSetupFiles: string[]}>} Exit code and discovered files
  */
-async function executePreSetupTests() {
+async function executePreSetupTests(display) {
   console.log('='.repeat(80));
   console.log('Pre-Setup Tests Execution');
   console.log('='.repeat(80));
@@ -527,7 +689,7 @@ async function executePreSetupTests() {
   preSetupFiles.forEach((file) => console.log(`  - ${file}`));
   console.log('');
 
-  const result = await executeCypressChunk(preSetupFiles, 'pre-setup', 99, false);
+  const result = await executeCypressChunk(preSetupFiles, 'pre-setup', display, false, PRE_SETUP_PATTERN);
 
   console.log('='.repeat(80));
   console.log('');
@@ -621,57 +783,24 @@ function planExecutionTasks(weightedDomains) {
   return CHUNK_STRATEGY === 'domain' ? planDomainTasks(weightedDomains) : planUnifiedTasks(weightedDomains);
 }
 
-/** Run the tasks, at most PARALLEL_STREAMS at a time, each on its own Xvfb display; results in completion order. */
-async function executeTasksInParallel(executionTasks) {
+/** Run the tasks, one at a time per display, so at most `displays.length` at once; results in completion order. */
+async function executeTasksInParallel(executionTasks, displays) {
   const results = [];
-  const activePromises = new Map();
-  let taskIndex = 0;
-  const displayMap = new Map(); // Track which display is assigned to which active task
+  const queue = [...executionTasks];
 
   console.log('Starting parallel execution with buffered output...');
   console.log('');
 
-  while (taskIndex < executionTasks.length || activePromises.size > 0) {
-    // Start new tasks up to the parallel limit
-    while (taskIndex < executionTasks.length && activePromises.size < PARALLEL_STREAMS) {
-      const task = executionTasks[taskIndex];
-      const taskId = taskIndex;
-
-      // Find available display number (99 to 99+PARALLEL_STREAMS-1)
-      let displayNumber = 99;
-      const usedDisplays = new Set(displayMap.values());
-      for (let i = 0; i < PARALLEL_STREAMS; i++) {
-        const candidate = 99 + i;
-        if (!usedDisplays.has(candidate)) {
-          displayNumber = candidate;
-          break;
-        }
-      }
-      displayMap.set(taskId, displayNumber);
-
-      console.log(`[${task.name}] Starting execution with ${task.files.length} file(s) on display :${displayNumber}`);
-
-      taskIndex++;
-
-      // Add 1-second delay between starts to prevent race conditions during Xvfb initialization
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-
-      const promise = executeCypressChunk(task.files, task.name, displayNumber, true).then((result) => {
-        console.log(`[${result.chunkName}] ${result.exitCode === 0 ? '✔' : '✖'} Completed in ${result.duration}s`);
-        results.push({ task, result });
-        activePromises.delete(taskId);
-        displayMap.delete(taskId); // Free up the display number
-        return result;
-      });
-
-      activePromises.set(taskId, promise);
+  const runStream = async (display) => {
+    for (let task = queue.shift(); task; task = queue.shift()) {
+      const onDisplay = display === null ? '' : ` on display :${display}`;
+      console.log(`[${task.name}] Starting execution with ${task.files.length} file(s)${onDisplay}`);
+      const result = await executeCypressChunk(task.files, task.name, display, true);
+      console.log(`[${result.chunkName}] ${result.exitCode === 0 ? '✔' : '✖'} Completed in ${result.duration}s`);
+      results.push({ task, result });
     }
-
-    // Wait for at least one task to complete before continuing
-    if (activePromises.size > 0) {
-      await Promise.race(activePromises.values());
-    }
-  }
+  };
+  await Promise.all(displays.map(runStream));
 
   return results;
 }
@@ -699,85 +828,40 @@ async function printStreamOutputs(taskResults) {
   }
 }
 
+/** Stop the Xvfb servers when this process ends or is interrupted. */
+function registerCleanup() {
+  const stopAndExit = (code) => () => {
+    cleanupXvfbServers();
+    process.exit(code);
+  };
+  process.once('exit', cleanupXvfbServers);
+  process.once('SIGINT', stopAndExit(130));
+  process.once('SIGTERM', stopAndExit(143));
+}
+
 /**
- * Main execution function
+ * Print the spec order, then run the specs with the native engine.
+ * @param {Array<{ file: string, tests: number, cost: number }>} specs
+ * @returns {Promise<number|null>} Exit code; null in a dry run
  */
-async function runParallelTests() {
-  // Each Cypress process would save its own share of the run; save the whole run once at the end instead.
-  const runStartedAt = Date.now();
-  const saveRun = Boolean(localRuns?.archivingEnabled()) && !DRY_RUN;
-  process.env.LOCAL_RUN_ARCHIVE = 'off';
-  console.log('='.repeat(80));
-  console.log('Cypress Parallel Test Runner');
-  console.log('='.repeat(80));
-  console.log(`Workspace: ${WORKSPACE_ROOT}`);
-  console.log(`Parallel Streams: ${PARALLEL_STREAMS}`);
-  console.log(`Chunking Strategy: ${CHUNK_STRATEGY}`);
-  console.log(`CI Environment: ${IS_CI ? 'Yes' : 'No'}`);
-
-  if (SPEC_PATTERN) {
-    console.log(`Spec Pattern: ${SPEC_PATTERN}`);
-  }
-
-  console.log('='.repeat(80));
+async function runNativeEngine(specs) {
+  console.log('Spec order (heaviest first):');
+  heaviestFirst(specs).forEach((spec) => console.log(`  ~${spec.cost.toFixed(1)}s, ${spec.tests} tests, ${spec.file}`));
   console.log('');
-
-  // Start Xvfb servers if in CI environment
-  try {
-    await startXvfbServers(PARALLEL_STREAMS);
-  } catch (error) {
-    console.error('Failed to initialize Xvfb servers:', error.message);
-    process.exit(1);
+  if (DRY_RUN) {
+    console.log('DRY_RUN=true: spec order only, Cypress not started.');
+    return null;
   }
+  return runNative(specs);
+}
 
-  // Register cleanup handlers (use once to prevent duplicates)
-  const handleExit = () => {
-    cleanupXvfbServers();
-  };
-
-  const handleSigInt = () => {
-    cleanupXvfbServers();
-    process.exit(130);
-  };
-
-  const handleSigTerm = () => {
-    cleanupXvfbServers();
-    process.exit(143);
-  };
-
-  process.once('exit', handleExit);
-  process.once('SIGINT', handleSigInt);
-  process.once('SIGTERM', handleSigTerm);
-
-  // Execute pre-setup tests first
-  const { exitCode: preSetupExitCode, preSetupFiles } = await executePreSetupTests();
-  if (preSetupExitCode !== 0) {
-    console.error('Exiting due to pre-setup test failure.');
-    process.exitCode = preSetupExitCode;
-    return;
-  }
-
-  // Use pre-setup files discovered during execution to exclude them from parallel execution
-  const preSetupFilesSet = new Set(preSetupFiles);
-
-  const domainFiles = await discoverDomainFiles(preSetupFilesSet);
-
-  console.log('');
-
-  // Weigh every spec file by its `it` count and test type
-  const costModel = readCostModel(process.env);
-  costModel.warnings.forEach((warning) => console.warn(`Warning: ${warning}`));
-  const weightedDomains = Object.fromEntries(
-    Object.entries(domainFiles).map(([domainKey, files]) => [domainKey, files.map((file) => weighSpec({ file, domain: domainKey, tests: countTests(fs.readFileSync(path.join(WORKSPACE_ROOT, file), 'utf8')) }, costModel))]),
-  );
-
-  console.log(
-    `Cost model: ${costModel.specOverhead}s per spec file + per test ${Object.entries(costModel.secondsPerTest)
-      .map(([domain, seconds]) => `${domain} ${seconds}s`)
-      .join(', ')}`,
-  );
-  console.log('');
-
+/**
+ * Print the chunk plan, run it with the cypress-start engine, then print each stream's output and the summary.
+ * @param {Object<string, Array<{ file: string, tests: number, cost: number }>>} weightedDomains
+ * @param {Array<number|null>} displays - One per stream
+ * @returns {Promise<number|null>} Exit code; null in a dry run
+ */
+async function runChunkEngine(weightedDomains, displays) {
   const executionTasks = planExecutionTasks(weightedDomains);
 
   console.log('');
@@ -785,20 +869,14 @@ async function runParallelTests() {
   console.log('='.repeat(80));
   console.log('');
 
-  if (executionTasks.length === 0) {
-    console.log('No test files found. Exiting.');
-    process.exitCode = 0;
-    return;
-  }
-
   if (DRY_RUN) {
     console.log('DRY_RUN=true: chunk plan only, Cypress not started.');
-    return;
+    return null;
   }
 
   // Execute tasks with concurrency control
   const startTime = Date.now();
-  const taskResults = await executeTasksInParallel(executionTasks);
+  const taskResults = await executeTasksInParallel(executionTasks, displays);
 
   await printStreamOutputs(taskResults);
 
@@ -819,21 +897,137 @@ async function runParallelTests() {
   console.log(`Success Rate (spec files): ${totalSpecFiles > 0 ? (((totalSpecFiles - failedSpecFiles) / totalSpecFiles) * 100).toFixed(1) : '0.0'}%`);
   console.log('='.repeat(80));
 
+  return failedTasks > 0 ? 1 : 0;
+}
+
+/**
+ * Keep this machine's share of the discovered specs and estimate how long each one takes.
+ * @param {Object<string, string[]>} domainFiles - Spec files by test domain
+ * @param {{ index: number, total: number }|null} shard
+ * @returns {{ weightedDomains: Object<string, Array<object>>, allSpecs: Array<object>, discoveredCount: number }}
+ */
+function weighDomains(domainFiles, shard) {
+  const costModel = { ...readCostModel(process.env), recorded: readRecordedSeconds() };
+  costModel.warnings.forEach((warning) => console.warn(`Warning: ${warning}`));
+  const discovered = Object.entries(domainFiles).flatMap(([domain, files]) => files.map((file) => ({ file, domain, tests: countTests(fs.readFileSync(path.join(WORKSPACE_ROOT, file), 'utf8')) })));
+  const share = shard && shardFiles(discovered, shard, costModel);
+  const specsToRun = share ? discovered.filter((spec) => share.has(spec.file)) : discovered;
+  const weightedDomains = Object.groupBy(
+    specsToRun.map((spec) => weighSpec(spec, costModel)),
+    (spec) => spec.domain,
+  );
+
+  console.log(
+    `Cost model: ${costModel.specOverhead}s per spec file + per test ${Object.entries(costModel.secondsPerTest)
+      .map(([domain, seconds]) => `${domain} ${seconds}s`)
+      .join(', ')}`,
+  );
+  const allSpecs = Object.values(weightedDomains).flat();
+  if (shard) console.log(`Shard ${shard.index} of ${shard.total} runs ${allSpecs.length} of ${discovered.length} spec file(s)`);
+  const recordedCount = allSpecs.filter((spec) => spec.file.replaceAll('\\', '/') in costModel.recorded).length;
+  console.log(`Recorded durations: ${recordedCount} of ${allSpecs.length} spec file(s); the cost model estimates the rest`);
+  console.log('');
+
+  return { weightedDomains, allSpecs, discoveredCount: discovered.length };
+}
+
+/** Print the settings of this run, and what the engine choice warned about. */
+function printHeader(engine, shard, warnings) {
+  console.log('='.repeat(80));
+  console.log('Cypress Parallel Test Runner');
+  console.log('='.repeat(80));
+  console.log(`Workspace: ${WORKSPACE_ROOT}`);
+  console.log(`Engine: ${engine}`);
+  console.log(`Parallel Streams: ${PARALLEL_STREAMS}`);
+  if (engine !== 'native') console.log(`Chunking Strategy: ${CHUNK_STRATEGY}`);
+  if (shard) console.log(`Shard: ${shard.index} of ${shard.total}`);
+  console.log(`CI Environment: ${IS_CI ? 'Yes' : 'No'}`);
+
+  if (SPEC_PATTERN) {
+    console.log(`Spec Pattern: ${SPEC_PATTERN}`);
+  }
+
+  console.log('='.repeat(80));
+  console.log('');
+
+  warnings.forEach((warning) => console.warn(`Warning: ${warning}`));
+}
+
+/**
+ * Main execution function
+ */
+async function runParallelTests() {
+  // Each Cypress process would save its own share of the run; save the whole run once at the end instead.
+  const runStartedAt = Date.now();
+  const cypress = findCypress();
+  const { engine, warnings } = resolveEngine({ requested: REQUESTED_ENGINE, cypressVersion: cypress?.version ?? '', chunkStrategy: CHUNK_STRATEGY });
+  if (!cypress && !DRY_RUN) throw new Error('Cypress is not installed. Run `npm install` first.');
+  const shard = parseShard(SHARD);
+  const isNative = engine === 'native';
+  const saveRun = Boolean(localRuns?.archivingEnabled()) && !DRY_RUN;
+  process.env.LOCAL_RUN_ARCHIVE = 'off';
+  printHeader(engine, shard, warnings);
+
+  registerCleanup();
+
+  // Parallel Cypress processes would compete for one display. A native run starts and shares its own.
+  const displays = isNative || DRY_RUN ? Array(PARALLEL_STREAMS).fill(null) : await startXvfbServers(PARALLEL_STREAMS);
+
+  // Execute pre-setup tests first
+  const { exitCode: preSetupExitCode, preSetupFiles } = await executePreSetupTests(displays[0]);
+  if (preSetupExitCode !== 0) {
+    console.error('Exiting due to pre-setup test failure.');
+    process.exitCode = preSetupExitCode;
+    return;
+  }
+
+  // Use pre-setup files discovered during execution to exclude them from parallel execution
+  const preSetupFilesSet = new Set(preSetupFiles);
+
+  const domainFiles = await discoverDomainFiles(preSetupFilesSet);
+
+  console.log('');
+
+  const { weightedDomains, allSpecs, discoveredCount } = weighDomains(domainFiles, shard);
+
+  if (allSpecs.length === 0) {
+    console.log(discoveredCount > 0 ? 'No spec files in this shard. Exiting.' : 'No test files found. Exiting.');
+    return;
+  }
+
+  const exitCode = isNative ? await runNativeEngine(allSpecs) : await runChunkEngine(weightedDomains, displays);
+  if (exitCode === null) return;
+
   if (saveRun) {
     const id = localRuns.archiveLocalRun({ startedAt: runStartedAt, env: process.env.TARGET_ENV || 'qa' });
     if (id) console.log(`Local run saved for the dashboard: ${id}`);
   }
 
   // Set exit code instead of exiting so stdout/stderr are fully flushed before Node exits
-  process.exitCode = failedTasks > 0 ? 1 : 0;
+  process.exitCode = exitCode;
 }
 
-module.exports = { readCostModel, countTests, weighSpec, balanceIntoChunks, describeChunk, classifyFilesIntoDomains, DEFAULT_SECONDS_PER_TEST, DEFAULT_SPEC_OVERHEAD_SECONDS };
+module.exports = {
+  parseShard,
+  shardFiles,
+  resolveEngine,
+  isAtLeast,
+  recordedSeconds,
+  nativeArgs,
+  readCostModel,
+  countTests,
+  weighSpec,
+  balanceIntoChunks,
+  describeChunk,
+  classifyFilesIntoDomains,
+  DEFAULT_SECONDS_PER_TEST,
+  DEFAULT_SPEC_OVERHEAD_SECONDS,
+};
 
 // Run only when executed directly, so tests can require the pure helpers
 if (require.main === module) {
   runParallelTests().catch((error) => {
-    console.error('Fatal error:', error);
+    console.error(`Fatal error: ${error.message}`);
     process.exit(1);
   });
 }

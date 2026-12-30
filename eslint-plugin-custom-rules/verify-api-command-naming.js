@@ -1,3 +1,5 @@
+const { staticText } = require('./_spec-blocks.js');
+
 // Compiled once at module scope — reused across every file and every call.
 const VALID_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 const RESOURCE_PATTERN = /^[a-z]\w*$/;
@@ -23,7 +25,7 @@ module.exports = {
     const filename = context.filename || context.getFilename?.() || '';
 
     // Only apply this rule to API command files
-    if (!filename.includes('/commands/api/') || !filename.endsWith('.api.commands.js')) {
+    if (!/[\\/]commands[\\/]api[\\/]/.test(filename) || !filename.endsWith('.api.commands.js')) {
       return {};
     }
 
@@ -65,9 +67,9 @@ module.exports = {
       'CallExpression[callee.object.object.name="Cypress"][callee.object.property.name="Commands"][callee.property.name="add"]'(node) {
         const commandNameNode = node.arguments[0];
 
-        if (commandNameNode && commandNameNode.type === 'Literal') {
-          const commandName = commandNameNode.value;
+        const commandName = staticText(commandNameNode);
 
+        if (commandName !== null) {
           const error = validateApiCommandName(commandName);
 
           if (error) {

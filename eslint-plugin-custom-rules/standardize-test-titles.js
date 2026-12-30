@@ -1,11 +1,5 @@
 const { isSpecFile } = require('./_spec-files.js');
-function getNodeTitle(node) {
-  const arg = node.arguments[0];
-  if (!arg) return null;
-  if (arg.type === 'Literal' && typeof arg.value === 'string') return arg.value;
-  if (arg.type === 'TemplateLiteral' && arg.expressions.length === 0) return arg.quasis[0].value.cooked;
-  return null;
-}
+const { blockOf, staticText } = require('./_spec-blocks.js');
 
 function getNodeQuoteChar(node) {
   const arg = node.arguments[0];
@@ -32,9 +26,9 @@ const COMMON_REPLACEMENTS = [
   [/\(/g, ''],
   [/\)/g, ''],
   [/\{/g, ''],
-  [/\\}/g, ''],
+  [/}/g, ''],
   [/\[/g, ''],
-  [/\\]/g, ''],
+  [/]/g, ''],
   [/%/g, ' percent'],
   [/&/g, ' and '],
   [/ > /g, ' more than '],
@@ -150,8 +144,8 @@ module.exports = {
   create(context) {
     if (!isSpecFile(context.filename)) return {};
     const filename = context.filename;
-    const isApiTest = filename.includes('/integration/api/');
-    const isUiTest = filename.includes('/integration/ui/') || filename.includes('/e2e/ui/');
+    const isApiTest = /[\\/]integration[\\/]api[\\/]/.test(filename);
+    const isUiTest = /[\\/](integration|e2e)[\\/]ui[\\/]/.test(filename);
 
     // Select the pre-built rule set — no regex allocation at lint time.
     let replacementRules;
@@ -184,7 +178,7 @@ module.exports = {
     }
 
     function checkAndFixTestTitle(node) {
-      const title = getNodeTitle(node);
+      const title = staticText(node.arguments[0]);
       if (title === null) {
         return;
       }
@@ -204,23 +198,8 @@ module.exports = {
     }
 
     return {
-      'CallExpression[callee.name="describe"]'(node) {
-        checkAndFixTestTitle(node);
-      },
-      'CallExpression[callee.object.name="describe"][callee.property.name="skip"]'(node) {
-        checkAndFixTestTitle(node);
-      },
-      'CallExpression[callee.name="context"]'(node) {
-        checkAndFixTestTitle(node);
-      },
-      'CallExpression[callee.object.name="context"][callee.property.name="skip"]'(node) {
-        checkAndFixTestTitle(node);
-      },
-      'CallExpression[callee.name="it"]'(node) {
-        checkAndFixTestTitle(node);
-      },
-      'CallExpression[callee.object.name="it"][callee.property.name="skip"]'(node) {
-        checkAndFixTestTitle(node);
+      CallExpression(node) {
+        if (['describe', 'context', 'it'].includes(blockOf(node).name)) checkAndFixTestTitle(node);
       },
     };
   },

@@ -37,6 +37,24 @@ on:
           - '2'
           - '3'
           - '4'
+      machines:
+        description: 'Number of CI machines to split the specs across'
+        required: false
+        default: '1'
+        type: choice
+        options:
+          - '1'
+          - '2'
+          - '3'
+          - '4'
+      parallel_engine:
+        description: 'Parallel engine (native = cypress run --workers)'
+        required: false
+        default: 'native'
+        type: choice
+        options:
+          - native
+          - cypress-start
       browser:
         description: 'Browser to run tests in'
         required: false
@@ -109,26 +127,33 @@ jobs:
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_cypress_tests != false }}
     # The job runs inside the prebuilt image instead of building the Dockerfile, which took over a minute per run.
     # Keep the tag equal to the cypress version in package-lock.json; on a mismatch, npm ci downloads the binary.
-    container: cypress/included:16.6.0
+    container: cypress/included:16.7.0
+    strategy:
+      # One machine's failed tests must not cancel the others.
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.machines == '4' && '[1,2,3,4]' || inputs.machines == '3' && '[1,2,3]' || inputs.machines == '2' && '[1,2]' || '[1]') }}
     defaults:
       run:
         # Steps in a container use sh by default.
         shell: bash
     env:
-      # The image sets CI=1; the parallel runner and the results collector check for 'true'.
+      # The image sets CI=1; the parallel runner checks for 'true'.
       CI: 'true'
       TARGET_ENV: ${{ inputs.target_env || 'dev' }}
       LANGUAGE: ${{ inputs.language || 'en' }}
       COLOUR_THEME: ${{ inputs.colour_theme || 'default' }}
       BROWSER: ${{ inputs.browser || 'chrome' }}
       PARALLEL_STREAMS: ${{ inputs.parallel_streams || '2' }}
+      PARALLEL_ENGINE: ${{ inputs.parallel_engine || 'native' }}
+      SHARD: ${{ matrix.shard }}/${{ inputs.machines || '1' }}
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
 
       # The checkout belongs to the runner user, while container steps run as root, so git refuses the repository as
-      # "dubious ownership" unless it is marked safe. The results collector uses git.
+      # "dubious ownership" unless it is marked safe. The parallel runner reads the ledger with git.
       - name: Trust the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
@@ -175,7 +200,7 @@ jobs:
         run: npm ci
 
       - name: Generate locale and theme files
-        run: npm run pretest
+        run: npm run pretest --if-present
 
       - name: Run Cypress tests
         id: cypress
@@ -183,8 +208,62 @@ jobs:
           SPEC_PATTERN: ${{ steps.spec-pattern.outputs.SPEC_PATTERN }}
         run: npm run test:parallel
 
-      - name: Register flaky tests
+      - name: Clean up sensitive files
         if: always()
+        run: |
+          rm -rf cypress/sensitive-data
+
+      - name: Upload this machine's results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: shard-results-${{ github.run_number }}-${{ matrix.shard }}
+          overwrite: true
+          path: |
+            cypress/reports/
+            cypress/screenshots/
+            cypress/videos/
+          retention-days: 7
+
+  # One job for the results of all machines: the ledger holds one entry per run, and the reports need every spec.
+  collect-results:
+    runs-on: ubuntu-latest
+    needs: cypress-tests
+    if: ${{ !cancelled() && needs.cypress-tests.result != 'skipped' }}
+    env:
+      TARGET_ENV: ${{ inputs.target_env || 'dev' }}
+      LANGUAGE: ${{ inputs.language || 'en' }}
+      COLOUR_THEME: ${{ inputs.colour_theme || 'default' }}
+      BROWSER: ${{ inputs.browser || 'chrome' }}
+      MACHINES: ${{ inputs.machines || '1' }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '>=26.15.1'
+          cache: 'npm'
+
+      # Report names carry the machine's index, so the files of all machines fit in one folder.
+      - name: Download the results of all machines
+        uses: actions/download-artifact@v8
+        with:
+          pattern: shard-results-${{ github.run_number }}-*
+          path: cypress
+          merge-multiple: true
+
+      - name: Warn about machines without reports
+        run: |
+          for index in $(seq 1 "$MACHINES"); do
+            if ! ls cypress/reports/separate-reports/*-shard-"$index"*.json > /dev/null 2>&1; then
+              echo "::warning::Machine $index of $MACHINES has no reports: it had no specs, or it stopped before running them."
+            fi
+          done
+
+      - name: Register flaky tests
         env:
           RESULTS_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
           # git commit-tree needs an author/committer identity; actions/checkout
@@ -195,10 +274,14 @@ jobs:
           GIT_COMMITTER_EMAIL: '41898282+github-actions[bot]@users.noreply.github.com'
         run: node scripts/collect-test-results.js --reports-dir cypress/reports/separate-reports
 
+      - name: Install report dependencies
+        if: ${{ !cancelled() && inputs.generate_signoff_report == true }}
+        run: npm ci --ignore-scripts
+
       # The sign-off report joins the spec sources with this run's mochawesome JSON and screenshots
       # (both under cypress/reports), so it runs in this job, even when tests fail.
       - name: Generate sign-off report
-        if: ${{ always() && inputs.generate_signoff_report == true }}
+        if: ${{ !cancelled() && inputs.generate_signoff_report == true }}
         env:
           # Optional repository variables; the script falls back to "Cypress Start".
           APP_NAME: ${{ vars.APP_NAME }}
@@ -210,7 +293,7 @@ jobs:
             --output-dir reports
 
       - name: Upload sign-off report
-        if: ${{ always() && inputs.generate_signoff_report == true }}
+        if: ${{ !cancelled() && inputs.generate_signoff_report == true }}
         uses: actions/upload-artifact@v7
         with:
           name: signoff-report-${{ github.run_number }}-${{ github.run_attempt }}
@@ -218,13 +301,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-      - name: Clean up sensitive files
-        if: always()
-        run: |
-          rm -rf cypress/sensitive-data
-
       - name: Upload test results
-        if: always()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: cypress-results-${{ github.run_number }}
@@ -236,7 +314,7 @@ jobs:
 
   generate-dashboard:
     runs-on: ubuntu-latest
-    needs: cypress-tests
+    needs: [cypress-tests, collect-results]
     # Built by hand only: pushes, pull requests and scheduled runs have no inputs. With the tests turned off it shows the
     # CI history alone. A separate job, because the test image has no GitHub CLI to read other projects with, and so the
     # tests never see the token.
@@ -339,7 +417,7 @@ jobs:
 
   generate-flaky-report:
     runs-on: ubuntu-latest
-    needs: cypress-tests
+    needs: [cypress-tests, collect-results]
     # When cypress-tests runs: waits for it to finish (capturing the latest run data).
     # When cypress-tests is skipped (run_cypress_tests=false): runs independently against
     # the historical ledger on the test-results branch.

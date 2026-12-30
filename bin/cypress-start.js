@@ -30,7 +30,7 @@ const OPTIONAL_MODULES = {
     name: 'ESLint Custom Rules',
     description: 'Custom ESLint rules for test title standardization, validation, and JSON structure definitions',
     // setup-git-hooks.js and pre-commit-lint.js both require git-exec-lib.js; the hook runs pre-commit-lint.js.
-    files: ['eslint-plugin-custom-rules/', 'eslint.config.mjs', 'scripts/setup-git-hooks.js', 'scripts/pre-commit-lint.js', 'scripts/git-exec-lib.js', 'scripts/thresholds.json', '.prettierrc.js', '.prettierignore'],
+    files: ['eslint-plugin-custom-rules/', 'eslint.config.mjs', 'scripts/setup-git-hooks.js', 'scripts/pre-commit-lint.js', 'scripts/git-exec-lib.js', 'scripts/thresholds.json', 'sonar-project.properties', '.prettierrc.js', '.prettierignore'],
     scripts: {
       lint: 'eslint . --format stylish --fix',
       'lint:check': 'node scripts/pre-commit-lint.js',
@@ -56,9 +56,10 @@ const OPTIONAL_MODULES = {
   },
   parallelRunner: {
     name: 'Parallel Test Execution',
-    description: 'Script for running tests in parallel with custom configuration',
+    description: 'Script for running tests in parallel, with Cypress workers or its own streams',
     // The runner saves each whole run for the dashboard's Local runs tab through local-runs-lib.js.
-    files: ['scripts/parallel-cypress-runner.js', 'scripts/local-runs-lib.js', 'scripts/git-exec-lib.js', 'scripts/__tests__/parallel-runner.test.js'],
+    // It reads recorded spec durations through ledger-lib.js.
+    files: ['scripts/parallel-cypress-runner.js', 'scripts/local-runs-lib.js', 'scripts/ledger-lib.js', 'scripts/git-exec-lib.js', 'scripts/__tests__/parallel-runner.test.js'],
     scripts: { 'test:parallel': 'node scripts/parallel-cypress-runner.js', 'test:scripts': 'node --test scripts/__tests__' },
     // espree counts the `it` blocks in each spec file to balance chunks by estimated duration.
     devDependencies: ['glob', 'espree'],
@@ -140,6 +141,8 @@ const OPTIONAL_MODULES = {
 const FULL_SETUP_SCRIPTS = {
   test: 'cypress run --headless',
   pretest: 'node scripts/l10n.js activate && node scripts/l10n.js types && node scripts/colours.js activate && node scripts/colours.js types',
+  // npm runs `pretest` before `test` only, and the specs do not compile without the files it generates.
+  'pretest:parallel': 'npm run pretest',
   debug: 'cross-env LANGUAGE=en COLOUR_THEME=default npm run pretest && cross-env LANGUAGE=en COLOUR_THEME=default npx cypress open --browser chrome',
   l10n: 'node scripts/l10n.js',
   'l10n:gen-types': 'node scripts/l10n.js types',
@@ -271,6 +274,10 @@ function isExcludedFromUpdate(relPath) {
 // lint thresholds, dashboard settings). An update creates them when missing but never
 // overwrites an existing copy.
 const SEED_ONLY_FILES = new Set(['bug-log/bug-log.json', 'scripts/excluded-runs.json', 'scripts/thresholds.json', 'scripts/dashboard/config.json']);
+
+// Files that need the Cypress suite itself, so choosing single modules leaves them out: this workflow runs generated specs
+// against the suite's config, and would fail on every package-lock.json change in a project without it.
+const FULL_SETUP_ONLY_FILES = new Set(['.github/workflows/parallel-runner-tests.yml']);
 
 function isSeedOnlyFile(relPath) {
   return SEED_ONLY_FILES.has(relPath.split(path.sep).join('/'));
@@ -566,7 +573,7 @@ function copyModuleEntry(projectPath, tempPath, filePath) {
   if (!fs.existsSync(sourcePath)) return [];
   const isDirectory = fs.statSync(sourcePath).isDirectory();
   const files = isDirectory ? buildTemplateFileList(sourcePath).map((rel) => path.posix.join(filePath, rel)) : [filePath];
-  const managed = files.filter((rel) => !isExcludedFromUpdate(rel));
+  const managed = files.filter((rel) => !isExcludedFromUpdate(rel) && !FULL_SETUP_ONLY_FILES.has(rel));
   for (const rel of managed) {
     const destPath = path.join(projectPath, rel);
     if (isSeedOnlyFile(rel) && fs.existsSync(destPath)) continue;
@@ -1035,6 +1042,9 @@ ${COLORS.bright}Summary:${COLORS.reset}
   ${COLORS.green}• ${added} file(s) added${COLORS.reset}
   ${COLORS.blue}• ${updated} file(s) updated${COLORS.reset}
   ${COLORS.yellow}• ${deleted} obsolete file(s) removed${COLORS.reset}
+
+${COLORS.bright}Install the updated dependencies:${COLORS.reset}
+  Run ${COLORS.cyan}npm install${COLORS.reset}: the update changes package.json but installs nothing.
 ${referencesNote}
 ${rollbackSection}
 ${COLORS.bright}Useful Links:${COLORS.reset}

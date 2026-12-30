@@ -3,7 +3,7 @@ import { DEFAULT_SORT, PRICE_FORMAT, PRODUCT_COUNT, SORT_OPTIONS } from '../../c
 
 describe('InventoryPage: Given STANDARD user on Inventory page, no products are added to cart', { testIsolation: false }, () => {
   let standardUser;
-  let chosenProducts = [];
+  const chosenProducts = [];
 
   before(() => {
     cy.common__getUserDataByRole(userRoles.STANDARD).then((user) => {
@@ -24,9 +24,9 @@ describe('InventoryPage: Given STANDARD user on Inventory page, no products are 
       cy.url().should('eq', urls.pages.inventory);
     });
     it('InventoryPage.STANDARD: Then page title should be displayed', () => {
-      cy.get(inventoryPage.title).should('have.text', l10n['inventoryPage.title']);
+      cy.get(inventoryPage.title).should('have.text', l10n['inventoryPage.title']).and('be.visible');
     });
-    it('InventoryPage.STANDARD: Then default sorting dropdown with default value', () => {
+    it('InventoryPage.STANDARD: Then sorting dropdown shows the default option', () => {
       cy.inventoryPage__verifySortingDropdown(DEFAULT_SORT);
     });
     it('InventoryPage.Footer.STANDARD: Then LinkedIn icon with link should be displayed', () => {
@@ -41,8 +41,8 @@ describe('InventoryPage: Given STANDARD user on Inventory page, no products are 
     it('InventoryPage.Footer.STANDARD: Then the Copyright notice with actual year should be displayed', () => {
       cy.footerComp__verifyCopyright();
     });
-    it.skip('InventoryPage.Footer.STANDARD: Then Terms Of Service link should be displayed', { req: { bugs: ['BUG-FOOTER-002'] } }, () => {});
-    it.skip('InventoryPage.Footer.STANDARD: Then Privacy Policy link should be displayed', { req: { bugs: ['BUG-FOOTER-003'] } }, () => {});
+    it.skip('InventoryPage.Footer.STANDARD: Then Terms Of Service link should be displayed', { req: { bugs: ['BUG-FOOTER-002'], note: 'Blocked: the footer names the Terms of Service in plain text, so there is no link to check.' } }, () => {});
+    it.skip('InventoryPage.Footer.STANDARD: Then Privacy Policy link should be displayed', { req: { bugs: ['BUG-FOOTER-003'], note: 'Blocked: the footer names the Privacy Policy in plain text, so there is no link to check.' } }, () => {});
     it('InventoryPage.STANDARD: Then default number of product cards should be displayed', () => {
       cy.get(inventoryPage.cards).should('have.length', PRODUCT_COUNT);
     });
@@ -205,10 +205,10 @@ describe('InventoryPage: Given STANDARD user on Inventory page, no products are 
       cy.url().should('eq', urls.pages.cart);
     });
     it('InventoryPage.STANDARD: Then Cart page title is displayed', () => {
-      cy.get(cartPage.title).should('have.text', l10n['cartPage.title']);
+      cy.get(cartPage.title).should('have.text', l10n['cartPage.title']).and('be.visible');
     });
     it('InventoryPage.Card.STANDARD: Then appropriate products are presented in the table', { req: { bugs: ['BUG-INVENTORY-001'] } }, () => {
-      cy.cartPage__validateChosenProductTitles(chosenProducts, examples.buggyProductData);
+      cy.cartPage__validateChosenProductTitles(chosenProducts);
     });
     it('InventoryPage.Card.STANDARD: Then the total number of products is correct', () => {
       cy.get(cartPage.items).should('have.length', examples.cartBadgeCounts.twoProducts);
@@ -223,7 +223,7 @@ describe('InventoryPage: Given STANDARD user on Inventory page, no products are 
       cy.url().should('eq', urls.pages.inventory);
     });
     it('InventoryPage.STANDARD: Then Inventory page title is displayed', () => {
-      cy.get(inventoryPage.title).should('have.text', l10n['inventoryPage.title']);
+      cy.get(inventoryPage.title).should('have.text', l10n['inventoryPage.title']).and('be.visible');
     });
     it('InventoryPage.Header.STANDARD: Then the Cart button with an appropriate number on the badge is displayed', () => {
       cy.headerComp__verifyCartBadge(examples.cartBadgeCounts.twoProducts);
@@ -266,9 +266,7 @@ describe('InventoryPage: Given STANDARD user on Inventory page, no products are 
         .eq(examples.productIndices.notAdded)
         .invoke('text')
         .then((text) => {
-          if (text !== examples.buggyProductData.wrongTitle) {
-            productForReview = { title: text };
-          }
+          productForReview = { title: text };
         });
       cy.then(() => {
         cy.get(inventoryPage.cards).eq(examples.productIndices.notAdded).find(inventoryPage.card.title).click();
@@ -278,14 +276,7 @@ describe('InventoryPage: Given STANDARD user on Inventory page, no products are 
       cy.url().should('contain', urls.pages.item);
     });
     it('InventoryPage.STANDARD: Then Product title should be displayed', { req: { bugs: ['BUG-INVENTORY-001'] } }, () => {
-      cy.get(productPage.title)
-        .invoke('text')
-        .then((text) => {
-          if (text === examples.buggyProductData.wrongTitle) {
-            return;
-          }
-          cy.get(productPage.title).should('have.text', productForReview.title);
-        });
+      cy.get(productPage.title).should('have.text', productForReview.title).and('be.visible');
     });
   });
 
@@ -297,7 +288,7 @@ describe('InventoryPage: Given STANDARD user on Inventory page, no products are 
       cy.url().should('eq', urls.pages.inventory);
     });
     it('InventoryPage.STANDARD: Then Inventory page title is displayed', () => {
-      cy.get(inventoryPage.title).should('have.text', l10n['inventoryPage.title']);
+      cy.get(inventoryPage.title).should('have.text', l10n['inventoryPage.title']).and('be.visible');
     });
     it('InventoryPage.Header.STANDARD: Then the Cart button with an appropriate number on the badge is displayed', () => {
       cy.headerComp__verifyCartBadge(examples.cartBadgeCounts.twoProducts);
@@ -313,10 +304,10 @@ describe('InventoryPage: Given STANDARD user on Inventory page, no products are 
       cy.inventoryPage__removeProductFromCart(examples.productIndices.firstAdded);
       cy.inventoryPage__removeProductFromCart(examples.productIndices.secondAdded);
     });
-    it('InventoryPage.Header.STANDARD: Then the Cart button badge is not existed', () => {
+    it('InventoryPage.Header.STANDARD: Then the Cart badge is not displayed', () => {
       cy.headerComp__verifyCartBadge(examples.cartBadgeCounts.empty);
     });
-    it('InventoryPage.Card.STANDARD: Then the all the product cards have add to cart buttons', () => {
+    it('InventoryPage.Card.STANDARD: Then all the product cards have add to cart buttons', () => {
       cy.get(inventoryPage.card.add).should('have.length', PRODUCT_COUNT);
     });
   });

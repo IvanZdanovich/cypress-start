@@ -2,6 +2,7 @@
  * ESLint Rule: prevent-integration-examples-loops
  * // ...existing code...
  */
+const { blockOf } = require('./_spec-blocks.js');
 const { isSpecFile } = require('./_spec-files.js');
 
 // Patterns compiled once at module scope — reused across every file and every
@@ -36,7 +37,7 @@ module.exports = {
     return {
       // Track when we're inside describe/context/it blocks using depth counters
       CallExpression(node) {
-        const calleeName = node.callee.name;
+        const calleeName = blockOf(node).name;
         if (['describe', 'context', 'it', 'specify', 'test'].includes(calleeName)) {
           if (['describe', 'context'].includes(calleeName)) {
             describeDepth++;
@@ -67,7 +68,7 @@ module.exports = {
       },
 
       'CallExpression:exit'(node) {
-        const calleeName = node.callee.name;
+        const calleeName = blockOf(node).name;
         if (['describe', 'context', 'it', 'specify', 'test'].includes(calleeName)) {
           if (['describe', 'context'].includes(calleeName)) {
             describeDepth--;

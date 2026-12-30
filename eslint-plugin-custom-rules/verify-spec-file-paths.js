@@ -108,7 +108,8 @@ module.exports = {
     schema: [],
   },
   create(context) {
-    const cwd = context.cwd || context.getCwd?.() || process.cwd();
+    // The project root, not the working directory: ESLint may run from a subfolder.
+    const cwd = path.resolve(__dirname, '..');
     const filename = context.filename || context.getFilename?.();
     if (!filename) {
       return {};

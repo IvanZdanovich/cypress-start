@@ -11,6 +11,7 @@ describe('InventoryPage: Given STANDARD user on Inventory page, Header component
     cy.then(() => {
       cy.visit('/');
       cy.loginPage__logIn(standardUser);
+      cy.headerComp__resetAppState();
     });
   });
 
@@ -73,7 +74,7 @@ describe('InventoryPage: Given STANDARD user on Inventory page, Header component
 
   context('InventoryPage.Header.STANDARD: When user adds products to cart', () => {
     before(() => {
-      cy.inventoryPage__addProductToCart(examples.addedProductIndex);
+      cy.inventoryPage__addProductToCart(examples.productIndices.added);
     });
     it('InventoryPage.Header.STANDARD: Then Cart badge displays count of added products', () => {
       cy.headerComp__verifyCartBadge(examples.cartBadgeCounts.oneProduct);
@@ -93,7 +94,7 @@ describe('InventoryPage: Given STANDARD user on Inventory page, Header component
       cy.get(headerComp.sidebar.container).should('not.be.visible');
     });
     it('InventoryPage.Header.STANDARD: Then Remove buttons remain unchanged', { req: { bugs: ['BUG-HEADER-001'] } }, () => {
-      cy.get(inventoryPage.cards).eq(examples.addedProductIndex).find(inventoryPage.card.remove).should('be.visible');
+      cy.get(inventoryPage.cards).eq(examples.productIndices.added).find(inventoryPage.card.remove).should('be.visible');
     });
   });
 
@@ -105,7 +106,7 @@ describe('InventoryPage: Given STANDARD user on Inventory page, Header component
       cy.url().should('eq', urls.pages.cart);
     });
     it('InventoryPage.Header.STANDARD: Then Cart page title is displayed', () => {
-      cy.get(cartPage.title).should('have.text', l10n['cartPage.title']);
+      cy.get(cartPage.title).should('have.text', l10n['cartPage.title']).and('be.visible');
     });
     it('InventoryPage.Header.STANDARD: Then Cart button is displayed', () => {
       cy.get(headerComp.openCart).should('be.visible');
@@ -127,7 +128,7 @@ describe('InventoryPage: Given STANDARD user on Inventory page, Header component
       cy.url().should('eq', urls.pages.inventory);
     });
     it('InventoryPage.Header.STANDARD: Then Inventory page title is displayed', () => {
-      cy.get(inventoryPage.title).should('have.text', l10n['inventoryPage.title']);
+      cy.get(inventoryPage.title).should('have.text', l10n['inventoryPage.title']).and('be.visible');
     });
     it('InventoryPage.Header.STANDARD: Then Cart button is displayed', () => {
       cy.get(headerComp.openCart).should('be.visible');
@@ -148,7 +149,7 @@ describe('InventoryPage: Given STANDARD user on Inventory page, Header component
       cy.url().should('eq', urls.pages.login);
     });
     it('InventoryPage.Header.STANDARD: Then Login page title is displayed', () => {
-      cy.get(loginPage.title).should('have.text', l10n['loginPage.title']);
+      cy.get(loginPage.title).should('have.text', l10n['loginPage.title']).and('be.visible');
     });
   });
 });

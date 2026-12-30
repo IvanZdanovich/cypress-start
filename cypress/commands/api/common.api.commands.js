@@ -1,3 +1,5 @@
+import { HTTP_STATUS } from '../../constants/api/common.api.constraints';
+
 Cypress.Commands.add('commonAPI__getTokenByRole__POST', (role) => {
   let token;
   cy.then(() => {
@@ -27,7 +29,7 @@ Cypress.Commands.add('commonAPI__getTokenByRole__POST', (role) => {
                 headers: { 'Content-Type': 'application/json', Cookie: `token=${token}` },
                 body: {},
               })
-              .then((res) => res.status !== 403);
+              .then((res) => res.status !== HTTP_STATUS.FORBIDDEN);
           });
         },
       },

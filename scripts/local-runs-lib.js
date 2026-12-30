@@ -137,6 +137,15 @@ function pruneLocalRuns(keep, cwd = WORKSPACE) {
   );
 }
 
+/** Test counts summed over mochawesome reports; null when no file is one. A parallel run has no single Cypress summary to read. */
+function countReportedTests(files) {
+  const reports = files.filter((file) => file.endsWith('.json')).map((file) => JSON.parse(fs.readFileSync(file, 'utf8'))?.stats);
+  const stats = reports.filter((report) => report?.passes !== undefined);
+  if (stats.length === 0) return null;
+  const sum = (key) => stats.reduce((total, report) => total + (report[key] || 0), 0);
+  return { passed: sum('passes'), failed: sum('failures'), pending: sum('pending') + sum('skipped') };
+}
+
 /**
  * Save the results written since `startedAt` as a new run, then delete the oldest runs beyond the kept count.
  * @param {{ startedAt: number, env?: string, browser?: string, stats?: object, cwd?: string, keep?: number, now?: Date }} options
@@ -161,7 +170,7 @@ function archiveLocalRun({ startedAt, env = '', browser = '', stats = null, cwd 
       fs.copyFileSync(file, copy);
     }
   }
-  const meta = { id, startedAt: new Date(startedAt).toISOString(), finishedAt: now.toISOString(), branch, commit, env, browser, stats };
+  const meta = { id, startedAt: new Date(startedAt).toISOString(), finishedAt: now.toISOString(), branch, commit, env, browser, stats: stats ?? countReportedTests(files) };
   fs.writeFileSync(path.join(target, 'run.json'), `${JSON.stringify(meta, null, 2)}\n`);
   pruneLocalRuns(keep, cwd);
   return id;

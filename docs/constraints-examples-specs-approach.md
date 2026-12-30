@@ -145,17 +145,22 @@ import { PRICE } from '../../constants/api/rb.booking.api.constraints';
 
 describe('RestfulBooker.Booking: Given no preconditions', { testIsolation: false }, () => {
   context('RestfulBooker.Booking.Create.POST: When booking with minimal price is provided', () => {
-    it('RestfulBooker.Booking.Create.POST: Then return 200 status code and booking is created with minimal price', () => {
-      cy.restfulBooker__createBooking__POST(examples.createRequests.minimalPrice).then((response) => {
-        expect(response.status).to.eq(HTTP_STATUS.OK);
-        expect(response.body.booking.totalprice).to.eq(PRICE.MIN);
+    let response;
+
+    before(() => {
+      cy.restfulBooker__createBooking__POST(examples.createRequests.minimalPrice).then((res) => {
+        response = res;
       });
+    });
+    it('RestfulBooker.Booking.Create.POST: Then return 200 status code and booking is created with minimal price', () => {
+      expect(response.status).to.eq(HTTP_STATUS.OK);
+      expect(response.body.booking.totalprice).to.eq(PRICE.MIN);
     });
   });
 });
 ```
 
-The spec adds no test data of its own. It sends the named request and compares the response with the constraint. This
+The spec adds no test data of its own. It sends the named request in `before`, and each `it` only compares the response with the constraint. This
 is what each part does:
 
 | Part                                    | Purpose                                                                                                       |

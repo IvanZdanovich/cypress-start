@@ -1,0 +1,32 @@
+[
+  {
+    "tag": "TAG_AXE_FOR_WCAG_22",
+    "title": "Tag each axe scan with `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22aa`, and `best-practice`.",
+    "why": "axe-core 4.14.1 ships its `target-size` rule disabled, and only the `wcag22aa` tag turns it on.",
+    "result": "If the tag is missing, a scan skips SC 2.5.8 and small touch targets pass with no warning.",
+    "cost": "best-practice results to label apart.",
+    "fix": "Pass all six tags to withTags. Without `best-practice`, the scan skips `heading-order` and `tabindex`.",
+    "files": ["*.js", "*.jsx", "*.mjs", "*.cjs", "*.ts", "*.tsx", "*.mts", "*.py"],
+    "tests": "only",
+    "find": "\\bwithTags\\(\\s*\\[",
+    "block_has": "wcag2",
+    "block_lacks": "wcag22aa",
+    "bad": "const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();",
+    "good": "const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).analyze();",
+    "example": "tests/a11y.spec.ts"
+  },
+  {
+    "tag": "TAG_AXE_FOR_WCAG_22",
+    "title": "Tag each axe scan with `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22aa`, and `best-practice`.",
+    "why": "axe-core 4.14.1 ships its `target-size` rule disabled, and only the `wcag22aa` tag turns it on.",
+    "result": "If the tag is missing, a scan skips SC 2.5.8 and small touch targets pass with no warning.",
+    "cost": "best-practice results to label apart.",
+    "fix": "Pass all six tags to withTags. Without `best-practice`, the scan skips `heading-order` and `tabindex`.",
+    "files": ["*.js", "*.jsx", "*.mjs", "*.cjs", "*.ts", "*.tsx", "*.mts", "*.py"],
+    "tests": "only",
+    "find": "\\bnew\\s+AxeBuilder\\((?:(?!\\bwithTags\\b|\\bwithRules\\b|\\boptions\\b|;)[\\s\\S]){0,600}?\\.analyze\\(",
+    "bad": "const r = await new AxeBuilder({ page }).analyze();",
+    "good": "const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).analyze();",
+    "example": "tests/a11y.spec.ts"
+  }
+]

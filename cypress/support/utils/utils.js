@@ -108,9 +108,9 @@ const getRandomElement = (array) => {
   return array[getRandomIndex(array.length)];
 };
 
-const getFutureDate = (daysAhead = 1) => {
+const getFutureDate = (daysAhead = 1, format = DATE_FORMAT) => {
   const today = new Date();
-  return formatDate(addDays(today, daysAhead));
+  return formatDate(addDays(today, daysAhead), format);
 };
 
 /**

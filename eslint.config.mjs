@@ -3,6 +3,8 @@ import chaiFriendly from 'eslint-plugin-chai-friendly';
 import sonarjs from 'eslint-plugin-sonarjs';
 import customPlugin from './eslint-plugin-custom-rules/index.js';
 import js from '@eslint/js';
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { FlatCompat } from '@eslint/eslintrc';
 
 const compat = new FlatCompat({
@@ -19,6 +21,12 @@ const customRuleSeverityOverrides = {
   'verify-req-config': 'warn',
 };
 const customRules = Object.fromEntries(Object.keys(customPlugin.rules).map((name) => [`custom/${name}`, customRuleSeverityOverrides[name] ?? 'error']));
+
+// The project's own globals (selectors, l10n, utils…), read from the file that sets them, so a new page object needs no
+// change here. The file is absent when only the ESLint module is installed.
+const supportFile = fileURLToPath(new URL('cypress/support/e2e.js', import.meta.url));
+const supportSource = existsSync(supportFile) ? readFileSync(supportFile, 'utf8') : '';
+const projectGlobals = Object.fromEntries([...supportSource.matchAll(/^global\.(\w+)\s*=/gm)].map(([, name]) => [name, 'readonly']));
 
 export default [
   {
@@ -50,6 +58,13 @@ export default [
       'chai-friendly/no-unused-expressions': 'error',
       ...customRules,
     },
+  },
+  {
+    files: ['cypress/**/*.js'],
+    languageOptions: {
+      globals: { ...cypress.configs.globals.languageOptions.globals, ...projectGlobals, global: 'readonly', module: 'writable' },
+    },
+    rules: { 'no-undef': 'error' },
   },
   {
     files: ['cypress/integration/**/*.spec.js', 'cypress/e2e/**/*.spec.js'],

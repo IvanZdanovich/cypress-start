@@ -1,11 +1,5 @@
 const { isSpecFile } = require('./_spec-files.js');
-function getNodeTitle(node) {
-  const arg = node.arguments[0];
-  if (!arg) return null;
-  if (arg.type === 'Literal' && typeof arg.value === 'string') return arg.value;
-  if (arg.type === 'TemplateLiteral' && arg.expressions.length === 0) return arg.quasis[0].value.cooked;
-  return null;
-}
+const { blockOf, staticText } = require('./_spec-blocks.js');
 
 module.exports = {
   meta: {
@@ -22,7 +16,7 @@ module.exports = {
     const globalTitles = new Set();
 
     function checkForDuplicate(node) {
-      const title = getNodeTitle(node);
+      const title = staticText(node.arguments[0]);
       if (title && globalTitles.has(title)) {
         context.report({
           node,
@@ -34,8 +28,9 @@ module.exports = {
     }
 
     return {
-      'CallExpression[callee.name="describe"], CallExpression[callee.name="context"], CallExpression[callee.object.name="describe"][callee.property.name="skip"], CallExpression[callee.object.name="context"][callee.property.name="skip"], CallExpression[callee.object.name="describe"][callee.property.name="only"], CallExpression[callee.object.name="context"][callee.property.name="only"]':
-        checkForDuplicate,
+      CallExpression(node) {
+        if (['describe', 'context'].includes(blockOf(node).name)) checkForDuplicate(node);
+      },
     };
   },
 };

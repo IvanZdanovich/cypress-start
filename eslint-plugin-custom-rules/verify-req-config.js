@@ -55,14 +55,17 @@ module.exports = {
     }
 
     const report = (node, message) => context.report({ node, message });
-    const isStringLiteral = (node) => node.type === 'Literal' && typeof node.value === 'string';
+    // A spread (`...common`) may hold any field, so nothing is reported as missing next to one.
+    const isSpread = (property) => property.type === 'SpreadElement';
+    const isStringLiteral = (node) => node?.type === 'Literal' && typeof node.value === 'string';
 
     /** A non-empty array literal, each of its entries checked by `checkEntry`; `shape` is the message for a non-array. */
     function checkArray(prop, name, shape, checkEntry) {
       const node = prop.value;
       if (node.type !== 'ArrayExpression') return report(prop, shape);
       if (node.elements.length === 0) return report(prop, `req.${name} must not be an empty array.`);
-      node.elements.forEach(checkEntry);
+      // A hole such as [,] has no node of its own, so it is reported on the array.
+      node.elements.forEach((element) => (element ? checkEntry(element) : report(prop, `req.${name} must not have empty entries.`)));
     }
 
     function checkPriority(prop) {
@@ -98,17 +101,23 @@ module.exports = {
       else if (prop.value.value.trim() === '') report(prop, 'req.note must not be an empty string.');
     }
 
+    /** True for a real calendar date: Date.parse alone accepts 2026-02-31 and reads it as 3 March. */
+    function isCalendarDate(value) {
+      const time = DATE_PATTERN.test(value) ? Date.parse(value) : NaN;
+      return !Number.isNaN(time) && new Date(time).toISOString().startsWith(value);
+    }
+
     /** The `YYYY-MM-DD` value of a suppressed date field, reporting one that is not a date; undefined when absent or invalid. */
     function suppressedDate(fields, key) {
       if (!fields[key]) return undefined;
       const value = getStaticValue(fields[key].value);
-      if (typeof value === 'string' && DATE_PATTERN.test(value) && !Number.isNaN(Date.parse(value))) return value;
+      if (typeof value === 'string' && isCalendarDate(value)) return value;
       report(fields[key], `req.suppressed.${key} must be a date string 'YYYY-MM-DD'.`);
       return undefined;
     }
 
     /** A known failure kept out of the flaky report: dated, time-boxed by a required `until`, and explained by `bugs`. */
-    function checkSuppressed(prop, reqProps) {
+    function checkSuppressed(prop, reqProps, reqHasSpread) {
       if (prop.value.type !== 'ObjectExpression') {
         report(prop, "req.suppressed must be an object, e.g. suppressed: { since: '2026-12-07', until: '2027-01-06', reason: '...' }.");
         return;
@@ -117,23 +126,24 @@ module.exports = {
       for (const key of Object.keys(fields).filter((name) => !SUPPRESSED_FIELDS.includes(name))) {
         report(fields[key], `Unknown field "${key}" in req.suppressed. Allowed fields: ${SUPPRESSED_FIELDS.join(', ')}.`);
       }
+      const hasSpread = prop.value.properties.some(isSpread);
       const since = suppressedDate(fields, 'since');
       const until = suppressedDate(fields, 'until');
-      if (!fields.since) report(prop, "req.suppressed.since is required: the date the failure was suppressed, 'YYYY-MM-DD'.");
-      if (!fields.until) report(prop, "req.suppressed.until is required: a suppression is time-boxed, so give the date its bug should be fixed by, 'YYYY-MM-DD'.");
+      if (!fields.since && !hasSpread) report(prop, "req.suppressed.since is required: the date the failure was suppressed, 'YYYY-MM-DD'.");
+      if (!fields.until && !hasSpread) report(prop, "req.suppressed.until is required: a suppression is time-boxed, so give the date its bug should be fixed by, 'YYYY-MM-DD'.");
       if (since && until && until < since) report(fields.until, 'req.suppressed.until must not be before req.suppressed.since.');
       const reason = fields.reason && getStaticValue(fields.reason.value);
       if (fields.reason && (typeof reason !== 'string' || reason.trim() === '')) report(fields.reason, 'req.suppressed.reason must be a non-empty string literal.');
-      if (!reqProps.bugs) report(prop, "req.suppressed needs req.bugs in the same block: name the bug that makes the test fail, e.g. bugs: ['BUG-CART-001'].");
+      if (!reqProps.bugs && !reqHasSpread) report(prop, "req.suppressed needs req.bugs in the same block: name the bug that makes the test fail, e.g. bugs: ['BUG-CART-001'].");
     }
 
     const FIELD_CHECKS = { p: checkPriority, preconditions: checkPreconditions, refs: checkRefs, bugs: checkBugs, note: checkNote, suppressed: checkSuppressed };
 
     /** Validate each field of a req object literal and reject unknown ones. */
     function checkReqFields(reqObject) {
-      const reqProps = Object.fromEntries(reqObject.properties.map((prop) => [prop.key.name || prop.key.value, prop]));
+      const reqProps = Object.fromEntries(reqObject.properties.filter((prop) => !isSpread(prop)).map((prop) => [prop.key.name || prop.key.value, prop]));
       for (const [key, prop] of Object.entries(reqProps)) {
-        if (FIELD_CHECKS[key]) FIELD_CHECKS[key](prop, reqProps);
+        if (FIELD_CHECKS[key]) FIELD_CHECKS[key](prop, reqProps, reqObject.properties.some(isSpread));
         else report(prop, `Unknown field "${key}" in req. Allowed fields: ${KNOWN_FIELDS.join(', ')}.`);
       }
     }

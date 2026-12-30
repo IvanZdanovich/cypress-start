@@ -1,6 +1,6 @@
 {
   "name": "cypress-start",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "description": "Cypress + JavaScript test automation starter built on the Constraints → Examples → Specs approach, with a create-cypress-start CLI",
   "repository": {
     "type": "git",
@@ -16,6 +16,7 @@
   "scripts": {
     "pretest": "node scripts/l10n.js activate && node scripts/l10n.js types && node scripts/colours.js activate && node scripts/colours.js types",
     "test": "cypress run --headless",
+    "pretest:parallel": "npm run pretest",
     "test:parallel": "node scripts/parallel-cypress-runner.js",
     "test:cli": "node --test bin/__tests__",
     "debug": "cross-env LANGUAGE=en COLOUR_THEME=default npm run pretest && cross-env LANGUAGE=en COLOUR_THEME=default npx cypress open --browser chrome",
@@ -99,7 +100,7 @@
     "@eslint/js": "^10.0.1",
     "@types/node": "^26.6.12",
     "cross-env": "^10.1.0",
-    "cypress": "^16.6.0",
+    "cypress": "^16.7.0",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-chai-friendly": "^1.2.1",
@@ -107,7 +108,7 @@
     "eslint-plugin-prettier": "^5.5.7",
     "eslint-plugin-sonarjs": "^4.2.3",
     "espree": "^11.2.0",
-    "glob": "^15.0.8",
+    "glob": "^15.0.20",
     "mochawesome": "^8.1.1",
     "prettier": "^3.10.3"
   },

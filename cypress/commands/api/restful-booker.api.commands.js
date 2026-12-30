@@ -1,3 +1,5 @@
+import { HTTP_STATUS } from '../../constants/api/common.api.constraints';
+
 // Helper function to map camelCase fields to API's lowercase format
 const mapBookingFields = (body) => {
   const mapped = {};
@@ -176,46 +178,35 @@ Cypress.Commands.add('restfulBooker__deleteBooking__DELETE', ({ token, bookingId
 });
 
 /**
- * Bulk delete bookings by searching for specific criteria
- * Used for test data cleanup to ensure file independence
- * @param {string} token - Authentication token
- * @param {Object} testDataCollection - Test data object with bookings to delete
+ * Delete every booking the examples describe: by ID once the spec has stored one, else by exact name, because the API
+ * cannot search by name prefix. The ID also finds a booking whose name an update changed.
+ * @param {Object} examples - The spec's examples object, whose `auth.token` authorizes the deletes
  */
-Cypress.Commands.add('restfulBooker__bulkDelete__DELETE', (token, testDataCollection) => {
-  const bookingsToQuery = [];
-
-  // Helper to extract firstname/lastname from nested test data
-  const extractBookingIdentifiers = (obj) => {
-    if (obj && typeof obj === 'object') {
-      if (obj.firstname && obj.lastname) {
-        const alreadyQueued = bookingsToQuery.some((queued) => queued.firstname === obj.firstname && queued.lastname === obj.lastname);
-        if (!alreadyQueued) bookingsToQuery.push({ firstname: obj.firstname, lastname: obj.lastname });
-      } else {
-        Object.values(obj).forEach((value) => {
-          if (typeof value === 'object' && value !== null) {
-            extractBookingIdentifiers(value);
-          }
-        });
-      }
-    }
+Cypress.Commands.add('restfulBooker__bulkDelete__DELETE', ({ auth, ...instances }) => {
+  const bookings = [];
+  const collectBookings = (value) => {
+    if (!value || typeof value !== 'object') return;
+    if ('firstname' in value && 'lastname' in value) bookings.push(value);
+    else Object.values(value).forEach(collectBookings);
   };
+  collectBookings(instances);
 
-  extractBookingIdentifiers(testDataCollection);
+  const nameOf = ({ firstname, lastname }) => JSON.stringify([firstname, lastname]);
+  const withId = bookings.filter(({ bookingId }) => typeof bookingId === 'number');
+  const bookingIds = new Set(withId.map(({ bookingId }) => bookingId));
+  const namesWithId = new Set(withId.map(nameOf));
+  const namesToFind = new Map(bookings.filter((booking) => booking.firstname && booking.lastname && !namesWithId.has(nameOf(booking))).map((booking) => [nameOf(booking), booking]));
 
-  cy.log(`Attempting to clean up ${bookingsToQuery.length} booking(s)`);
-
-  // For each booking identifier, search and delete
-  bookingsToQuery.forEach((identifier) => {
-    cy.restfulBooker__getBookingIds__GET({ qs: identifier }).then((response) => {
-      if (response.status === 200 && response.body.length > 0) {
-        response.body.forEach((booking) => {
-          cy.restfulBooker__deleteBooking__DELETE({ token, bookingId: booking.bookingid, restOptions: { failOnStatusCode: false } }).then((deleteResponse) => {
-            if (deleteResponse.status === 201) {
-              cy.log(`Successfully deleted booking ID: ${booking.bookingid}`);
-            }
-          });
-        });
-      }
+  namesToFind.forEach(({ firstname, lastname }) => {
+    cy.restfulBooker__getBookingIds__GET({ qs: { firstname, lastname } }).then(({ body }) => {
+      body.forEach(({ bookingid }) => bookingIds.add(bookingid));
+    });
+  });
+  cy.then(() => {
+    bookingIds.forEach((bookingId) => {
+      cy.restfulBooker__deleteBooking__DELETE({ token: auth.token, bookingId, restOptions: { failOnStatusCode: false } }).then(({ status }) => {
+        if (status === HTTP_STATUS.CREATED) cy.log(`Deleted booking ID: ${bookingId}`);
+      });
     });
   });
 });

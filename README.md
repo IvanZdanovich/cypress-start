@@ -216,7 +216,7 @@ docs/                          # feature and convention docs
 ## Features
 
 - **Interactive CLI setup:** Full Setup, Specific Files, or Update Existing Project.
-- **Parallel test execution:** Configurable stream count and chunking strategy ([docs](docs/parallel-execution.md)).
+- **Parallel test execution:** Cypress workers or the runner's own streams, with a configurable count ([docs](docs/parallel-execution.md)).
 - **Localization testing:** Typed `l10n` map generated from flat locale files ([docs](docs/localization-testing.md)).
 - **Colour theme testing:** Typed `colours` map generated from flat theme files ([docs](docs/colour-theme-testing.md)).
 - **Coverage gap analysis:** Compares implemented tests with the expected structure and reports missing paths, skipped
@@ -248,7 +248,7 @@ Run all tests headless with the default settings:
 npm run test
 ```
 
-`npm run test` first runs `pretest`, which activates the locale and colour theme files and regenerates their types.
+`npm run test` and `npm run test:parallel` first run `pretest`, which activates the locale and colour theme files and regenerates their types.
 
 ### Parallel Test Execution
 
@@ -258,7 +258,13 @@ npm run test:parallel
 
 # Custom stream count
 PARALLEL_STREAMS=6 npm run test:parallel
+
+# The runner's own streams instead of Cypress workers
+PARALLEL_ENGINE=cypress-start npm run test:parallel
 ```
+
+By default the specs run on Cypress's own workers (`cypress run --workers`, Cypress 16.7.0 or later). See
+[Parallel engines](docs/parallel-execution.md#parallel-engines).
 
 ### Environment-Specific Test Run
 
@@ -271,7 +277,11 @@ Set these environment variables to change the run:
   `edge`). `npm run test` uses Cypress's default Electron browser.
 - `SPEC_PATTERN`: Glob of specs to run, for example `cypress/integration/api/**/*.api.spec.js` (default: all
   integration and E2E specs).
-- `CHUNK_STRATEGY`: How `npm run test:parallel` splits specs across streams — `unified` (one shared pool) or `domain`
+- `PARALLEL_ENGINE`: What runs `npm run test:parallel` — `native` (Cypress workers) or `cypress-start` (default: `native`
+  when the installed Cypress supports it).
+- `SHARD`: Share of the specs this machine runs with `npm run test:parallel`, for example `2/4` (default: all specs). See
+  [Several CI machines](docs/parallel-execution.md#several-ci-machines).
+- `CHUNK_STRATEGY`: How the `cypress-start` engine splits specs across streams — `unified` (one shared pool) or `domain`
   (integration API, integration UI, and E2E run as separate groups) (default: `unified`).
 
 **macOS/Linux:**
@@ -321,9 +331,8 @@ docker run --rm \
   cypress-tests
 ```
 
-Build arguments set the defaults for `LANGUAGE`, `TARGET_ENV`, `COLOUR_THEME`, `PARALLEL_STREAMS`, `BROWSER`,
-`SPEC_PATTERN`, and `CHUNK_STRATEGY`. Override any of them at run time with `-e`, except `LANGUAGE` and
-`COLOUR_THEME`: their files are generated during the build, so change them with `--build-arg`.
+Build arguments set the defaults for `LANGUAGE`, `TARGET_ENV`, `COLOUR_THEME`, `PARALLEL_STREAMS`,
+`PARALLEL_ENGINE`, `BROWSER`, `SPEC_PATTERN`, and `CHUNK_STRATEGY`. Override any of them at run time with `-e`.
 
 ### GitHub Actions Workflow
 
@@ -332,8 +341,12 @@ and script tests, locale and theme validation, and `npm run validate`. It needs 
 minute.
 
 `.github/workflows/weekly-cypress-tests.yml` runs every Sunday at 02:00 UTC and can be started manually. It runs
-the tests inside Cypress's prebuilt Docker image. When you update Cypress, set the image tag in the workflow to the same
-version.
+the tests inside Cypress's prebuilt Docker image.
+
+`.github/workflows/parallel-runner-tests.yml` runs both parallel engines on two generated specs, on Linux and Windows, when the runner, the
+Cypress config, or `package-lock.json` changes. Only a full setup or an update adds it to a project.
+
+When you update Cypress, set the image tag in both of these workflows to the same version.
 
 To start it manually:
 
@@ -346,6 +359,8 @@ To start it manually:
 - `target_env` — Target environment (default: `dev`)
 - `colour_theme` — Colour theme (default: `default`)
 - `parallel_streams` — Number of parallel streams, 1–4 (default: `2`)
+- `machines` — Number of CI machines to split the specs across, 1–4 (default: `1`)
+- `parallel_engine` — `native` or `cypress-start` (default: `native`)
 - `browser` — `chrome` or `edge` (default: `chrome`)
 - `test_scope` — `all`, `integration`, or `e2e` (default: `all`)
 - `test_type` — `all`, `api`, or `ui` (default: `all`)

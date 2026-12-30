@@ -1,4 +1,4 @@
-# Probe classes
+# Interface state and user flow probe classes
 
 State and flow probes for a running web app, measured on a seeded shop with 40 UX defects and 12 correct twins. S marks
 a scripted probe in the runner; J marks a judgement left to a walkthrough or review; U marks a user-testing question.
