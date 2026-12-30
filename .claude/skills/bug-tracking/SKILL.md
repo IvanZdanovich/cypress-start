@@ -24,9 +24,9 @@ SPEC_ASSERTS_CURRENT_BEHAVIOUR_ENTRY_HOLDS_EXPECTED — The spec passes, and the
 Wrong: assert the expected behaviour. The run stays red on a known bug, and the team learns to ignore red.
 Check: each spec that cites a bug asserts what the product does today, and holds no bug TODO comment.
 
-BLOCKED_EXPECTATION_IT_SKIP_WITH_BUG_LINK — Write `it.skip(title, { req: { bugs } }, ...)` for an expectation that cannot pass yet.
+BLOCKED_EXPECTATION_IT_SKIP_WITH_BUG_LINK_AND_NOTE — Use `{ req: { bugs, note } }` when today's behaviour gives nothing to assert, such as a missing link.
 Wrong: delete the block. The requirement leaves the suite and the sign-off report.
-Check: every skipped block that a bug blocks has a bug link.
+Check: every skipped block that a bug blocks has `req.bugs`, and a `req.note` that names what is missing.
 
 BUG_FOUND_WRITING_TESTS_IN_BUG_LOG_JSON — Add it to `bug-log/bug-log.json`, and cite its `BUG-…` id in `req.bugs`.
 Wrong: keep it only in a commit message or a chat. Nobody reviews it.
@@ -53,7 +53,7 @@ FIX_REMOVES_LINK_SUPPRESSION_AND_ENTRY_TOGETHER — In the same change, assert t
 Wrong: leave the link. The test keeps checking broken behaviour, and no check can see that a tracker issue was closed.
 Check: no spec or log entry names the fixed bug.
 
-SUPPRESSED_ONLY_AT_MOST_25_PERCENT_FAILURES_WITH_UNTIL — Set `req.suppressed` with `bugs`, a `since` date, and an `until` date a few weeks out.
+SUPPRESSED_ONLY_AT_MOST_25_PERCENT_FAILURES_WITH_UNTIL — Set `req.suppressed` with `bugs`, a `since` date, and an `until` date 30 days out, at most 365.
 Wrong: suppress a test that fails more often. The dashboard refuses it and lists it in Need action.
 Check: each suppression has `bugs`, and both dates as `YYYY-MM-DD` with `until` not before `since`.
 Why: over 25% the test is broken, so fix it or skip it with a bug link. Without `until`, the suppression hides nothing and fails lint.

@@ -19,3 +19,13 @@ CRUX_KEY_OR_RUM_DATA_ELSE_REPORT_SAYS_LAB_ONLY — LCP, INP, and CLS are p75 fie
 Wrong: call a lab run a Core Web Vitals pass. You claim what you did not measure.
 Check: no lab run is called a Core Web Vitals pass.
 Why: on 2026-12-08, PageSpeed Insights without a key had a daily quota of 0, and the CrUX API returned 403.
+
+FAILING_CHECK_COMPARED_WITH_STORED_BASELINE_VALUE — Fail when the value grows, for a check the good build already fails.
+Wrong: waive the failing audit. Every new regression of that kind hides behind it.
+Check: each waived check has a stored value.
+Why: a defect only raised render-blocking savings from 150 to 270 ms. With a baseline, Lighthouse found 16 defects instead of 11.
+
+INTERMITTENT_SHIFT_AS_RATE_OF_AT_LEAST_10_RUNS — Report the share of runs over budget.
+Wrong: report the median. A defect that reaches field p75 reads as a pass.
+Check: each intermittent finding states k of N runs.
+Why: Wikipedia's mobile page shifted 0.358 in 1 of 10 runs under one setup and 3 of 10 under another. The median of three hid it every time.

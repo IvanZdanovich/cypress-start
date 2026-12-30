@@ -77,7 +77,7 @@ examples     cypress/integration-examples/{api,ui}/, cypress/e2e-examples/ui/   
 specs        cypress/integration/{api,ui}/, cypress/e2e/ui/                     live requirements
 
 PRICE.MIN = 1                                            constraint
-  → validBookings.allFieldsWithMinimalPrice.totalprice   example field
+  → validBookings.minimalPrice.totalprice   example field
     → context/it titles + expect(...).to.eq(PRICE.MIN)    spec
 ```
 

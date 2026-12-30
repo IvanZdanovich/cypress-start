@@ -11,9 +11,9 @@ When entries conflict or none applies, choose the form a reader can follow witho
 
 # Reasoning Principles
 
-EXAMPLES_FILE_MIRRORS_SPEC_PATH_EXPORTS_NAME_EXAMPLES — Consumers find the file by its spec's path, and the export is `<name>_examples`.
+EXAMPLES_FILE_MIRRORS_SPEC_PATH_EXPORTS_NAME_EXAMPLES — Consumers find the file by its spec's path, and the export is `<name>__examples`.
 Wrong: place it elsewhere. The next author misses it and writes a duplicate.
-Check: the path matches the spec's path, and the export name ends with `_examples`.
+Check: the path matches the spec's path, and the export name ends with `__examples`.
 
 ```text
 API  cypress/integration-examples/api/<kebab-domain>[.<kebab-scenario>].api.examples.js

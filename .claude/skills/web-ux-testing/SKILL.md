@@ -1,6 +1,6 @@
 ---
 name: web-ux-testing
-description: Use when testing the usability of a running web app from outside in Cypress - scripting probes for feedback, errors, back, refresh, double submit, and empty states, running an agent walkthrough, or tracing a UX finding into a spec. Not for designing or restyling a page; use web-interface-design.
+description: Use when testing the usability of a running web app from outside in Cypress - feedback, error, back, refresh, double-submit, or empty-state behaviour, an agent walkthrough, or a UX finding that needs a spec. Not for designing or restyling a page; use web-interface-design.
 ---
 
 # Intent
@@ -35,7 +35,7 @@ Done when the rule's limit sits in `cypress/constants/{api,ui}/` and the failing
 EVERY_STATE_AND_FLOW_CHECK_SCRIPTED_IN_BROWSER_RUNNER — Cypress and Playwright did equally well in the test below.
 Wrong: rely on a review alone. Back, refresh, double submit, and slow submits go unseen.
 Check: each state and flow class has a script.
-Why: on a shop with 40 planted defects, 21 generic probes found all 31 that a script can detect and flagged none of 12 correct look-alike features. Nine agent reviews together missed six of the 31. A full run took about two minutes.
+Why: on a shop with 40 planted defects, 21 generic probes found all 31 that a script can detect. They flagged none of 12 correct look-alike features. Nine agent reviews together missed six of the 31. A full run took about two minutes.
 
 FEEDBACK_TIMING_BY_MUTATIONOBSERVER_BEFORE_ACTION — Install the observer through `cy.document()` before the click, and keep its flag in the spec.
 Wrong: poll after the click. The slowest defects pass.
@@ -88,10 +88,6 @@ COMPREHENSION_GOES_TO_FIVE_USER_TEST — Neither probes nor agents measure wheth
 Wrong: treat scripts and walks as enough. Comprehension gaps ship.
 Check: each question about understanding names a study round.
 Why: two judgement defects were found by nothing.
-
-AUDIT_LIMIT_IN_CONSTRAINT_FILE_NOT_IN_SPEC_OR_COMMAND — Readers and the sign-off report look there for the agreed limit.
-Wrong: type a budget or rule value into the spec. It drifts, and no requirement backs it.
-Check: each limit from a finding is imported from `cypress/constants/`.
 
 # Output Shape
 

@@ -8,6 +8,10 @@ DESCRIPTION_USE_WHEN_SITUATIONS_ONE_LINE_MAX_50_WORDS — The runtime chooses sk
 Wrong: put rules in it. They cost context everywhere and change nothing until the skill loads.
 Check: it starts "Use when", names the most common situations, and holds at most 50 words.
 
+DESCRIPTION_NAMES_WHEN_NOT_THE_STEPS_IN_ORDER — An agent can follow a short list of steps in the description and never open the skill.
+Wrong: write "reviews the code between tasks". The Superpowers authors saw agents do one review, while the skill itself asked for two.
+Check: the description gives situations and results, and no sequence of steps.
+
 DESCRIPTION_ENDS_NOT_FOR_WITH_OWNING_SKILL — "Not for rules; use claude-rule-writing" is one example.
 Wrong: leave it out. Two neighbours start on one task, and the agent loads advice that does not fit.
 Check: it ends with "Not for" and names the skill that owns that work.

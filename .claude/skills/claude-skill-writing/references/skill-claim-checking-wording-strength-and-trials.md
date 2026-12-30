@@ -37,6 +37,22 @@ Wrong: ship without a trial. In one batch, two of four units changed no scored r
 Check: each point that changed no result was cut, rewritten, or kept for a stated reason.
 Why: if the side without the skill gets nearly everything right, the tasks are too easy to show a difference.
 
+SKIPPED_RULE_GETS_A_BAN_WRONG_SHAPE_GETS_A_RECIPE — A recipe names the parts of the output in order.
+Wrong: answer bloated output with "do not repeat the task". In wording tests by the Superpowers authors, such bans produced more of the unwanted text than a recipe did.
+Check: each ban guards against a step agents skip, and each point about form says what the output holds.
+
+FORGOTTEN_PART_GETS_A_FIELD_IN_THE_OUTPUT_TEMPLATE — An empty field is visible, and a missing sentence is not.
+Wrong: add a reminder near the template. The agent fills in the template and leaves the part out again.
+Check: each part agents left out in a trial is a named field in `# Output Shape`.
+
+EXCEPTION_IS_A_VISIBLE_CONDITION_NOT_UNLESS_IT_MATTERS — Write a condition the agent can see, such as "if the brief exists".
+Wrong: "keep it short unless detail matters". The agent decides each time that detail matters.
+Check: every exception names a file, a value, or a state that is there or not.
+
+WORDING_TRIED_5_TIMES_AND_EVERY_RESULT_READ — Five is a starting point; when wording works, the answers look alike.
+Wrong: trust one good run, or a script that counts matches. A quoted bad example counts as a hit.
+Check: the trial lists at least five runs per wording, and says whether they agree.
+
 TRIAL_ON_WEAKEST_MODEL_TEAM_USES — A stronger model hides points that a weaker one still needs.
 Wrong: cut a point after a trial on the strongest model only. The weaker one starts to fail, and nobody connects the two.
 Check: the trial names the model it ran on.

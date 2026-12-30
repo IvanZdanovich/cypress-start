@@ -1,6 +1,6 @@
 ---
 name: web-system-audit
-description: Use when auditing a running web app or HTTP API you did not build, from outside, for security, accessibility, and performance - scoping, mapping the system, checking each domain, rating and grouping findings, and writing the audit report. Not for one domain alone; use web-app-security-testing, web-accessibility-testing, or web-performance-testing.
+description: Use when auditing a running web app or HTTP API you did not build, from outside, across security, accessibility, and performance - an owner needs one audit report, a system map, or a fix plan that ranks root causes. Not for one domain alone; use web-app-security-testing, web-accessibility-testing, or web-performance-testing.
 ---
 
 # Intent
@@ -47,7 +47,7 @@ Done when the rule's limit sits in `cypress/constants/{api,ui}/` and the failing
 SECURITY_CHECKS_IN_OWN_SUBAGENT — Do it when the tool can start subagents.
 Wrong: audit all domains in one session. The accessibility and performance checks run on the fallback model too.
 Check: the accessibility and performance checks ran in another context.
-Why: on Claude Sonnet 5.5, in Claude Code 2.1.339, the first black-box security request was blocked in 6 of 6 runs, and the whole session switched to an older model.
+Why: on Claude Sonnet 5.5, in Claude Code 2.1.339, the first black-box security request was blocked in 6 of 6 runs. The whole session then switched to an older model.
 
 ONE_SIGN_IN_PER_ACCOUNT_STORAGE_STATE_REUSED — Save the browser storage state, and refresh it when it expires.
 Wrong: log in at the top of every script. The target blocks the audit, and the blocks read like security findings.
@@ -83,10 +83,6 @@ TRAFFIC_COUNTED_FROM_PROXY_OR_ACCESS_LOG — Set it up before the audit.
 Wrong: report the agent's count. You cannot show the owner the rate cap was kept.
 Check: the stats' request counts come from a proxy or access log.
 Why: agents' own request counts were off by 0.8 to 7.5 times on a seeded app, and 22 times on Mastodon.
-
-AUDIT_LIMIT_IN_CONSTRAINT_FILE_NOT_IN_SPEC_OR_COMMAND — Readers and the sign-off report look there for the agreed limit.
-Wrong: type a budget or rule value into the spec. It drifts, and no requirement backs it.
-Check: each limit from a finding is imported from `cypress/constants/`.
 
 # Output Shape
 

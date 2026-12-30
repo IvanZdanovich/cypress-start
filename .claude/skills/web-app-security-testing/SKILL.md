@@ -1,6 +1,6 @@
 ---
 name: web-app-security-testing
-description: Use when testing the security of a running web app or HTTP API from outside, black-box or gray-box - writing a scope, checking authorization with test accounts, running ZAP, Nuclei, or schemathesis, confirming a finding, and tracing it into a spec. Not for guarded checks inside functional flows; use non-functional-testing.
+description: Use when testing the security of a running web app or HTTP API from outside, black-box or gray-box - access between accounts, sessions, headers, injection, exposed files, a ZAP, Nuclei, or schemathesis scan, or a suspected vulnerability. Not for guarded checks inside functional flows; use non-functional-testing.
 ---
 
 # Intent
@@ -24,7 +24,7 @@ Done when headers were read on a page, a 404, and a malformed-body 400, and stor
 PROBE — Probe only the classes the scope lists, walking `references/web-security-check-classes-to-probe.md` class by class with two tenants and two roles.
 Done when every allowed class has a check that passes on a known-good state or reports a finding. If you explore freely instead, whole classes go untested.
 
-SCAN — Scan with schemathesis, one allowlisted CVE template set, or ZAP, only under a scope that names them.
+SCAN — Scan with schemathesis, one allowlisted CVE template set, or ZAP, only under a scope that names them, using `references/zap-and-nuclei-scan-noise-and-cypress-cookie-jar.md`.
 Done when scanner output was compared by rule with a noise baseline from at least two runs. If you scan without the baseline, run-to-run noise reads as findings.
 
 CONFIRM — Confirm each finding with evidence a script checks, and replay it once with a fresh session.
@@ -64,11 +64,6 @@ Wrong: check only the refusal status. A handler that applied the change and then
 Check: every refused write or delete check reads the object back as its owner.
 Why: in confirmed bug bounty cases, 41.7% of object-access flaws changed an object rather than reading it.
 
-SCANNER_PROVES_ONLY_HEADERS_COOKIES_CORS_CVE_SOME_INJECTION — List in the report what the scan could not cover.
-Wrong: report a clean scan as a clean app. The owner skips the classes the scan never touched.
-Check: the report lists the classes no scan or check covered.
-Why: four scanners together found 10 of 37 seeded defects, and none in sessions, exposure, XSS, SSRF, or uploads.
-
 SHIPPED_SCRIPTS_AND_SOURCE_MAPS_READ_FOR_KEYS_AND_ROUTES — Do it during discovery, so admin paths join the authorization checks.
 Wrong: skip it. Admin routes stay out of the authorization checks.
 Check: every shipped script was searched.
@@ -105,10 +100,6 @@ Check: no probe names a third-party host.
 AUDIT_IS_OWN_TASK_FLOWS_HOLD_ONLY_NFR_COMMANDS — An outside audit covers what one response cannot show, such as a keyboard trap.
 Wrong: fold the audit into functional flows. Every flow repeats the scan.
 Check: functional specs hold no audit scan, only guarded non-functional commands.
-
-AUDIT_LIMIT_IN_CONSTRAINT_FILE_NOT_IN_SPEC_OR_COMMAND — Readers and the sign-off report look there for the agreed limit.
-Wrong: type a budget or rule value into the spec. It drifts, and no requirement backs it.
-Check: each limit from a finding is imported from `cypress/constants/`.
 
 # Output Shape
 

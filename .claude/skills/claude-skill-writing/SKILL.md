@@ -1,6 +1,6 @@
 ---
 name: claude-skill-writing
-description: Use when creating, updating, renaming, or improving `.claude/skills/*/SKILL.md` files — deciding what a skill holds, naming it, writing its description, and checking it. Not for rules, subagents, or short script-backed skills; use claude-rule-writing, claude-subagent-writing, or short-skill-writing.
+description: Use when creating, updating, renaming, or improving `.claude/skills/*/SKILL.md` files — deciding what a skill holds, naming it, writing its description, and checking it. Not for rules or subagents; use claude-rule-writing or claude-subagent-writing. Not for git or other tool habits; use a script, hook, or lint check.
 ---
 
 # Intent

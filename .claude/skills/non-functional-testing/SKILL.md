@@ -86,7 +86,7 @@ CONTROL_HAS_ACCESSIBLE_NAME_NATIVE_FIRST — It comes from visible text, a `labe
 Wrong: check only that the control is visible. A screen reader announces it with no name.
 Check: every interactive element in the flow has a name assertion.
 
-KEYBOARD_FOCUS_VISIBLE_AND_ELEMENTS_ALIGNED — Walk the page by keyboard; aligned elements must share an edge.
+KEYBOARD_FOCUS_VISIBLE_ON_EVERY_CONTROL — Walk the page by keyboard, through every control the flow uses.
 Wrong: test by mouse only. Keyboard users cannot tell where they are on the page.
 Check: each control the keyboard reaches has a visible focus assertion.
 

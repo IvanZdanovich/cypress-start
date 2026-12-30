@@ -16,7 +16,7 @@ TOKENS — Write the token block first with `references/spacing-type-scale-radiu
 Done when every value a component needs is a token (a named CSS custom property). If you style before tokens exist, the page fills with one-off values that are hard to remove later.
 
 STRUCTURE — Write the HTML with landmarks, headings, labels, and native controls before you style it.
-Done when the page works and makes sense with CSS turned off. If you add semantics after styling, you rewrite styled `div`s.
+Done when, with CSS turned off, the page reads in order and every control works. If you add semantics after styling, you rewrite styled `div`s.
 
 STYLE — Style components with tokens only.
 Done when no colour, size, or spacing value appears outside the token block, except values marked with a comment.

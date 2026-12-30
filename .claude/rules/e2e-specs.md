@@ -1,7 +1,7 @@
 ---
 paths:
-  - 'cypress/e2e/ui/*.spec.js'
-  - 'cypress/e2e/ui/*.spec.skip.js'
+  - 'cypress/e2e/ui/**/*.spec.js'
+  - 'cypress/e2e/ui/**/*.spec.skip.js'
 ---
 
 # Intent
