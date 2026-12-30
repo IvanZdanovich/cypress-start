@@ -5,19 +5,14 @@
  * `it` blocks the Then outcomes. A second top-level describe is a second scenario with its own state and setup, so it
  * belongs in its own spec file. An `it` placed directly in the describe skips the When and hides its precondition.
  */
+const { blockOf } = require('./_spec-blocks.js');
 const { isSpecFile } = require('./_spec-files.js');
 const BLOCK_NAMES = new Set(['describe', 'context', 'it']);
-const MODIFIERS = new Set(['skip', 'only']);
 
 /** Returns 'describe' | 'context' | 'it' for describe(...), context.skip(...), it.only(...) and similar, else null. */
 function blockName(node) {
-  if (node?.type !== 'CallExpression') return null;
-  const { callee } = node;
-  if (callee.type === 'Identifier' && BLOCK_NAMES.has(callee.name)) return callee.name;
-  if (callee.type === 'MemberExpression' && callee.object.type === 'Identifier' && BLOCK_NAMES.has(callee.object.name) && MODIFIERS.has(callee.property.name)) {
-    return callee.object.name;
-  }
-  return null;
+  const { name } = blockOf(node);
+  return BLOCK_NAMES.has(name) ? name : null;
 }
 
 function titleOf(node) {
@@ -37,6 +32,7 @@ module.exports = {
     },
     schema: [],
     messages: {
+      missingDescribe: 'Wrap "{{title}}" in the one top-level describe (Given) of the spec file.',
       secondDescribe: 'Only one top-level describe is allowed per spec file. Move "{{title}}" to its own spec file.',
       itOutsideContext: 'Place it "{{title}}" inside a context (When) block of the describe (Given).',
       helperOutsideContext: 'Call the helper that declares it "{{title}}" inside a context (When) block, and call it at least once.',
@@ -67,6 +63,7 @@ module.exports = {
       return fn && !isBlockCallback(fn) ? fn : null;
     };
     let topLevelDescribes = 0;
+    let firstOrphanContext = null;
     return {
       CallExpression(node) {
         const name = blockName(node);
@@ -76,10 +73,16 @@ module.exports = {
           topLevelDescribes += 1;
           if (topLevelDescribes > 1) context.report({ node, messageId: 'secondDescribe', data: { title: titleOf(node) } });
         }
+        if (name === 'context' && ancestors.length === 0) firstOrphanContext ??= node;
         if (name === 'it' && !ancestors.includes('context')) {
           const helper = enclosingHelper(node);
           if (!helper) context.report({ node, messageId: 'itOutsideContext', data: { title: titleOf(node) } });
           else if (!helperCallsAreInContext(helper)) context.report({ node, messageId: 'helperOutsideContext', data: { title: titleOf(node) } });
+        }
+      },
+      'Program:exit'() {
+        if (topLevelDescribes === 0 && firstOrphanContext) {
+          context.report({ node: firstOrphanContext, messageId: 'missingDescribe', data: { title: titleOf(firstOrphanContext) } });
         }
       },
     };

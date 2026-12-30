@@ -1,4 +1,5 @@
 const path = require('path');
+const { collectReferencePaths, isReferenced, trackSingleLineEntries, removeEntryLine } = require('./_reference-paths.js');
 const { walkCached, readParsedCached } = require('./_scan-cache.js');
 
 // ---------------------------------------------------------------------------
@@ -29,33 +30,9 @@ function getTestFilePaths(workspaceRoot) {
   return walkCached(fileListState, testDirs, (name) => /\.(js|cy\.js)$/.test(name));
 }
 
-/**
- * Build a reference index for a single test/command file's content.
- *
- * pathSet contains every dotted-path reference found in the file PLUS all its
- * dot-prefixes (length ≥ 2), enabling O(1) Set.has() membership checks that
- * replicate the \b…\b word-boundary semantics of the original per-key regex.
- *
- * @param {string} content
- * @returns {{pathSet: Set<string>}}
- */
+/** Build the reference index of one test/command file: every selector path it reads. */
 function parseSelectorIndex(content) {
-  // Extract every `word.word[.word…]` chain and add the full path AND all its
-  // prefixes (≥ 2 segments) so prefix lookups work correctly.
-  // Uses incremental string building instead of slice+join per prefix.
-  const pathSet = new Set();
-  const dotPathRegex = /\b(\w+(?:\.\w+)+)\b/g;
-  let match;
-  while ((match = dotPathRegex.exec(content)) !== null) {
-    const parts = match[1].split('.');
-    let prefix = parts[0];
-    for (let i = 1; i < parts.length; i++) {
-      prefix += '.' + parts[i];
-      pathSet.add(prefix);
-    }
-  }
-
-  return { pathSet };
+  return { pathSet: collectReferencePaths(content) };
 }
 
 /**
@@ -171,8 +148,7 @@ function findSelectorUsage(workspaceRoot, selectorKeys) {
       for (const { fullPath, propertySuffix } of keys) {
         if (usedSelectors.has(fullPath)) continue; // Already found — skip
 
-        // O(1) Set lookup replaces per-key RegExp compilation + test
-        if (index.pathSet.has(`${objectName}.${propertySuffix}`)) {
+        if (isReferenced(index.pathSet, `${objectName}.${propertySuffix}`)) {
           usedSelectors.add(fullPath);
         }
       }
@@ -185,10 +161,9 @@ function findSelectorUsage(workspaceRoot, selectorKeys) {
 /**
  * Check for unused selectors
  */
-function checkUnusedSelectors(context, workspaceRoot) {
+function checkUnusedSelectors(context, workspaceRoot, entries) {
   const sourceCode = context.sourceCode;
   const text = sourceCode.getText();
-  const lines = sourceCode.lines;
 
   const selectorKeys = extractSelectorKeys(text);
   const usedSelectors = findSelectorUsage(workspaceRoot, selectorKeys);
@@ -206,16 +181,6 @@ function checkUnusedSelectors(context, workspaceRoot) {
     }
   });
 
-  // Check if a parent object is empty (no children or pattern: `key: {}`)
-  function isEmptyParentObject(value) {
-    if (!value.isParent) return false;
-
-    const line = lines[value.line - 1].trim();
-    // Check if it's a single-line empty object: `key: {},` or `key: {}`
-    // Trimmed line eliminates leading/trailing whitespace, reducing backtracking risk
-    return /^\w+:\s*{}\s*,?$/.test(line);
-  }
-
   // Report each unused selector individually at its actual line location
   selectorKeys.forEach((value, fullPath) => {
     // Skip if selector is used
@@ -228,29 +193,10 @@ function checkUnusedSelectors(context, workspaceRoot) {
       return;
     }
 
-    const isEmpty = isEmptyParentObject(value);
-
     context.report({
       loc: { line: value.line, column: 0 },
       message: `Unused selector: ${fullPath}`,
-      fix(fixer) {
-        // Auto-fix empty parent objects (single line: `key: {}`)
-        if (value.isParent && isEmpty) {
-          const lineStartIndex = sourceCode.getIndexFromLoc({ line: value.line, column: 0 });
-          const lineEndIndex = sourceCode.getIndexFromLoc({ line: value.line + 1, column: 0 });
-          return fixer.removeRange([lineStartIndex, lineEndIndex]);
-        }
-
-        // Don't auto-fix non-empty parent objects (multi-line blocks)
-        if (value.isParent && !isEmpty) {
-          return null;
-        }
-
-        // Auto-fix leaf properties (single line)
-        const lineStartIndex = sourceCode.getIndexFromLoc({ line: value.line, column: 0 });
-        const lineEndIndex = sourceCode.getIndexFromLoc({ line: value.line + 1, column: 0 });
-        return fixer.removeRange([lineStartIndex, lineEndIndex]);
-      },
+      fix: removeEntryLine(sourceCode, entries, value.line),
     });
   });
 }
@@ -268,7 +214,8 @@ module.exports = {
   },
   create(context) {
     const filename = context.filename;
-    const workspaceRoot = process.cwd();
+    // The project root, not the working directory: from a subfolder every entry would look unused and --fix would remove it.
+    const workspaceRoot = path.resolve(__dirname, '..');
 
     // basename check ensures we only run on files literally named 'selectors.js',
     // preventing false matches on files like 'find-unused-selectors.js' which
@@ -279,9 +226,11 @@ module.exports = {
       return {};
     }
 
+    const entries = trackSingleLineEntries(context.sourceCode);
     return {
-      Program() {
-        checkUnusedSelectors(context, workspaceRoot);
+      Property: entries.onProperty,
+      'Program:exit'() {
+        checkUnusedSelectors(context, workspaceRoot, entries);
       },
     };
   },

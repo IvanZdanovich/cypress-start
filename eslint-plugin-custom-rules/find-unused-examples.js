@@ -1,4 +1,5 @@
 const path = require('path');
+const { collectReferencePaths, isReferenced, trackSingleLineEntries, removeEntryLine } = require('./_reference-paths.js');
 const { walkCached, readParsedCached } = require('./_scan-cache.js');
 
 // ---------------------------------------------------------------------------
@@ -34,13 +35,7 @@ function getTestFilePaths(workspaceRoot) {
  *
  * The index contains:
  *   - aliases: Map<originalExportName, localName> — from named import statements
- *   - pathSet: Set<string> — every dotted-path reference found in the file,
- *     PLUS all its dot-prefixes (length ≥ 2).
- *
- * Storing prefixes lets us answer "is `a.b.c` referenced anywhere in this file?"
- * with a single O(1) Set.has() call, which replicates the \b…\b regex semantics
- * (a word boundary exists between the last identifier and a following `.`, so the
- * original regex also matched when the path was a prefix of a longer chain).
+ *   - pathSet: Set<string> — every example path the file reads (see _reference-paths.js).
  *
  * @param {string} content
  * @returns {{aliases: Map<string,string>, pathSet: Set<string>}}
@@ -73,22 +68,7 @@ function parseExampleIndex(content) {
     }
   }
 
-  // --- Dotted-path reference extraction ---
-  // For every `word.word[.word…]` chain, add the full path AND all its
-  // prefixes (≥ 2 segments) to the set so that prefix lookups work.
-  // Uses incremental string building instead of slice+join per prefix.
-  const pathSet = new Set();
-  const dotPathRegex = /\b(\w+(?:\.\w+)+)\b/g;
-  while ((match = dotPathRegex.exec(content)) !== null) {
-    const parts = match[1].split('.');
-    let prefix = parts[0];
-    for (let i = 1; i < parts.length; i++) {
-      prefix += '.' + parts[i];
-      pathSet.add(prefix);
-    }
-  }
-
-  return { aliases, pathSet };
+  return { aliases, pathSet: collectReferencePaths(content) };
 }
 
 /**
@@ -190,26 +170,6 @@ function extractTestDataInstances(sourceCode, filename) {
 }
 
 /**
- * Check if a parent object is empty (has no children in the instances map).
- * Uses for...of with early return instead of forEach (which cannot break).
- */
-function isEmptyParentObject(instanceValue, allInstances) {
-  if (!instanceValue.isParent) {
-    return false;
-  }
-
-  const prefix = instanceValue.path + '.';
-
-  for (const fullPath of allInstances.keys()) {
-    if (fullPath.startsWith(prefix)) {
-      return false; // Has at least one child → not empty
-    }
-  }
-
-  return true; // No children found → empty
-}
-
-/**
  * Search for integration-examples usage in test files.
  * Handles import aliases like: import { exportName as alias } from '...'
  *
@@ -264,8 +224,7 @@ function findTestDataUsage(workspaceRoot, testDataInstances) {
       for (const { fullPath, propertySuffix } of instances) {
         if (usedInstances.has(fullPath)) continue; // Already found — skip
 
-        // O(1) Set lookup replaces per-instance RegExp compilation + test
-        if (index.pathSet.has(`${alias}.${propertySuffix}`)) {
+        if (isReferenced(index.pathSet, `${alias}.${propertySuffix}`)) {
           usedInstances.add(fullPath);
         }
       }
@@ -278,7 +237,7 @@ function findTestDataUsage(workspaceRoot, testDataInstances) {
 /**
  * Check for unused integration-examples instances
  */
-function checkUnusedTestData(context, workspaceRoot) {
+function checkUnusedTestData(context, workspaceRoot, entries) {
   const sourceCode = context.sourceCode;
   const text = sourceCode.getText();
   const filename = context.filename;
@@ -314,29 +273,10 @@ function checkUnusedTestData(context, workspaceRoot) {
       return;
     }
 
-    const isEmpty = isEmptyParentObject(value, testDataInstances);
-
     context.report({
       loc: { line: value.line, column: 0 },
       message: `Unused example instance: ${fullPath}`,
-      fix(fixer) {
-        // Auto-fix empty parent objects (single line: `key: {}`)
-        if (value.isParent && isEmpty) {
-          const lineStartIndex = sourceCode.getIndexFromLoc({ line: value.line, column: 0 });
-          const lineEndIndex = sourceCode.getIndexFromLoc({ line: value.line + 1, column: 0 });
-          return fixer.removeRange([lineStartIndex, lineEndIndex]);
-        }
-
-        // Don't auto-fix non-empty parent objects (multi-line blocks)
-        if (value.isParent && !isEmpty) {
-          return null;
-        }
-
-        // Auto-fix leaf properties (single line)
-        const lineStartIndex = sourceCode.getIndexFromLoc({ line: value.line, column: 0 });
-        const lineEndIndex = sourceCode.getIndexFromLoc({ line: value.line + 1, column: 0 });
-        return fixer.removeRange([lineStartIndex, lineEndIndex]);
-      },
+      fix: removeEntryLine(sourceCode, entries, value.line),
     });
   });
 }
@@ -354,7 +294,8 @@ module.exports = {
   },
   create(context) {
     const filename = context.filename;
-    const workspaceRoot = process.cwd();
+    // The project root, not the working directory: from a subfolder every entry would look unused and --fix would remove it.
+    const workspaceRoot = path.resolve(__dirname, '..');
 
     // Only run on example files: cypress/{integration,e2e}-examples/**/*.examples.js.
     // The gate used to match a /test-data/ folder that no longer exists, so the rule never ran.
@@ -363,9 +304,11 @@ module.exports = {
       return {};
     }
 
+    const entries = trackSingleLineEntries(context.sourceCode);
     return {
-      Program() {
-        checkUnusedTestData(context, workspaceRoot);
+      Property: entries.onProperty,
+      'Program:exit'() {
+        checkUnusedTestData(context, workspaceRoot, entries);
       },
     };
   },

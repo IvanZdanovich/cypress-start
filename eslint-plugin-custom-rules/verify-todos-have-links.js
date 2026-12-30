@@ -1,5 +1,5 @@
 // Compiled once at module scope — reused across every file linted.
-const keywordsPattern = /\b(?:TODO|todo|ToDo|FIXME|fixme|FixMe)\b/;
+const keywordsPattern = /\b(?:todo|fixme)\b/i;
 const bugTrackingLinkPattern = /https?:\/\/[\w.-]+\/browse\/[A-Z0-9]+-\d+/;
 
 module.exports = {

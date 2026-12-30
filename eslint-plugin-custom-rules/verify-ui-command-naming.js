@@ -1,3 +1,5 @@
+const { staticText } = require('./_spec-blocks.js');
+
 // Compiled once at module scope — reused across every file and every call.
 const UI_PART_PATTERN = /^[a-z][a-zA-Z0-9]*$/;
 
@@ -21,7 +23,7 @@ module.exports = {
     const filename = context.filename || context.getFilename?.() || '';
 
     // Only apply this rule to UI command files
-    if (!filename.includes('/commands/ui/') || !filename.endsWith('.ui.commands.js')) {
+    if (!/[\\/]commands[\\/]ui[\\/]/.test(filename) || !filename.endsWith('.ui.commands.js')) {
       return {};
     }
 
@@ -63,9 +65,9 @@ module.exports = {
       'CallExpression[callee.object.object.name="Cypress"][callee.object.property.name="Commands"][callee.property.name="add"]'(node) {
         const commandNameNode = node.arguments[0];
 
-        if (commandNameNode && commandNameNode.type === 'Literal') {
-          const commandName = commandNameNode.value;
+        const commandName = staticText(commandNameNode);
 
+        if (commandName !== null) {
           const error = validateUiCommandName(commandName);
 
           if (error) {

@@ -41,12 +41,12 @@ LIMIT_IN_CONSTRAINT_DATA_IN_EXAMPLE_REQUIREMENT_IN_SPEC — Each value has one o
 Wrong: keep a second copy. The two drift apart, and no reader knows which one is right.
 Check: no boundary literal sits in an example, and no payload is rebuilt in a spec.
 
-ASSERTED_VALUE_TRACED_CONSTRAINT_TO_EXAMPLE_TO_TITLE — ESLint does not enforce `no-magic-numbers`, so a clean lint run proves nothing here.
+ASSERTED_VALUE_TRACED_CONSTRAINT_TO_EXAMPLE_TO_TITLE — `no-magic-numbers` warns only about numbers in specs, so a clean lint run does not prove the trace.
 Wrong: type a literal in the middle of the chain. No requirement backs it, and no boundary governs it.
 Check: every asserted value leads back through an example field to a constraint.
 
 CONSTRAINTS_AND_EXAMPLES_IMPORTED_BY_NAME — For example `import { PRICE } from '../../constants/api/rb.booking.api.constraints';`.
-Wrong: expose them as globals. A misspelt name is `undefined` at run time instead of a lint error.
+Wrong: expose them as globals. A reader of the spec cannot see which file owns the value.
 Check: no constraint or example is read from a global.
 
 OWN_EXAMPLES_FILE_PER_SPEC_NEVER_IMPORTED_BY_ANOTHER — A spec that needs an entity creates it through an API command.

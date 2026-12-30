@@ -38,16 +38,6 @@ function isWithin(filePath, dir) {
   return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
 }
 
-function listFileNames(dir) {
-  const snapshot = stagedSnapshot();
-  if (snapshot) return [...snapshot.files].filter((file) => path.dirname(file) === path.normalize(dir)).map((file) => path.basename(file));
-  try {
-    return fs.readdirSync(dir);
-  } catch {
-    return [];
-  }
-}
-
 /**
  * @param {Map<string, number>} dirMtimes
  * @returns {boolean} true when every recorded directory still has its cached mtime.
@@ -175,4 +165,4 @@ function readParsedCached(cache, filePath, parse) {
   return value;
 }
 
-module.exports = { walkCached, readParsedCached, useStagedSnapshot, listFileNames };
+module.exports = { walkCached, readParsedCached, useStagedSnapshot };

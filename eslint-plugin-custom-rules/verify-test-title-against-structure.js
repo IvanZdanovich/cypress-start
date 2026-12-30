@@ -1,6 +1,7 @@
 const path = require('path');
 const fs = require('fs');
-const { readParsedCached, listFileNames } = require('./_scan-cache.js');
+const { blockOf } = require('./_spec-blocks.js');
+const { readParsedCached, walkCached } = require('./_scan-cache.js');
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -43,6 +44,13 @@ const _currentStructures = {
   api: null,
   ui: null,
   e2e: null,
+};
+
+/** @type {Record<string, {paths: string[]|null, dirMtimes: Map<string, number>|null}>} */
+const _fileListStates = {
+  api: { paths: null, dirMtimes: null },
+  ui: { paths: null, dirMtimes: null },
+  e2e: { paths: null, dirMtimes: null },
 };
 
 let _exitHandlerRegistered = false;
@@ -131,7 +139,7 @@ function addPathToStructure(structure, pathStr) {
  */
 function extractTitlesFromFile(content) {
   const titles = [];
-  const blockPattern = /(?:describe|context|it)(?:\.skip)?\s*\(\s*(['"`])((?:(?!\1)[^\\]|\\.)*)\1/g;
+  const blockPattern = /\b(?:describe|context|it)(?:\.skip|\.only)?\s*\(\s*(['"`])((?:(?!\1)[^\\]|\\.)*)\1/g;
   let match;
   while ((match = blockPattern.exec(content)) !== null) {
     const fullMatch = match[0];
@@ -179,10 +187,9 @@ function buildStructureFromTests(testType) {
   const pattern = FILE_PATTERNS[testType];
 
   const structure = {};
-  const files = listFileNames(testDir).filter((f) => pattern.test(f));
 
-  for (const file of files) {
-    const filePath = path.join(testDir, file);
+  // Specs may sit in nested folders, as custom/verify-spec-file-paths allows.
+  for (const filePath of walkCached(_fileListStates[testType], [testDir], (name) => pattern.test(name))) {
     const paths = processTestFile(filePath);
     for (const structurePath of paths) {
       addPathToStructure(structure, structurePath);
@@ -293,7 +300,7 @@ module.exports = {
     const filename = context.filename;
     let testType;
 
-    if (filename.includes('e2e')) {
+    if (/[\\/]cypress[\\/]e2e[\\/]/.test(filename)) {
       testType = 'e2e';
     } else if (filename.endsWith('.api.spec.js')) {
       testType = 'api';
@@ -357,11 +364,8 @@ module.exports = {
     // ----- AST visitors ----- //
 
     return {
-      'CallExpression[callee.name="describe"]'(node) {
-        reportStructureDiscrepancy(node);
-      },
-      'CallExpression[callee.object.name="describe"][callee.property.name="skip"]'(node) {
-        reportStructureDiscrepancy(node);
+      CallExpression(node) {
+        if (blockOf(node).name === 'describe') reportStructureDiscrepancy(node);
       },
     };
   },

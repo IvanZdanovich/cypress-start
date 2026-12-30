@@ -34,15 +34,22 @@ each with its reason: assertions and skipped tests in specs (specs assert throug
 `req` bugs), and commands run by name in the CLI and the parallel runner. `sonar-project.properties` sets the same
 exceptions for a scanner run.
 
+### Undefined names
+
+`no-undef` reports a misspelt or missing name in `cypress/**/*.js`. It knows the Cypress and browser globals, and reads the
+project's own (`cartPage`, `l10n`, `utils`) from the `global.<name> = …` lines of `cypress/support/e2e.js`. It does not
+check that an imported name exists in its file.
+
 ## Rules by concern
 
 **Titles and structure**
 
-- `enforce-single-describe` — a spec file holds exactly one top-level `describe` (Given), and every `it` (Then) sits
+- `enforce-single-describe` — a spec file holds exactly one top-level `describe` (Given), never none, and every `it` (Then) sits
   inside a `context` (When). A second scenario goes to its own spec file.
 - `verify-test-title-pattern` — `describe` titles match `Module.Sub: Given …`; `context` titles match
   `Module.Sub.ROLE: When …`; `it` titles match `Module.Sub.ROLE: Then …`. Descriptions are 1-200 characters with no
-  trailing space. `STATE:`-prefixed contexts are exempt.
+  trailing space. `.skip` and `.only` blocks are checked too. A `${…}` counts as valid text, and a title that opens with
+  one is not checked. `STATE:`-prefixed contexts are exempt.
 - `verify-test-title-without-forbidden-symbols` — `describe` and `context` titles have no leading/trailing whitespace
   and
   none of `! @ # $ % ^ & * ( ) + = { } [ ] | \ ; " ' < > ? /`.
@@ -54,11 +61,11 @@ exceptions for a scanner run.
 - `enforce-spec-blank-lines` — inside `describe` and `context` bodies, consecutive `it`/hook blocks have no blank line
   between them, and each nested `context` has exactly one blank line before it. Non-test statements reset the tracker.
   This rule is fixable.
-- `do-not-allow-empty-blocks` — `it`, `context`, and `context.skip` bodies contain real statements, not only a title or
-  comment. `STATE:`-prefixed contexts may be empty.
+- `do-not-allow-empty-blocks` — `it` and `context` bodies contain real statements, not only a title or comment.
+  `STATE:`-prefixed contexts may be empty, and so may `it.skip`, which records a check that is not written yet.
 - `verify-test-title-against-structure` — the dotted title prefix exists in the matching
   `eslint-plugin-custom-rules/app-structure/{modules,components,workflows}.json` file. `--fix` regenerates those files
-  from current titles with additive, PascalCase-only, sorted entries.
+  from current titles of all specs, nested folders included, with PascalCase-only, sorted entries; entries no title uses are removed.
 
 **Naming**
 
@@ -80,9 +87,10 @@ The `req` object allows only these fields:
 - `bugs` — non-empty array of bug IDs or valid URLs. Bug IDs use `BUG-[A-Z0-9]+-NNN`, for example `BUG-LOGIN-001`.
 - `note` — non-empty string explaining the checks.
 - `suppressed` — a known failure masked in the flaky-test report: an object with `since` and `until` (both required),
-  both `'YYYY-MM-DD'` with `until` not before `since`, and an optional non-empty `reason`. It needs `bugs` in the same `req`.
+  both real `'YYYY-MM-DD'` dates with `until` not before `since`, and an optional non-empty `reason`. It needs `bugs` in the same `req`.
 
-Unknown keys, empty arrays, and empty notes are errors. The rule validates field shape only; the spec-writing docs and
+Unknown keys, empty arrays, and empty notes are errors. A field may come from a spread (`...common`), which is not
+checked. The rule validates field shape only; the spec-writing docs and
 skills define what belongs in each field.
 
 **Data and examples**
@@ -92,15 +100,16 @@ skills define what belongs in each field.
   data-shaped operands such as names matching `testData`, `invalid`, `valid`, `Array`, `items`, `values`, or `data`.
   Hooks are excluded. Pick one randomized value in the examples file instead of looping in the spec.
 - `find-unused-examples` — flags first-level exported instances unused by any spec or command, with import aliases
-  resolved. Single-line unused entries are fixable; multi-line entries are removed by hand. It runs on
+  resolved. `examples.name`, `examples['name']` and `const { name } = examples` all count as use; `examples[key]` counts as
+  use of every entry. Single-line unused entries are fixable; multi-line entries are removed by hand. It runs on
   `cypress/{integration,e2e}-examples/**/*.examples.js`.
 - `find-unused-selectors` — selector keys in `cypress/selectors/selectors.js` must be referenced across integration,
-  e2e, or command files. A parent selector survives if any child selector is used. Single-line and empty entries are
-  fixable.
+  e2e, or command files. A parent selector survives if any child selector is used. Use is found as in
+  `find-unused-examples`. Single-line entries are fixable; multi-line entries are removed by hand.
 
 **Guardrails**
 
-- `verify-todos-have-links` — `TODO`, `FIXME`, `ToDo`, and `FixMe` comments include a bug-tracker URL containing a
+- `verify-todos-have-links` — `TODO` and `FIXME` comments, in any letter case, include a bug-tracker URL containing a
   `/browse/PROJ-123`-style key. In spec files, prefer `req.bugs` over inline TODOs.
 - `verify-spec-file-paths` — every file under `cypress/integration/` and `cypress/e2e/` matches its folder:
   `cypress/integration/api/**/*.api.spec.js`, `cypress/integration/ui/**/*.ui.spec.js`, or

@@ -1,4 +1,6 @@
+const { blockOf, titlePattern } = require('./_spec-blocks.js');
 const { isSpecFile } = require('./_spec-files.js');
+
 module.exports = {
   meta: {
     type: 'problem',
@@ -12,15 +14,16 @@ module.exports = {
   create(context) {
     if (!isSpecFile(context.filename)) return {};
     return {
-      'CallExpression[callee.name="it"], CallExpression[callee.name="context"], CallExpression[callee.object.name="context"][callee.property.name="skip"]'(node) {
+      CallExpression(node) {
+        const { name, modifier } = blockOf(node);
+        if (!['it', 'context'].includes(name)) return;
+        // An empty it.skip records a check that is not written yet, so the reports list it as not implemented.
+        if (name === 'it' && modifier === 'skip') return;
         const args = node.arguments;
 
         // Allow empty context blocks whose title starts with 'STATE:' — they serve as
         // descriptive phase separators in long test scenarios.
-        const isContextCall = node.callee.name === 'context' || (node.callee.object && node.callee.object.name === 'context' && node.callee.property && node.callee.property.name === 'skip');
-        const titleArg = args[0];
-        const title = titleArg && titleArg.type === 'Literal' && typeof titleArg.value === 'string' ? titleArg.value : '';
-        if (isContextCall && title.startsWith('STATE:')) {
+        if (name === 'context' && titlePattern(node)?.startsWith('STATE:')) {
           return;
         }
 
