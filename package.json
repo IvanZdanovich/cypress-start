@@ -108,7 +108,7 @@
     "eslint-plugin-prettier": "^5.5.7",
     "eslint-plugin-sonarjs": "^4.2.3",
     "espree": "^11.2.0",
-    "glob": "^15.0.8",
+    "glob": "^15.0.20",
     "mochawesome": "^8.1.1",
     "prettier": "^3.10.3"
   },
