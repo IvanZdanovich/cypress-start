@@ -1,6 +1,6 @@
 ---
 name: web-accessibility-testing
-description: Use when auditing a running web app against WCAG 2.2 AA from outside - sampling pages and states, running axe, scripting keyboard, dialog, form, reflow, and contrast checks in Cypress, planning the screen-reader pass, and tracing findings into specs. Not for writing accessibility requirements for new UI; use web-accessibility-spec.
+description: Use when auditing a running web app against WCAG 2.2 AA from outside - a success criterion needs a check, an axe result needs judging, or keyboard, dialog, form, reflow, contrast, or screen-reader behaviour is in doubt. Not for writing accessibility requirements for new UI; use web-accessibility-spec.
 ---
 
 # Intent
@@ -72,7 +72,7 @@ TARGET_SIZE_THRESHOLD_24PX_WITH_SPACING_EXCEPTION — SC 2.5.8 sets it; 44 and 4
 Wrong: use 48 px as the rule. You over-report, and you misjudge small targets that pass through spacing.
 Check: no target finding uses 44 or 48 px as the WCAG threshold.
 
-SEVERITY_BY_BLOCKED_TASK_NOT_BY_COUNT — A blocker stops the task; serious means it takes major effort. This is practitioner consensus.
+SEVERITY_BY_BLOCKED_TASK_NOT_BY_COUNT — By practitioner consensus, a blocker stops the task, and a serious issue costs major effort.
 Wrong: rank by rule count. A common contrast issue outranks a checkout nobody can finish.
 Check: each finding names the task it blocks.
 
@@ -90,10 +90,6 @@ AUDIT_IS_OWN_TASK_FLOWS_HOLD_ONLY_NFR_COMMANDS — An outside audit covers what 
 Wrong: fold the audit into functional flows. Every flow repeats the scan.
 Check: functional specs hold no audit scan, only guarded non-functional commands.
 
-AUDIT_LIMIT_IN_CONSTRAINT_FILE_NOT_IN_SPEC_OR_COMMAND — Readers and the sign-off report look there for the agreed limit.
-Wrong: type a budget or rule value into the spec. It drifts, and no requirement backs it.
-Check: each limit from a finding is imported from `cypress/constants/`.
-
 # Output Shape
 
 ACCESSIBILITY_FINDING_FIELDS — The blocked task and user come first, because severity follows them, as below.
@@ -108,8 +104,9 @@ check type: engine rule | scripted check | manual review | screen reader
 access level: black-box | gray-box
 root cause: component, template, or token; instance count and pages
 severity: blocker | serious | moderate | minor
-evidence: engine output, script assertion, or screenshot
+evidence: engine output with its version, script assertion, or screenshot
 fix: the component change, not the instance change
+regression check that guards it, or why none can
 ```
 
 # Validation

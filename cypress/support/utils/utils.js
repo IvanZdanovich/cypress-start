@@ -115,7 +115,7 @@ const getFutureDate = (daysAhead = 1, format = DATE_FORMAT) => {
 
 /**
  * Returns a deep clone of `obj` with the property at `dottedPath` removed.
- * Handles dotted paths (e.g. 'bookingDates.checkin') as well as top-level keys.
+ * Handles dotted paths (e.g. 'bookingdates.checkin') as well as top-level keys.
  */
 const removeProperty = (obj, dottedPath) => {
   if (typeof obj !== 'object' || obj === null) {

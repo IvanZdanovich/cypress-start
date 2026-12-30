@@ -68,7 +68,6 @@ Check: each key is unique in the unit, and each cited key exists in it.
 SECTIONS_IN_FIXED_ORDER_INTENT_FIRST_VALIDATION_LAST — `# Steps` and `# References` are optional; use no `##` headings.
 Wrong: put steps among the principles. The order of the work is lost.
 Check: the sections appear in this order: Intent, Steps, References, Reasoning Principles, Output Shape, Validation.
-Why: a short skill is exempt from this file: at most 150 words, no headings, and no keys.
 
 INTENT_RESULT_THEN_TIE_BREAK_MAX_60_WORDS — Write one to three plain sentences with no key.
 Wrong: leave out the tie-break. When two points conflict, the agent settles it by chance.

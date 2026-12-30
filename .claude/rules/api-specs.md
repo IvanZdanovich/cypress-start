@@ -1,13 +1,13 @@
 ---
 paths:
-  - 'cypress/integration/api/*.spec.js'
-  - 'cypress/integration/api/*.spec.skip.js'
+  - 'cypress/integration/api/**/*.spec.js'
+  - 'cypress/integration/api/**/*.spec.skip.js'
 ---
 
 # Intent
 
-Produce API specs that verify one endpoint's contract and lifecycle, with titles that state the requirement and every value traced to a constraint or a named example.
-When entries conflict or none applies, choose the form that keeps the request data in the example and that the sign-off report and the lint rules can read.
+Produce API specs that verify one endpoint's contract and lifecycle, with every value traced to a constraint or a named example.
+When entries conflict or none applies, choose the form that keeps request data in the example.
 
 # Reasoning Principles
 

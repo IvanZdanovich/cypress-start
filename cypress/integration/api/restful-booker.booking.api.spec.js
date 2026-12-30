@@ -221,7 +221,7 @@ describe('RestfulBooker.Booking: Given no preconditions', { testIsolation: false
     });
     it('RestfulBooker.Booking.Create.POST: Then return 200 status code and booking is created with negative price', { req: { bugs: ['BUG-BOOKING-004'] } }, () => {
       expect(response.status).to.eq(HTTP_STATUS.OK);
-      expect(response.body.booking.totalprice).to.eq(examples.invalidBookings.negativePrice.totalPrice);
+      expect(response.body.booking.totalprice).to.eq(examples.invalidBookings.negativePrice.totalprice);
     });
   });
 
@@ -271,7 +271,7 @@ describe('RestfulBooker.Booking: Given no preconditions', { testIsolation: false
     });
     it('RestfulBooker.Booking.Create.POST: Then return 200 status code due to missing date logic validation', { req: { bugs: ['BUG-BOOKING-005'] } }, () => {
       expect(response.status).to.eq(HTTP_STATUS.OK);
-      expect(response.body.booking.bookingdates).to.deep.equal(examples.invalidBookings.checkoutBeforeCheckin.bookingDates);
+      expect(response.body.booking.bookingdates).to.deep.equal(examples.invalidBookings.checkoutBeforeCheckin.bookingdates);
     });
   });
 
@@ -286,7 +286,7 @@ describe('RestfulBooker.Booking: Given no preconditions', { testIsolation: false
     });
     it('RestfulBooker.Booking.Create.POST: Then return 200 status code and booking is created with empty field', { req: { bugs: ['BUG-BOOKING-006'] } }, () => {
       expect(response.status).to.eq(HTTP_STATUS.OK);
-      expect(response.body.booking[examples.invalidBookings.emptyStringField.apiFieldName]).to.be.oneOf(examples.invalidBookings.emptyStringField.expectedValues);
+      expect(response.body.booking[examples.invalidBookings.emptyStringField.name]).to.be.oneOf(examples.invalidBookings.emptyStringField.expectedValues);
     });
   });
 
@@ -603,7 +603,7 @@ describe('RestfulBooker.Booking: Given no preconditions', { testIsolation: false
     let response;
 
     before(() => {
-      cy.restfulBooker__deleteBooking__DELETE(examples.deleteRequests.sameDayCheckout).then((res) => {
+      cy.restfulBooker__deleteBooking__DELETE(examples.deleteRequests.withAllFields).then((res) => {
         response = res;
       });
     });
@@ -616,7 +616,7 @@ describe('RestfulBooker.Booking: Given no preconditions', { testIsolation: false
     let response;
 
     before(() => {
-      cy.restfulBooker__getBookingById__GET(examples.retrieveRequests.sameDayCheckout).then((res) => {
+      cy.restfulBooker__getBookingById__GET(examples.retrieveRequests.deletedBooking).then((res) => {
         response = res;
       });
     });

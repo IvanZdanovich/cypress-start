@@ -231,10 +231,11 @@ docs/                          # feature and convention docs
 - **Custom ESLint rules:** Enforce test structure and naming conventions ([docs](docs/eslint-custom-rules.md)).
 - **Pre-commit checks:** Sync, spec-path, and lint checks before every commit ([docs](docs/pre-commit-check.md)).
 - **CI/CD integration:** GitHub Actions workflow with test filtering, optional reports, and Docker support.
-- **Claude Code guidance:** 12 skills (Constraints → Examples → Specs, constraints, examples, bug tracking,
-  localization, colour themes, non-functional testing, functional JavaScript, and authoring skills, rules, agents, and
-  docs) plus 7 path-scoped rules for API, UI, and E2E specs, commands, constraints, examples, and guidance files.
-  Claude Code loads a skill when the task matches, or when you call it with `/skill-name`.
+- **Claude Code guidance:** 18 skills (Constraints → Examples → Specs, bug tracking, localization, colour themes,
+  non-functional testing, six for testing a running app from outside, accessibility specs, interface design, functional
+  JavaScript, and authoring skills, rules, agents, and docs) plus 7 path-scoped rules for API, UI, and E2E specs,
+  commands, constraints, examples, and guidance files. Claude Code loads a skill when the task matches, or when you call
+  it with `/skill-name`.
 
 ---
 

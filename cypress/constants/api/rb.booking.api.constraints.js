@@ -27,7 +27,7 @@ export const DATE_FORMAT = 'YYYY-MM-DD';
  * Fields required for a valid booking payload.
  * Used by missing-field, invalid-type, and empty-string tests.
  */
-export const REQUIRED_FIELDS = Object.freeze(['firstname', 'lastname', 'totalPrice', 'depositPaid', 'bookingDates.checkin', 'bookingDates.checkout']);
+export const REQUIRED_FIELDS = Object.freeze(['firstname', 'lastname', 'totalprice', 'depositpaid', 'bookingdates.checkin', 'bookingdates.checkout']);
 
 /** Reason returned by the auth endpoint when the username or password is wrong. */
 export const BAD_CREDENTIALS_REASON = 'Bad credentials';

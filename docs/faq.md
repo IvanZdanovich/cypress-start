@@ -456,7 +456,7 @@ suite still covers the whole range.
 
 ```javascript
 // cypress/integration-examples/ui/cart-page.ui.examples.js
-const _addedProducts = utils.generateArrayOfRandomIndices(utils.getRandomNumber(1, PRODUCT_COUNT), PRODUCT_COUNT - 1);
+const _addedProducts = utils.generateArrayOfRandomIndices(utils.getRandomNumber(2, PRODUCT_COUNT + 1), PRODUCT_COUNT - 1);
 
 export const cartPage__examples = {
   productIndices: { added: _addedProducts },

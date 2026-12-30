@@ -18,7 +18,7 @@ Done when each requirement can become one test with role-and-name queries. If yo
 BUILD — Build the component from native elements, adding ARIA only for a state or role HTML lacks.
 Done when every entry in `references/component-accessibility-review-checklist.md` holds for the component. If you hand-write a role and key handler, you take on keyboard, name, and state behaviour that HTML gives for free.
 
-TEST — Test the component with an axe scan scoped to it and a keyboard script for each widget it contains.
+TEST — Test the component with an axe scan scoped to it and a keyboard script for each widget, using `references/axe-ci-gate-colour-schemes-and-cypress-press-keys.md`.
 Done when both run in CI in the light and the dark scheme, and each test fails with its defence removed. If you test with axe alone, three quarters of seeded failures pass.
 
 REVIEW — Review UI changes that touch names, roles, states, or focus with a short screen-reader pass.
@@ -26,6 +26,13 @@ Done when the key journey was heard with NVDA or VoiceOver, or the change touche
 
 TRACE — Trace each confirmed finding into a spec through the Constraints → Examples → Specs layers.
 Done when the rule's limit sits in `cypress/constants/{api,ui}/` and the failing case is a named instance in the spec's examples file. The spec title states the requirement, with the bug in `req.bugs`. A finding that cannot be automated is a skipped spec whose `req.note` says why. If you stop at the report, the fix can regress unseen.
+
+# References
+
+| Situation                                                        | File                                                              |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Building or reviewing a component                                | `references/component-accessibility-review-checklist.md`          |
+| Running axe in CI, or pressing keys and testing hover in Cypress | `references/axe-ci-gate-colour-schemes-and-cypress-press-keys.md` |
 
 # Reasoning Principles
 
@@ -83,29 +90,10 @@ PASTE_AND_AUTOFILL_ALLOWED_ON_PASSWORD_AND_CODE — Set `autocomplete="one-time-
 Wrong: block it. People who cannot retype codes are locked out.
 Check: a test dispatches a paste on each field.
 
-CI_COLOUR_SCHEME_PINNED_LIGHT_AND_DARK_MATRIX — Set the scheme in every runner.
-Wrong: leave it to the machine. Results change between laptops and CI.
-Check: the CI axe scan runs in both colour schemes.
-Why: on a Mac in Dark appearance, Cypress rendered dark and Playwright light, so the same axe reported 27 nodes against 22.
-
-AXE_INCOMPLETE_LISTED_FAIL_ONLY_ON_VIOLATIONS — List the `incomplete` results in the CI report, because the engine could not decide them.
-Wrong: gate on Lighthouse alone. The items the engine could not decide vanish.
-Check: the report has a section for them.
-Why: axe put three seeded failures under `incomplete`, and Lighthouse 13.7.0 drops those results.
-
-CYPRESS_SPACE_FOR_BUTTONS_ENTER_FOR_LINKS — Use `cy.press(SPACE)` and `cy.press(ENTER)` in Cypress 16.5.0, and queue CDP calls in `cy.then`.
-Wrong: port Playwright tests literally. They fail falsely or skip hover.
-Check: hover and Escape tests are manual, or skipped specs with a note.
-Why: `cy.press(ENTER)` does not activate a button, `cy.press` has no Shift+Tab, and its Escape did not close a native `<dialog>`.
-
 GENERATED_UI_PASSES_ACCESSIBILITY_TESTS_BEFORE_DONE — Fix the shared source of each failure.
 Wrong: skip the check. The six most common failures return.
 Check: the accessibility tests ran on the final version of generated UI.
 Why: in a 2026 study, none of 90 agent-built sites was fully accessible, averaging 80.43 violated elements. An accessibility skill alone reduced but did not remove violations. Checker feedback loops cut them from 3.98 to 1.7 per file.
-
-AUDIT_LIMIT_IN_CONSTRAINT_FILE_NOT_IN_SPEC_OR_COMMAND — Readers and the sign-off report look there for the agreed limit.
-Wrong: type a budget or rule value into the spec. It drifts, and no requirement backs it.
-Check: each limit from a finding is imported from `cypress/constants/`.
 
 # Output Shape
 
@@ -123,7 +111,7 @@ And getByRole('button', { name: 'Change address' }) is focused
 
 # Validation
 
-POINT_CHECKS_PASS_CHECK — Confirm the `Check:` line passes for each point used.
+POINT_CHECKS_PASS_CHECK — Confirm the `Check:` line passes for each point used, here and in the reference files read.
 SPECIFY_CHECK — Confirm every requirement names a component and a WCAG 2.2 criterion number and maps to a test.
 TEST_CHECK — Verify each new accessibility test fails with its defence removed.
 TRACE_CHECK — Verify every confirmed finding has a traced spec, or a skipped spec whose `req.note` names the blocker.

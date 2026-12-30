@@ -1,14 +1,14 @@
 ---
 paths:
-  - 'cypress/integration/ui/*.spec.js'
-  - 'cypress/integration/ui/*.spec.skip.js'
-  - 'cypress/e2e/ui/*.spec.js'
-  - 'cypress/e2e/ui/*.spec.skip.js'
+  - 'cypress/integration/ui/**/*.spec.js'
+  - 'cypress/integration/ui/**/*.spec.skip.js'
+  - 'cypress/e2e/ui/**/*.spec.js'
+  - 'cypress/e2e/ui/**/*.spec.skip.js'
 ---
 
 # Intent
 
-Produce UI specs where each `context` performs one user action as the role its title names, each `it` asserts what that action showed, and every value traces to a constraint or a named example.
+Produce UI specs where each `context` performs one user action, each `it` asserts what it showed, and every value has a named source.
 When entries conflict or none applies, choose the form whose failure names one action.
 
 # Reasoning Principles

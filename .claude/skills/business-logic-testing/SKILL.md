@@ -1,6 +1,6 @@
 ---
 name: business-logic-testing
-description: Use when testing the business rules of a running web app or HTTP API from outside - recovering rules from requirements and tickets, designing boundary, decision-table, state, and money checks, choosing oracles, or reporting a rule defect or question. Not for cross-tenant security abuse; use web-app-security-testing.
+description: Use when testing the business rules of a running web app or HTTP API from outside - limits, permissions by role, workflow states, totals, tax, or dates, rules found only in requirements, or behaviour that may be a defect or a question. Not for cross-tenant security abuse; use web-app-security-testing.
 ---
 
 # Intent
@@ -96,10 +96,6 @@ Wrong: check only the status. The totals drift unseen.
 Check: a second approval leaves every total as it was.
 Why: a second approval doubled budget use; an invariant and a parallel approval found it.
 
-AUDIT_LIMIT_IN_CONSTRAINT_FILE_NOT_IN_SPEC_OR_COMMAND — Readers and the sign-off report look there for the agreed limit.
-Wrong: type a budget or rule value into the spec. It drifts, and no requirement backs it.
-Check: each limit from a finding is imported from `cypress/constants/`.
-
 # Output Shape
 
 LOGIC_FINDING_FIELDS — Each field lets the owner decide without the tester, as below.
@@ -107,7 +103,7 @@ Wrong: leave out the source. The owner cannot tell a rule from a guess.
 Check: every finding or question fills them.
 
 ```text
-rule id and text; source: document and id, or "assumed"
+rule id and text; source: document, id, and date, or "assumed"
 kind: defect | question
 request or steps; user; build; clock
 expected (from the rule) and actual

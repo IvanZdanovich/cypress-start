@@ -89,10 +89,10 @@ describe('CartPage: Given STANDARD user on Cart page and no products are added t
       cy.get(cartPage.title).should('have.text', l10n['cartPage.title']).and('be.visible');
     });
     it('CartPage.STANDARD: Then number of items should correspond to the number of chosen products', () => {
-      cy.get(cartPage.items).should('have.length', examples.productIndices.added.length);
+      cy.get(cartPage.items).should('have.length', examples.cartItemCounts.afterAdding);
     });
     it('CartPage.STANDARD: Then the Cart button with an appropriate number on the badge is displayed', () => {
-      cy.headerComp__verifyCartBadge(examples.productIndices.added.length);
+      cy.headerComp__verifyCartBadge(examples.cartItemCounts.afterAdding);
     });
     it('CartPage.STANDARD: Then Checkout button is displayed', () => {
       cy.get(cartPage.checkout).should('have.text', l10n['cartPage.checkout']).and('be.visible').and('be.enabled');
@@ -130,13 +130,13 @@ describe('CartPage: Given STANDARD user on Cart page and no products are added t
       });
     });
     it('CartPage.STANDARD: Then the number of products is decreased', () => {
-      cy.get(cartPage.items).should('have.length', examples.productIndices.added.length - 1);
+      cy.get(cartPage.items).should('have.length', examples.cartItemCounts.afterRemoving);
     });
     it('CartPage.STANDARD: Then the Cart button with an appropriate number on the badge is displayed', () => {
-      cy.headerComp__verifyCartBadge(examples.productIndices.added.length - 1);
+      cy.headerComp__verifyCartBadge(examples.cartItemCounts.afterRemoving);
     });
     it('CartPage.STANDARD: Then the removed product is not displayed', () => {
-      cy.cartPage__verifyProductRemoved(removedProductTitle, examples.productIndices.added.length - 1);
+      cy.cartPage__verifyProductRemoved(removedProductTitle, examples.cartItemCounts.afterRemoving);
     });
   });
 
