@@ -1,5 +1,6 @@
 import { inventoryPage__examples as examples } from '../../integration-examples/ui/inventory-page.ui.examples';
-import { DEFAULT_SORT, PRICE_FORMAT, PRODUCT_COUNT, SORT_OPTIONS } from '../../constants/ui/inventory-page.ui.constraints';
+import { PRICE_FORMAT } from '../../constants/ui/price.ui.constraints';
+import { DEFAULT_SORT, PRODUCT_COUNT, SORT_OPTIONS } from '../../constants/ui/inventory-page.ui.constraints';
 
 describe('InventoryPage: Given STANDARD user on Inventory page, no products are added to cart', { testIsolation: false }, () => {
   let standardUser;
@@ -47,27 +48,36 @@ describe('InventoryPage: Given STANDARD user on Inventory page, no products are 
       cy.get(inventoryPage.cards).should('have.length', PRODUCT_COUNT);
     });
     it('InventoryPage.Card.STANDARD: Then each product card Title should be displayed', { req: { bugs: ['BUG-INVENTORY-001'] } }, () => {
-      cy.get(inventoryPage.card.title).each(($title) => {
-        cy.wrap($title).should('not.be.empty').and('be.visible');
-      });
+      cy.get(inventoryPage.card.title)
+        .should('have.length', PRODUCT_COUNT)
+        .each(($title) => {
+          cy.wrap($title).should('not.be.empty').and('be.visible');
+        });
     });
     it('InventoryPage.Card.STANDARD: Then each product card Description should be displayed', { req: { bugs: ['BUG-INVENTORY-002'] } }, () => {
-      cy.get(inventoryPage.card.description).each(($description) => {
-        cy.wrap($description).should('not.be.empty').and('be.visible');
-      });
+      cy.get(inventoryPage.card.description)
+        .should('have.length', PRODUCT_COUNT)
+        .each(($description) => {
+          cy.wrap($description).should('not.be.empty').and('be.visible');
+        });
     });
     it('InventoryPage.Card.STANDARD: Then each product card icon should be displayed', () => {
+      cy.get(inventoryPage.card.image).should('have.length', PRODUCT_COUNT);
       cy.inventoryPage__verifyProductImages();
     });
     it('InventoryPage.Card.STANDARD: Then each product card Price should be displayed in currency format', () => {
-      cy.get(inventoryPage.card.price).each(($price) => {
-        cy.wrap($price).should('be.visible').invoke('text').should('match', PRICE_FORMAT);
-      });
+      cy.get(inventoryPage.card.price)
+        .should('have.length', PRODUCT_COUNT)
+        .each(($price) => {
+          cy.wrap($price).should('be.visible').invoke('text').should('match', PRICE_FORMAT);
+        });
     });
     it('InventoryPage.Card.STANDARD: Then each product card add to cart button should be displayed', () => {
-      cy.get(inventoryPage.card.add).each(($add) => {
-        cy.wrap($add).should('have.text', l10n['inventoryPage.addToCart']).and('be.visible');
-      });
+      cy.get(inventoryPage.card.add)
+        .should('have.length', PRODUCT_COUNT)
+        .each(($add) => {
+          cy.wrap($add).should('have.text', l10n['inventoryPage.addToCart']).and('be.visible');
+        });
     });
     it('InventoryPage.Card.STANDARD: Then all products should be sorted by default parameter', () => {
       cy.get(inventoryPage.card.title).then(($titles) => {
@@ -87,16 +97,16 @@ describe('InventoryPage: Given STANDARD user on Inventory page, no products are 
     });
     it('InventoryPage.STANDARD: Then name ascending sorting option is marked as chosen', () => {
       cy.inventoryPage__verifySortingDropdown(SORT_OPTIONS.nameAscending);
-      cy.get(inventoryPage.sorting.options.nameAscending).should('have.text', l10n['inventoryPage.sort.options.nameAscending']).and('exist');
+      cy.get(inventoryPage.sorting.options.nameAscending).should('have.text', l10n['inventoryPage.sort.options.nameAscending']);
     });
-    it('InventoryPage.STANDARD: Then name descending sorting option is displayed', () => {
-      cy.get(inventoryPage.sorting.options.nameDescending).should('have.text', l10n['inventoryPage.sort.options.nameDescending']).and('exist');
+    it('InventoryPage.STANDARD: Then name descending sorting option text matches the localization value', () => {
+      cy.get(inventoryPage.sorting.options.nameDescending).should('have.text', l10n['inventoryPage.sort.options.nameDescending']);
     });
-    it('InventoryPage.STANDARD: Then price ascending sorting option is displayed', () => {
-      cy.get(inventoryPage.sorting.options.priceAscending).should('have.text', l10n['inventoryPage.sort.options.priceAscending']).and('exist');
+    it('InventoryPage.STANDARD: Then price ascending sorting option text matches the localization value', () => {
+      cy.get(inventoryPage.sorting.options.priceAscending).should('have.text', l10n['inventoryPage.sort.options.priceAscending']);
     });
-    it('InventoryPage.STANDARD: Then price descending sorting option is displayed', () => {
-      cy.get(inventoryPage.sorting.options.priceDescending).should('have.text', l10n['inventoryPage.sort.options.priceDescending']).and('exist');
+    it('InventoryPage.STANDARD: Then price descending sorting option text matches the localization value', () => {
+      cy.get(inventoryPage.sorting.options.priceDescending).should('have.text', l10n['inventoryPage.sort.options.priceDescending']);
     });
   });
 

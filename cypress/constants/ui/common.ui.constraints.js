@@ -6,5 +6,5 @@
  *   import { ALLOWED_TEXT_SYMBOLS } from '../../constants/ui/common.ui.constraints';
  */
 
-/** Printable ASCII characters accepted by standard text inputs (letters, digits, space). */
+/** Letters, digits, and space: characters that every standard text input accepts. */
 export const ALLOWED_TEXT_SYMBOLS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ';

@@ -1,25 +1,5 @@
 import { HTTP_STATUS } from '../../constants/api/common.api.constraints';
 
-// Helper function to map camelCase fields to API's lowercase format
-const mapBookingFields = (body) => {
-  const mapped = {};
-
-  if (body.firstname !== undefined) mapped.firstname = body.firstname;
-  if (body.lastname !== undefined) mapped.lastname = body.lastname;
-  if (body.totalPrice !== undefined) mapped.totalprice = body.totalPrice;
-  if (body.depositPaid !== undefined) mapped.depositpaid = body.depositPaid;
-  if (body.additionalNeeds !== undefined) mapped.additionalneeds = body.additionalNeeds;
-
-  if (body.bookingDates !== undefined) {
-    mapped.bookingdates = {
-      checkin: body.bookingDates.checkin,
-      checkout: body.bookingDates.checkout,
-    };
-  }
-
-  return mapped;
-};
-
 /**
  * Get authentication token for RestfulBooker API
  * @param {Object} request
@@ -52,15 +32,13 @@ Cypress.Commands.add('restfulBooker__getAuthToken__POST', ({ body, restOptions =
  * @param {Object} [request.restOptions] - Additional Cypress request options
  */
 Cypress.Commands.add('restfulBooker__createBooking__POST', ({ body, restOptions = {} }) => {
-  const mappedBody = mapBookingFields(body);
-
   return cy.request({
     method: 'POST',
     url: urls.api.booking,
     headers: {
       'Content-Type': 'application/json',
     },
-    body: mappedBody,
+    body,
     ...restOptions,
   });
 });
@@ -119,8 +97,6 @@ Cypress.Commands.add('restfulBooker__getBookingById__GET', ({ bookingId, restOpt
  * @param {Object} [request.restOptions] - Additional Cypress request options
  */
 Cypress.Commands.add('restfulBooker__updateBooking__PUT', ({ token, bookingId, body, restOptions = {} }) => {
-  const mappedBody = mapBookingFields(body);
-
   return cy.request({
     method: 'PUT',
     url: `${urls.api.booking}/${bookingId}`,
@@ -129,7 +105,7 @@ Cypress.Commands.add('restfulBooker__updateBooking__PUT', ({ token, bookingId, b
       Accept: 'application/json',
       Cookie: `token=${token}`,
     },
-    body: mappedBody,
+    body,
     ...restOptions,
   });
 });
@@ -143,8 +119,6 @@ Cypress.Commands.add('restfulBooker__updateBooking__PUT', ({ token, bookingId, b
  * @param {Object} [request.restOptions] - Additional Cypress request options
  */
 Cypress.Commands.add('restfulBooker__partialUpdateBooking__PATCH', ({ token, bookingId, body, restOptions = {} }) => {
-  const mappedBody = mapBookingFields(body);
-
   return cy.request({
     method: 'PATCH',
     url: `${urls.api.booking}/${bookingId}`,
@@ -153,7 +127,7 @@ Cypress.Commands.add('restfulBooker__partialUpdateBooking__PATCH', ({ token, boo
       Accept: 'application/json',
       Cookie: `token=${token}`,
     },
-    body: mappedBody,
+    body,
     ...restOptions,
   });
 });

@@ -72,7 +72,7 @@ describe('InventoryPage: Given STANDARD user on Inventory page, Header component
     });
   });
 
-  context('InventoryPage.Header.STANDARD: When user adds products to cart', () => {
+  context('InventoryPage.Header.STANDARD: When user adds a product to cart', () => {
     before(() => {
       cy.inventoryPage__addProductToCart(examples.productIndices.added);
     });
@@ -93,7 +93,7 @@ describe('InventoryPage: Given STANDARD user on Inventory page, Header component
     it('InventoryPage.Header.STANDARD: Then Sidebar is not displayed', () => {
       cy.get(headerComp.sidebar.container).should('not.be.visible');
     });
-    it('InventoryPage.Header.STANDARD: Then Remove buttons remain unchanged', { req: { bugs: ['BUG-HEADER-001'] } }, () => {
+    it('InventoryPage.Header.STANDARD: Then Remove button of the added product is still displayed', { req: { bugs: ['BUG-HEADER-001'] } }, () => {
       cy.get(inventoryPage.cards).eq(examples.productIndices.added).find(inventoryPage.card.remove).should('be.visible');
     });
   });

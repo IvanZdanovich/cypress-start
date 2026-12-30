@@ -1,5 +1,5 @@
 import { completePurchase__examples as examples } from '../../e2e-examples/ui/purchasing.complete-purchase.ui.examples';
-import { PRICE_DECIMAL_PLACES } from '../../constants/ui/checkout-overview-page.ui.constraints';
+import { PRICE_DECIMAL_PLACES } from '../../constants/ui/price.ui.constraints';
 import { PRODUCT_COUNT } from '../../constants/ui/inventory-page.ui.constraints';
 
 describe('CompletePurchase: Given No preconditions', { testIsolation: false }, () => {
@@ -29,6 +29,9 @@ describe('CompletePurchase: Given No preconditions', { testIsolation: false }, (
     });
     it('CompletePurchase.STANDARD: Then all selected products should appear in the cart with correct titles, descriptions and prices', () => {
       cy.cartPage__validateProductDetails(chosenProducts);
+    });
+    it('CompletePurchase.STANDARD: Then Cart badge should display the number of added products', () => {
+      cy.headerComp__verifyCartBadge(examples.cartBadgeCounts.allAdded);
     });
   });
 

@@ -28,7 +28,7 @@ list that renders after an API round trip:
 ```javascript
 import { TIMEOUTS } from '../../constants/timeouts';
 
-cy.get(cartPage.items, { timeout: TIMEOUTS.apiResponse }).should('have.length', examples.productIndices.added.length);
+cy.get(cartPage.items, { timeout: TIMEOUTS.apiResponse }).should('have.length', examples.cartItemCounts.afterAdding);
 ```
 
 For `cy.request`-based commands, pass `restOptions: { timeout }`. Keep the override on the one call that needs it.
