@@ -1,5 +1,4 @@
 import { PRODUCT_COUNT } from '../../constants/ui/inventory-page.ui.constraints';
-import { BUGGY_PRODUCT } from '../../constants/ui/product-catalog.ui.constraints';
 
 const [_firstAdded, _secondAdded, _notAdded] = utils.generateArrayOfRandomIndices(3, PRODUCT_COUNT - 1);
 
@@ -11,8 +10,7 @@ export const inventoryPage__examples = {
   },
   cartBadgeCounts: {
     empty: 0,
-    oneProduct: 1,
-    twoProducts: 2,
+    oneProduct: [_firstAdded].length,
+    twoProducts: [_firstAdded, _secondAdded].length,
   },
-  buggyProductData: BUGGY_PRODUCT,
 };

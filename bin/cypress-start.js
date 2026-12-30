@@ -141,6 +141,8 @@ const OPTIONAL_MODULES = {
 const FULL_SETUP_SCRIPTS = {
   test: 'cypress run --headless',
   pretest: 'node scripts/l10n.js activate && node scripts/l10n.js types && node scripts/colours.js activate && node scripts/colours.js types',
+  // npm runs `pretest` before `test` only, and the specs do not compile without the files it generates.
+  'pretest:parallel': 'npm run pretest',
   debug: 'cross-env LANGUAGE=en COLOUR_THEME=default npm run pretest && cross-env LANGUAGE=en COLOUR_THEME=default npx cypress open --browser chrome',
   l10n: 'node scripts/l10n.js',
   'l10n:gen-types': 'node scripts/l10n.js types',
@@ -272,6 +274,10 @@ function isExcludedFromUpdate(relPath) {
 // lint thresholds, dashboard settings). An update creates them when missing but never
 // overwrites an existing copy.
 const SEED_ONLY_FILES = new Set(['bug-log/bug-log.json', 'scripts/excluded-runs.json', 'scripts/thresholds.json', 'scripts/dashboard/config.json']);
+
+// Files that need the Cypress suite itself, so choosing single modules leaves them out: this workflow runs generated specs
+// against the suite's config, and would fail on every package-lock.json change in a project without it.
+const FULL_SETUP_ONLY_FILES = new Set(['.github/workflows/parallel-runner-tests.yml']);
 
 function isSeedOnlyFile(relPath) {
   return SEED_ONLY_FILES.has(relPath.split(path.sep).join('/'));
@@ -567,7 +573,7 @@ function copyModuleEntry(projectPath, tempPath, filePath) {
   if (!fs.existsSync(sourcePath)) return [];
   const isDirectory = fs.statSync(sourcePath).isDirectory();
   const files = isDirectory ? buildTemplateFileList(sourcePath).map((rel) => path.posix.join(filePath, rel)) : [filePath];
-  const managed = files.filter((rel) => !isExcludedFromUpdate(rel));
+  const managed = files.filter((rel) => !isExcludedFromUpdate(rel) && !FULL_SETUP_ONLY_FILES.has(rel));
   for (const rel of managed) {
     const destPath = path.join(projectPath, rel);
     if (isSeedOnlyFile(rel) && fs.existsSync(destPath)) continue;
@@ -1036,6 +1042,9 @@ ${COLORS.bright}Summary:${COLORS.reset}
   ${COLORS.green}• ${added} file(s) added${COLORS.reset}
   ${COLORS.blue}• ${updated} file(s) updated${COLORS.reset}
   ${COLORS.yellow}• ${deleted} obsolete file(s) removed${COLORS.reset}
+
+${COLORS.bright}Install the updated dependencies:${COLORS.reset}
+  Run ${COLORS.cyan}npm install${COLORS.reset}: the update changes package.json but installs nothing.
 ${referencesNote}
 ${rollbackSection}
 ${COLORS.bright}Useful Links:${COLORS.reset}

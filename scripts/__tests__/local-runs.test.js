@@ -53,6 +53,19 @@ describe('local runs', () => {
     }
   });
 
+  test('a run saved without counts takes them from its mochawesome reports', () => {
+    const cwd = workspace();
+    try {
+      const reports = path.join(cwd, 'cypress/reports/separate-reports');
+      fs.writeFileSync(path.join(reports, 'a.json'), JSON.stringify({ stats: { passes: 3, failures: 1, pending: 2, skipped: 0 } }));
+      fs.writeFileSync(path.join(reports, 'b.json'), JSON.stringify({ stats: { passes: 4, failures: 0, pending: 0, skipped: 1 } }));
+      runs.archiveLocalRun({ startedAt: Date.now() - 60000, cwd, keep: 5 });
+      assert.deepEqual(runs.listLocalRuns(cwd)[0].stats, { passed: 7, failed: 1, pending: 3 });
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   test('a run that wrote nothing since it started is not saved', () => {
     const cwd = workspace();
     try {

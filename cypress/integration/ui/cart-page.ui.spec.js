@@ -21,13 +21,14 @@ describe('CartPage: Given STANDARD user on Cart page and no products are added t
 
   context('CartPage.STANDARD: When user visits the page', () => {
     before(() => {
-      cy.get(headerComp.openCart).click();
+      // The demo host answers 404 for every path but still serves the app.
+      cy.visit(urls.pages.cart, { failOnStatusCode: false });
     });
     it('CartPage.STANDARD: Then Cart page URL should be displayed', () => {
       cy.url().should('eq', urls.pages.cart);
     });
     it('CartPage.STANDARD: Then Cart page title should be displayed', () => {
-      cy.get(cartPage.title).should('have.text', l10n['cartPage.title']);
+      cy.get(cartPage.title).should('have.text', l10n['cartPage.title']).and('be.visible');
     });
     it('CartPage.STANDARD: Then no items should be displayed', () => {
       cy.get(cartPage.items).should('not.exist');
@@ -50,8 +51,8 @@ describe('CartPage: Given STANDARD user on Cart page and no products are added t
     it('CartPage.Footer.STANDARD: Then the Copyright notice with actual year should be displayed', () => {
       cy.footerComp__verifyCopyright();
     });
-    it.skip('CartPage.Footer.STANDARD: Then Terms Of Service link should be displayed', { req: { bugs: ['BUG-FOOTER-002'] } }, () => {});
-    it.skip('CartPage.Footer.STANDARD: Then Privacy Policy link should be displayed', { req: { bugs: ['BUG-FOOTER-003'] } }, () => {});
+    it.skip('CartPage.Footer.STANDARD: Then Terms Of Service link should be displayed', { req: { bugs: ['BUG-FOOTER-002'], note: 'Blocked: the footer names the Terms of Service in plain text, so there is no link to check.' } }, () => {});
+    it.skip('CartPage.Footer.STANDARD: Then Privacy Policy link should be displayed', { req: { bugs: ['BUG-FOOTER-003'], note: 'Blocked: the footer names the Privacy Policy in plain text, so there is no link to check.' } }, () => {});
     it('CartPage.STANDARD: Then Quantity table header should be displayed', () => {
       cy.get(cartPage.quantityLabel).should('have.text', l10n['cartPage.quantity']).and('be.visible');
     });
@@ -68,13 +69,13 @@ describe('CartPage: Given STANDARD user on Cart page and no products are added t
       cy.url().should('eq', urls.pages.inventory);
     });
     it('CartPage.STANDARD: Then Inventory page title is displayed', () => {
-      cy.get(inventoryPage.title).should('have.text', l10n['inventoryPage.title']);
+      cy.get(inventoryPage.title).should('have.text', l10n['inventoryPage.title']).and('be.visible');
     });
   });
 
   context('CartPage.STANDARD: When user adds random products and clicks Cart button', () => {
     before(() => {
-      cy.inventoryPage__collectAndAddProductsToCart(examples.indicesOfProducts, examples.buggyProductData).then((products) => {
+      cy.inventoryPage__collectAndAddProductsToCart(examples.productIndices.added).then((products) => {
         chosenProducts = products;
       });
       cy.then(() => {
@@ -85,13 +86,13 @@ describe('CartPage: Given STANDARD user on Cart page and no products are added t
       cy.url().should('eq', urls.pages.cart);
     });
     it('CartPage.STANDARD: Then Cart page title is displayed', () => {
-      cy.get(cartPage.title).should('have.text', l10n['cartPage.title']);
+      cy.get(cartPage.title).should('have.text', l10n['cartPage.title']).and('be.visible');
     });
     it('CartPage.STANDARD: Then number of items should correspond to the number of chosen products', () => {
-      cy.get(cartPage.items).should('have.length', examples.indicesOfProducts.length);
+      cy.get(cartPage.items).should('have.length', examples.productIndices.added.length);
     });
     it('CartPage.STANDARD: Then the Cart button with an appropriate number on the badge is displayed', () => {
-      cy.headerComp__verifyCartBadge(examples.indicesOfProducts.length);
+      cy.headerComp__verifyCartBadge(examples.productIndices.added.length);
     });
     it('CartPage.STANDARD: Then Checkout button is displayed', () => {
       cy.get(cartPage.checkout).should('have.text', l10n['cartPage.checkout']).and('be.visible').and('be.enabled');
@@ -111,31 +112,31 @@ describe('CartPage: Given STANDARD user on Cart page and no products are added t
       });
     });
     it('CartPage.STANDARD: Then on each item should have appropriate title, description and price', () => {
-      cy.cartPage__validateProductDetails(chosenProducts, examples.buggyProductData);
+      cy.cartPage__validateProductDetails(chosenProducts);
     });
   });
 
   context('CartPage.STANDARD: When user clicks delete button on random item', () => {
     before(() => {
       cy.get(cartPage.items)
-        .eq(examples.removedProductIndex)
+        .eq(examples.cartRowIndices.removed)
         .find(cartPage.item.title)
         .invoke('text')
         .then((title) => {
           removedProductTitle = title;
         });
       cy.then(() => {
-        cy.get(cartPage.items).eq(examples.removedProductIndex).find(cartPage.item.remove).click();
+        cy.get(cartPage.items).eq(examples.cartRowIndices.removed).find(cartPage.item.remove).click();
       });
     });
     it('CartPage.STANDARD: Then the number of products is decreased', () => {
-      cy.get(cartPage.items).should('have.length', examples.indicesOfProducts.length - 1);
+      cy.get(cartPage.items).should('have.length', examples.productIndices.added.length - 1);
     });
     it('CartPage.STANDARD: Then the Cart button with an appropriate number on the badge is displayed', () => {
-      cy.headerComp__verifyCartBadge(examples.indicesOfProducts.length - 1);
+      cy.headerComp__verifyCartBadge(examples.productIndices.added.length - 1);
     });
     it('CartPage.STANDARD: Then the removed product is not displayed', () => {
-      cy.cartPage__verifyProductRemoved(removedProductTitle, examples.indicesOfProducts.length - 1);
+      cy.cartPage__verifyProductRemoved(removedProductTitle, examples.productIndices.added.length - 1);
     });
   });
 
@@ -147,7 +148,7 @@ describe('CartPage: Given STANDARD user on Cart page and no products are added t
       cy.url().should('eq', urls.pages.checkout);
     });
     it('CartPage.STANDARD: Then Checkout page title is displayed', () => {
-      cy.get(checkoutPage.title).should('have.text', l10n['checkoutPage.title']);
+      cy.get(checkoutPage.title).should('have.text', l10n['checkoutPage.title']).and('be.visible');
     });
   });
 });

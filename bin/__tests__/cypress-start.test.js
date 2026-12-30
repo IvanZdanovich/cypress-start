@@ -108,6 +108,7 @@ test("copyModuleEntry copies a directory, keeps the project's own settings and s
     write('template/scripts/dashboard/config.json', 'template');
     write('template/scripts/dashboard/multi/view.js', 'new');
     write('template/.github/workflows/cli-tests.yml', 'template only');
+    write('template/.github/workflows/parallel-runner-tests.yml', 'full setup only');
     write('template/.github/workflows/tests.yml', 'new');
     write('project/scripts/dashboard/config.json', 'mine');
     const copy = (entry) => copyModuleEntry(path.join(tmp, 'project'), path.join(tmp, 'template'), entry);

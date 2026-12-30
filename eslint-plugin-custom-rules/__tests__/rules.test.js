@@ -142,10 +142,10 @@ run('verify-todos-have-links', {
 
 runWithExampleSpecs('find-unused-examples', {
   valid: [
-    { code: 'export const cartPage__examples = {\n  indicesOfProducts: [],\n};', filename: at('cypress/integration-examples/ui/cart-page.ui.examples.js') },
+    { code: 'export const cartPage__examples = {\n  productIndices: [],\n};', filename: at('cypress/integration-examples/ui/cart-page.ui.examples.js') },
     // Keys inside getter, setter and method bodies are code, not example data.
     {
-      code: 'export const cartPage__examples = {\n  indicesOfProducts: [],\n  get computed() {\n    const built = {\n      neverReferencedAnywhere: 1,\n    };\n    return built;\n  },\n  set computed(value) {\n    this.store = {\n      neverReferencedAnywhere: value,\n    };\n  },\n  build(overrides) {\n    return {\n      neverReferencedAnywhere: 2,\n      ...overrides,\n    };\n  },\n};',
+      code: 'export const cartPage__examples = {\n  productIndices: [],\n  get computed() {\n    const built = {\n      neverReferencedAnywhere: 1,\n    };\n    return built;\n  },\n  set computed(value) {\n    this.store = {\n      neverReferencedAnywhere: value,\n    };\n  },\n  build(overrides) {\n    return {\n      neverReferencedAnywhere: 2,\n      ...overrides,\n    };\n  },\n};',
       filename: at('cypress/integration-examples/ui/cart-page.ui.examples.js'),
     },
   ],

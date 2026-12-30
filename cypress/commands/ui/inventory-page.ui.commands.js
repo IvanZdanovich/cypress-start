@@ -33,10 +33,9 @@ Cypress.Commands.add('inventoryPage__verifyProductImages', () => {
 
 /**
  * Adds the products at `indices` to the cart and yields what each card showed: `[{ title, description, price }]`.
- * The mistitled product (BUG-INVENTORY-001) is recorded under its correct title with no description.
  * The command owns the list it builds; the spec stores the yielded value.
  */
-Cypress.Commands.add('inventoryPage__collectAndAddProductsToCart', (indices, buggyProductData) => {
+Cypress.Commands.add('inventoryPage__collectAndAddProductsToCart', (indices) => {
   const chosenProducts = [];
   cy.wrap(indices).each((index) => {
     cy.get(inventoryPage.cards)
@@ -47,12 +46,7 @@ Cypress.Commands.add('inventoryPage__collectAndAddProductsToCart', (indices, bug
         cy.get(inventoryPage.card.price).invoke('text').as('priceText');
 
         cy.then(function () {
-          const isBuggy = this.title === buggyProductData.wrongTitle;
-          chosenProducts.push({
-            title: isBuggy ? buggyProductData.correctTitle : this.title,
-            description: isBuggy ? undefined : this.description,
-            price: parseFloat(this.priceText.replace('$', '')),
-          });
+          chosenProducts.push({ title: this.title, description: this.description, price: parseFloat(this.priceText.replace('$', '')) });
         });
 
         cy.get(inventoryPage.card.add).click();

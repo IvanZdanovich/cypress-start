@@ -248,7 +248,7 @@ Run all tests headless with the default settings:
 npm run test
 ```
 
-`npm run test` first runs `pretest`, which activates the locale and colour theme files and regenerates their types.
+`npm run test` and `npm run test:parallel` first run `pretest`, which activates the locale and colour theme files and regenerates their types.
 
 ### Parallel Test Execution
 
@@ -332,8 +332,7 @@ docker run --rm \
 ```
 
 Build arguments set the defaults for `LANGUAGE`, `TARGET_ENV`, `COLOUR_THEME`, `PARALLEL_STREAMS`,
-`PARALLEL_ENGINE`, `BROWSER`, `SPEC_PATTERN`, and `CHUNK_STRATEGY`. Override any of them at run time with `-e`, except `LANGUAGE` and
-`COLOUR_THEME`: their files are generated during the build, so change them with `--build-arg`.
+`PARALLEL_ENGINE`, `BROWSER`, `SPEC_PATTERN`, and `CHUNK_STRATEGY`. Override any of them at run time with `-e`.
 
 ### GitHub Actions Workflow
 
@@ -345,7 +344,7 @@ minute.
 the tests inside Cypress's prebuilt Docker image.
 
 `.github/workflows/parallel-runner-tests.yml` runs both parallel engines on two generated specs, on Linux and Windows, when the runner, the
-Cypress config, or `package-lock.json` changes.
+Cypress config, or `package-lock.json` changes. Only a full setup or an update adds it to a project.
 
 When you update Cypress, set the image tag in both of these workflows to the same version.
 
